@@ -1,0 +1,174 @@
+---
+- name: Create user and store uuid
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Setup podman user
+      import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ monitoring_user }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts', 'deploy-app', 'podman-kube-start']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+  tasks:
+    - name: Set podman user facts from podman_servers
+      set_fact:
+        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts', 'deploy-app', 'podman-kube-start']
+
+- name: Create ZFS datasets on NFS servers
+  hosts: nfs_servers
+  become: yes
+  roles:
+    - role: storage/zfs-nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+    datasets: "{{ monitoring_datasets }}"
+  tags: ["create-zfs-datasets"]
+
+- name: Create NFS mounts on podman servers
+  hosts: podman_servers
+  become: yes
+  roles:
+    - role: storage/nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+
+    datasets: "{{ monitoring_datasets }}"
+  tags: ["create-nfs-mounts"]
+
+- name: Deploy monitoring stack via Podman
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Deploy monitoring stack via Podman
+      import_role:
+        name: podman/deploy-app
+        tasks_from: main
+      vars:
+        app_name: "{{ monitoring_app_name }}"
+        app_user: "{{ monitoring_user }}"
+        app_datasets: "{{ monitoring_datasets }}"
+        app_k8s_manifest_path: "{{ monitoring_k8s_manifest_path }}"
+        app_podman_secrets: "{{ monitoring_podman_secrets }}"
+      tags: ['deploy-app']
+
+    # ========================================================================
+    # Grafana provisioning tree
+    # ========================================================================
+    # The mount replaces the image's own /etc/grafana/provisioning, so the
+    # subdirectories Grafana looks for have to exist even while empty.
+    #
+    # No owner/group here on purpose: the export is all_squash with
+    # anonuid/anongid set to the dataset's owner (roles/storage/zfs-nfs), so
+    # everything written lands as Grafana's container uid already - and an
+    # explicit chown from a squashed client is refused.
+    - name: Ensure the Grafana provisioning subdirectories exist
+      ansible.builtin.file:
+        path: "{{ monitoring_datasets['grafana-provisioning'].nfs.client_mount_point }}/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - access-control
+        - alerting
+        - dashboards
+        - datasources
+        - plugins
+      tags: ['copy-config-to-nfs', 'grafana-provisioning']
+
+    # Alert rules and their contact point. Provisioned objects are read-only
+    # in the UI - the file is the source of truth.
+    - name: Render Grafana alert provisioning
+      ansible.builtin.template:
+        src: grafana/alerting/zfs-backup-alerts.yaml.j2
+        dest: "{{ monitoring_datasets['grafana-provisioning'].nfs.client_mount_point }}/alerting/zfs-backup-alerts.yaml"
+        mode: '0640'
+      tags: ['copy-config-to-nfs', 'grafana-provisioning']
+
+- name: Configure nginx for the monitoring stack
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # Configure nginx reverse proxy for Grafana (external zone)
+    # ============================================================================
+    - name: Generate nginx site configuration for Grafana
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "{{ monitoring_grafana_app_name }}"
+        nginx_upstream_server: "{{ monitoring_upstream_server }}:{{ monitoring_grafana_upstream_port }}"
+        nginx_domain: "{{ monitoring_grafana_url }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
+        extra_definitions: |
+          # Grafana Live uses websockets for streaming dashboards
+          map $http_upgrade $connection_upgrade {
+              default upgrade;
+              ''      "";
+          }
+
+        proxy_headers: |
+          proxy_http_version 1.1;
+          proxy_set_header Upgrade $http_upgrade;
+          proxy_set_header Connection $connection_upgrade;
+
+          proxy_set_header Host $http_host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+    # ============================================================================
+    # Configure nginx reverse proxy for InfluxDB (internal zone)
+    # ============================================================================
+    - name: Generate nginx site configuration for InfluxDB
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "{{ monitoring_influxdb_app_name }}"
+        nginx_upstream_server: "{{ monitoring_upstream_server }}:{{ monitoring_influxdb_upstream_port }}"
+        nginx_domain: "{{ monitoring_influxdb_url }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+        client_max_body_size: "100M"
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+- name: Run and verify monitoring deployment
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+  # ============================================================================
+  # Start monitoring kube service
+  # ============================================================================
+    - name: Start kube service as podman user
+      systemd:
+        name: "{{ monitoring_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become_user: "{{ monitoring_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['podman-kube-start']

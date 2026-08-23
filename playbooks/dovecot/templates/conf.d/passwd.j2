@@ -1,0 +1,3 @@
+{% for userinfo in dovecot_imap_users %}
+{{ userinfo.email }}:{SHA512-CRYPT}{{ userinfo.password | password_hash('sha512') }}:1000:1000::/srv/vmail/{{ userinfo.email }}::
+{% endfor %}

@@ -1,0 +1,99 @@
+---
+- name: Configure NFS Server System
+  hosts: nfs_servers
+  become: yes
+  gather_facts: yes
+
+  vars:
+    nfs_timezone: Europe/Berlin
+
+  roles:
+    - ../../roles/unattended-upgrades
+
+  tasks:
+    # ============================================================================
+    # System Updates
+    # ============================================================================
+    - name: Update and upgrade packages
+      apt:
+        update_cache: yes
+        upgrade: dist
+      register: apt_upgrade
+
+    # ============================================================================
+    # Package Installation
+    # ============================================================================
+    - name: Install required packages
+      apt:
+        name:
+          - ufw
+          - kitty
+          - zfsutils-linux
+          - nano
+          - nfs-kernel-server
+          - qemu-guest-agent
+          - git
+          - cockpit
+          - cron
+          - python3
+          - python3-pip
+          - python3-venv
+          - nfs4-acl-tools
+          - vsftpd
+          - wireguard
+          - sscg
+          - samba
+        state: present
+
+    # ============================================================================
+    # System Configuration
+    # ============================================================================
+    - name: Set timezone
+      timezone:
+        name: "{{ nfs_timezone }}"
+
+    - name: Set hostname
+      hostname:
+        name: "{{ NFS_SERVER_HOSTNAME }}"
+        use: systemd
+
+    - name: Set sudo to sudo.ws
+      shell: update-alternatives --set sudo /usr/bin/sudo.ws
+
+    # ============================================================================
+    # SSH Configuration
+    # ============================================================================
+    - name: Configure SSH settings
+      lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: "{{ item.regexp }}"
+        line: "{{ item.line }}"
+        state: present
+      loop:
+        - { regexp: '^PermitRootLogin', line: 'PermitRootLogin prohibit-password' }
+        - { regexp: '^PasswordAuthentication', line: 'PasswordAuthentication no' }
+      notify: Restart SSH
+
+
+    # ============================================================================
+    # QEMU Guest Agent
+    # ============================================================================
+    - name: Enable and start QEMU guest agent
+      systemd:
+        name: qemu-guest-agent
+        state: started
+        enabled: yes
+
+    # ============================================================================
+    # Reboot if required
+    # ============================================================================
+    - name: Reboot if required
+      reboot:
+        msg: "System rebooting after package upgrades"
+      when: apt_upgrade.changed
+
+  handlers:
+    - name: Restart SSH
+      systemd:
+        name: sshd
+        state: restarted

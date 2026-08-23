@@ -1,0 +1,659 @@
+---
+- name: Configure NFS Server Storage and Backups
+  hosts: nfs_servers
+  become: yes
+  gather_facts: yes
+
+  vars:
+    # Outcome of every backup job lands here as <job>.status, plus the offsite
+    # capture. Read by the collector deployed from
+    # playbooks/monitoring/setup-zfs-snapshot-monitoring.yml - keep the two in
+    # sync through monitoring_zfs_backup_status_dir.
+    zfs_backup_status_dir: "{{ monitoring_zfs_backup_status_dir | default('/var/lib/zfs-backup-status') }}"
+
+    zfs_backup_local_target: backup/zfs-autobackup
+    # Address of the offsite pool's host. Defined per deployment in
+    # group_vars/nfs_servers/env.yml -- no address of a real host is kept here.
+    zfs_backup_offsite_host: "{{ zfs_backup_offsite_address }}"
+    zfs_backup_offsite_target: storage-1/storage-0-backup/zfs-autobackup
+
+    # Retention schedules, in zfs-autobackup's thinner syntax.
+    #
+    # The offsite copy is a *mirror* of the backup dataset, so exactly one
+    # schedule may govern the backup tree - and it governs it in three places:
+    # the local job thins its target (backup), the offsite job thins its source
+    # (the same backup) and its target (offsite). Splitting these apart is what
+    # makes the two sides drift, and drift on a raw stream is a hard failure,
+    # not a cosmetic difference - see the offsite script.
+    zfs_backup_keep_live: "10,1d1w,1w1m,1m1y"    # kubernetes / kubernetes-fast
+    zfs_backup_keep_backup: "10,1d1w,1w1m,1m1y"  # backup, and therefore offsite
+
+    # Grace period before a dataset that disappeared from backup is removed
+    # offsite as well, measured from its newest snapshot.
+    zfs_backup_offsite_destroy_missing: 30d
+
+  tasks:
+    # ============================================================================
+    # File Creation - Scripts
+    # ============================================================================
+    # Status files are read by the unprivileged telegraf user - see
+    # playbooks/monitoring/files/zfs-backup-job-metrics.py.
+    - name: Create ZFS backup status directory
+      file:
+        path: "{{ zfs_backup_status_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Create zfs-backup-common shell library
+      copy:
+        content: |
+          # Shared helpers for /root/zfs-autobackup.sh and
+          # /root/zfs-offsite-autobackup.sh - managed by Ansible
+          # (playbooks/nfs_servers/setup-storage.yml). Sourced, never executed.
+          #
+          # Every job runs under its own lock and records its outcome in
+          # ${STATUS_DIR}/<job>.status, which
+          # playbooks/monitoring/files/zfs-backup-job-metrics.py turns into
+          # InfluxDB metrics. Callers must therefore *not* set -e: one failing
+          # job may not skip the remaining ones, and the offsite script's
+          # tunnel teardown has to run whatever happened. Each outcome is
+          # captured explicitly instead and surfaced through ${overall_rc}, so
+          # the systemd unit result stays meaningful too.
+
+          STATUS_DIR={{ zfs_backup_status_dir }}
+          ZFS_AUTOBACKUP=/root/.venv/bin/zfs-autobackup
+
+          # flock -E makes "lock is held" distinguishable from a job that ran
+          # and failed - a silently skipped run is its own failure mode.
+          LOCKED_RC=99
+
+          overall_rc=0
+
+          # Written atomically: the collector polls every few minutes and must
+          # never read a half-written file.
+          write_status() {
+            local job=$1 kind=$2 target=$3 start=$4 end=$5 rc=$6 result=$7
+            local tmp=${STATUS_DIR}/.${job}.status.$$
+
+            {
+              echo "job=${job}"
+              echo "kind=${kind}"
+              echo "target=${target}"
+              echo "start=${start}"
+              echo "end=${end}"
+              echo "duration=$(( end - start ))"
+              echo "exit=${rc}"
+              echo "result=${result}"
+            } > "${tmp}"
+
+            chmod 0644 "${tmp}"
+            mv -f "${tmp}" "${STATUS_DIR}/${job}.status"
+          }
+
+          # run_job <backup-name> <local|offsite> <target-dataset> [zfs-autobackup args...]
+          run_job() {
+            local job=$1 kind=$2 target=$3
+            shift 3
+
+            local start end rc result
+            start=$(date +%s)
+            flock -n -E "${LOCKED_RC}" "/var/lock/zfs-backup-${job}.lock" \
+              "${ZFS_AUTOBACKUP}" "${job}" "${target}" "$@"
+            rc=$?
+            end=$(date +%s)
+
+            case ${rc} in
+              0)            result=success ;;
+              ${LOCKED_RC}) result=locked ;;
+              *)            result=failed ;;
+            esac
+
+            write_status "${job}" "${kind}" "${target}" "${start}" "${end}" "${rc}" "${result}"
+
+            if [ "${rc}" -ne 0 ]; then
+              echo "zfs-autobackup job ${job}: ${result} (exit ${rc})" >&2
+              overall_rc=1
+            fi
+          }
+
+          # Unlocks the target dataset so zfs-autobackup can write to it.
+          load_backup_key() {
+            local dataset=$1
+
+            if [ "$(zfs get -H -o value keystatus "${dataset}")" = "available" ]; then
+              return 0
+            fi
+            if zfs load-key "${dataset}"; then
+              return 0
+            fi
+
+            echo "failed to load the encryption key for ${dataset}" >&2
+            return 1
+          }
+        dest: /root/zfs-backup-common.sh
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Create zfs-autobackup script
+      copy:
+        content: |
+          #!/bin/bash
+          # ZFS backup to the local backup pool - managed by Ansible
+          # (playbooks/nfs_servers/setup-storage.yml).
+          #
+          # No `set -e` on purpose; see /root/zfs-backup-common.sh.
+
+          set -uo pipefail
+
+          source /root/zfs-backup-common.sh
+
+          LOCAL_TARGET={{ zfs_backup_local_target }}
+
+          # This hop encrypts on receive, so the key has to be loaded here.
+          # The offsite hop deliberately does not load it - see
+          # /root/zfs-offsite-autobackup.sh.
+          load_backup_key "${LOCAL_TARGET}" || exit 1
+
+          # --keep-target is what the offsite job later has to mirror; both
+          # come from zfs_backup_keep_backup in the playbook.
+          run_job backup-kubernetes-fast local "${LOCAL_TARGET}" \
+            -v --clear-mountpoint -F --encrypt \
+            --keep-source={{ zfs_backup_keep_live }} \
+            --keep-target={{ zfs_backup_keep_backup }}
+          run_job backup-kubernetes local "${LOCAL_TARGET}" \
+            -v --clear-mountpoint -F --encrypt \
+            --keep-source={{ zfs_backup_keep_live }} \
+            --keep-target={{ zfs_backup_keep_backup }}
+
+          exit ${overall_rc}
+        dest: /root/zfs-autobackup.sh
+        owner: root
+        group: root
+        mode: '0744'
+
+    - name: Create zfs-offsite-autobackup script
+      copy:
+        content: |
+          #!/bin/bash
+          # Offsite ZFS replication over WireGuard - managed by Ansible
+          # (playbooks/nfs_servers/setup-storage.yml).
+          #
+          # The offsite target is a mirror of {{ zfs_backup_local_target }}: it
+          # holds the same snapshots, and only those. Nothing here snapshots -
+          # the local job does that - and nothing here needs the encryption
+          # key: zfs-autobackup sends an encrypted source raw unless it is
+          # asked to --decrypt, so the stream stays encrypted end to end and
+          # the offsite host never sees the key.
+          #
+          # Mirroring is not cosmetic. On a raw stream ZFS accepts no snapshot
+          # after the last common one, so every snapshot the offsite side keeps
+          # and the backup side has already thinned away eventually turns into
+          # an "incompatible snapshot" and aborts the run. The three flags that
+          # keep the sides identical:
+          #
+          #   --snapshot-format   the local job's prefix, so its snapshots
+          #                       count as this job's own and the thinner is
+          #                       allowed to act on them at all (zfs-autobackup
+          #                       decides ownership by parsing the snapshot
+          #                       name, not by any property)
+          #   --keep-source/-target  the same schedule the local job applies to
+          #                       backup, so both ends thin identically
+          #   --destroy-incompatible  resolves a divergence that slipped
+          #                       through instead of failing the job
+          #
+          # Same status-file contract as /root/zfs-autobackup.sh, plus a capture
+          # of the remote target's state taken while the tunnel is up: the
+          # offsite host is not in the Ansible inventory and is unreachable
+          # outside this window, so that capture is the only evidence the
+          # monitoring ever gets that the data actually arrived.
+          #
+          # No `set -e` on purpose; see /root/zfs-backup-common.sh - the EXIT
+          # trap below has to tear the tunnel down whatever happened.
+
+          set -uo pipefail
+
+          source /root/zfs-backup-common.sh
+
+          LOCAL_TARGET={{ zfs_backup_local_target }}
+          OFFSITE_HOST={{ zfs_backup_offsite_host }}
+          OFFSITE_TARGET={{ zfs_backup_offsite_target }}
+          SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15)
+
+          cleanup() {
+            ip route del "${OFFSITE_HOST}" dev wg0 2>/dev/null
+            systemctl stop wg-quick@wg0.service
+          }
+
+          # One line per dataset: name, snapshot count, creation of the newest
+          # snapshot, its short name. Written atomically, and only after a
+          # successful probe - a failed probe must not erase the last known
+          # good picture of the offsite host, only age it.
+          capture_remote_state() {
+            local captured result datasets snapshots out
+            captured=$(date +%s)
+            result=ok
+            datasets=$(mktemp)
+            snapshots=$(mktemp)
+            out=$(mktemp)
+
+            if ! ssh "${SSH_OPTS[@]}" "root@${OFFSITE_HOST}" \
+                   "zfs list -H -p -t filesystem,volume -o name -r ${OFFSITE_TARGET}" > "${datasets}" \
+               || ! ssh "${SSH_OPTS[@]}" "root@${OFFSITE_HOST}" \
+                   "zfs list -H -p -t snapshot -o name,creation -s creation -r ${OFFSITE_TARGET}" > "${snapshots}"; then
+              result=failed
+              echo "offsite state capture from ${OFFSITE_HOST} failed" >&2
+              overall_rc=1
+            fi
+
+            if [ "${result}" = ok ]; then
+              # Snapshots arrive sorted by creation, so the last one seen for a
+              # dataset is its newest. Datasets from the first file seed the
+              # map, so ones without any snapshot are reported as count 0
+              # rather than going missing.
+              {
+                echo "# captured=${captured} host=${OFFSITE_HOST} target=${OFFSITE_TARGET}"
+                awk -F'\t' -v OFS='\t' '
+                  NR == FNR { count[$1] = 0; next }
+                  {
+                    split($1, parts, "@")
+                    ds = parts[1]
+                    count[ds]++
+                    created[ds] = $2
+                    latest[ds] = parts[2]
+                  }
+                  END {
+                    for (ds in count)
+                      print ds, count[ds], (ds in created ? created[ds] : ""), (ds in latest ? latest[ds] : "")
+                  }
+                ' "${datasets}" "${snapshots}" | sort
+              } > "${out}"
+
+              chmod 0644 "${out}"
+              mv -f "${out}" "${STATUS_DIR}/offsite-remote.tsv"
+            fi
+
+            {
+              echo "at=${captured}"
+              echo "host=${OFFSITE_HOST}"
+              echo "target=${OFFSITE_TARGET}"
+              echo "result=${result}"
+            } > "${STATUS_DIR}/.offsite-probe.status.$$"
+            chmod 0644 "${STATUS_DIR}/.offsite-probe.status.$$"
+            mv -f "${STATUS_DIR}/.offsite-probe.status.$$" "${STATUS_DIR}/offsite-probe.status"
+
+            rm -f "${datasets}" "${snapshots}" "${out}"
+          }
+
+          # No load_backup_key here on purpose: the send is raw, and a loaded
+          # key would not change the stream - it would only widen the window in
+          # which the plaintext key sits in the kernel.
+
+          # Trap first, so a failure between here and the jobs still tears down.
+          trap cleanup EXIT
+
+          if ! systemctl start wg-quick@wg0.service; then
+            echo "failed to bring up the WireGuard tunnel" >&2
+            exit 1
+          fi
+          ip route show "${OFFSITE_HOST}" | grep -q . || ip route add "${OFFSITE_HOST}" dev wg0
+
+          # One job per source tree, because --snapshot-format takes a single
+          # prefix and 'backup-kubernetes-fast-...' does not parse as
+          # 'backup-kubernetes-%Y...'. That mismatch is load-bearing: it is
+          # what keeps each job's thinner off the other tree's snapshots.
+          #
+          # Each job gets its *own* target root, one level below
+          # ${OFFSITE_TARGET}, and --strip-path 3 instead of 2. The receive
+          # paths are unchanged - the tree root strips to nothing and lands on
+          # the target root itself - but --destroy-missing walks the target
+          # root, so a shared one makes each job inspect the other job's
+          # datasets, find no snapshots it owns (see --snapshot-format above)
+          # and log "please destroy manually" for every single one of them.
+          # Scoping the root is what keeps that warning meaningful.
+          #
+          # No --other-snapshots: a snapshot this job does not own can never be
+          # thinned on the offsite side, so it would sit there until it becomes
+          # the incompatible one that breaks the next run.
+          run_job offsite-backup-kubernetes-fast offsite "${OFFSITE_TARGET}/kubernetes-fast" \
+            -v --clear-mountpoint -F --ssh-target="root@${OFFSITE_HOST}" \
+            --strip-path 3 --no-snapshot \
+            --snapshot-format 'backup-kubernetes-fast-%Y%m%d%H%M%S' \
+            --keep-source={{ zfs_backup_keep_backup }} \
+            --keep-target={{ zfs_backup_keep_backup }} \
+            --destroy-incompatible \
+            --destroy-missing {{ zfs_backup_offsite_destroy_missing }}
+          run_job offsite-backup-kubernetes offsite "${OFFSITE_TARGET}/kubernetes" \
+            -v --clear-mountpoint -F --ssh-target="root@${OFFSITE_HOST}" \
+            --strip-path 3 --no-snapshot \
+            --snapshot-format 'backup-kubernetes-%Y%m%d%H%M%S' \
+            --keep-source={{ zfs_backup_keep_backup }} \
+            --keep-target={{ zfs_backup_keep_backup }} \
+            --destroy-incompatible \
+            --destroy-missing {{ zfs_backup_offsite_destroy_missing }}
+
+          capture_remote_state
+
+          exit ${overall_rc}
+        dest: /root/zfs-offsite-autobackup.sh
+        owner: root
+        group: root
+        mode: '0744'
+
+    - name: Create remove-zfs-snapshots script
+      copy:
+        content: |
+          #!/bin/bash
+
+          log() {
+            # Usage: log LEVEL MESSAGE
+            # LEVEL: INFO, WARN, ERROR
+            local LEVEL="$1"
+            shift
+            local MSG="$*"
+            local TS
+            TS="$(date '+%Y-%m-%d %H:%M:%S')"
+            echo "[$TS] [$LEVEL] $MSG"
+          }
+
+          # Parse arguments
+
+          # Default values
+          DRYRUN=0
+          DATASET=""
+
+          # Parse arguments
+          while [[ $# -gt 0 ]]; do
+            case "$1" in
+              --dry-run)
+                DRYRUN=1
+                shift
+                ;;
+              --help|-h)
+                echo "Usage: $0 <dataset> [--dry-run] (<dataset> as extended regex)"
+                exit 0
+                ;;
+              *)
+                if [[ -z "$DATASET" ]]; then
+                  DATASET="$1"
+                else
+                  log WARN "Unknown argument: $1"
+                fi
+                shift
+                ;;
+            esac
+          done
+
+          # Ensure DRYRUN has a default value if not set
+          DRYRUN="${DRYRUN:-0}"
+
+          if [[ -z "$DATASET" ]]; then
+            log ERROR "Usage: $0 <dataset> [--dry-run]"
+            exit 1
+          fi
+
+          # Get the list of snapshots for the dataset
+          SNAPSHOTS=$(zfs list -H -o name -t snapshot | grep -E "$DATASET")
+
+          if [[ -z "$SNAPSHOTS" ]]; then
+            log INFO "No snapshots found for dataset: $DATASET"
+            exit 0
+          fi
+
+          IFS=$'\n'
+          # Loop through each snapshot and check conditions
+          for SNAPSHOT in $SNAPSHOTS; do
+            # Check if the snapshot is held
+            TAGS=$(zfs holds -H $SNAPSHOT | awk '{print $2}')
+
+            if [[ -n "$TAGS" ]]; then
+              for TAG in $TAGS; do
+                log INFO "Releasing hold $TAG on $SNAPSHOT..."
+                if [[ $DRYRUN -eq 1 ]]; then
+                  log INFO "[DRY-RUN] Would run: zfs release $TAG $SNAPSHOT"
+                else
+                  zfs release $TAG $SNAPSHOT
+                fi
+              done
+            fi
+
+            # Destroy the snapshot
+            log INFO "Destroying snapshot: $SNAPSHOT"
+            if [[ $DRYRUN -eq 1 ]]; then
+              log INFO "[DRY-RUN] Would run: zfs destroy $SNAPSHOT"
+            else
+              zfs destroy "$SNAPSHOT"
+            fi
+          done
+          unset IFS
+          log INFO "Snapshot cleanup completed."
+        dest: /root/remove-zfs-snapshots.sh
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Create zfs-autobackup key file
+      copy:
+        content: |
+          {{ ZFS_AUTOBACKUP_KEY }}
+        dest: /root/zfs-autobackup.key
+        owner: root
+        group: root
+        mode: '0600'
+
+    # ============================================================================
+    # File Creation - Systemd Services
+    # ============================================================================
+    - name: Create zfs-autobackup systemd service
+      copy:
+        content: |
+          [Unit]
+          Description=ZFS autobackup
+          After=zfs.target
+          Wants=zfs.target
+
+          [Service]
+          # oneshot, not simple: the script runs to completion and its exit
+          # code is the whole point - a failed job has to leave the unit in
+          # failed state for zfs-backup-job-metrics to report it.
+          Type=oneshot
+          ExecStart=/root/zfs-autobackup.sh
+          StandardOutput=journal
+          StandardError=journal
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/zfs-autobackup.service
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload systemd
+
+    - name: Create zfs-offsite-autobackup systemd service
+      copy:
+        content: |
+          [Unit]
+          Description=ZFS autobackup for offsite backup
+          After=zfs.target network-online.target
+          Wants=zfs.target network-online.target
+
+          [Service]
+          # See zfs-autobackup.service - the exit code is the signal.
+          Type=oneshot
+          ExecStart=/root/zfs-offsite-autobackup.sh
+          StandardOutput=journal
+          StandardError=journal
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/zfs-offsite-autobackup.service
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload systemd
+
+    - name: Create zfs-autobackup systemd timer
+      copy:
+        content: |
+          [Unit]
+          Description=timer for ZFS-autobackup
+
+          [Timer]
+          OnCalendar=*-*-* 01:00:00
+          Unit=zfs-autobackup.service
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/zfs-autobackup.timer
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload systemd
+
+    - name: Create zfs-offsite-autobackup systemd timer
+      copy:
+        content: |
+          [Unit]
+          Description=timer for ZFS-offsite-autobackup
+
+          [Timer]
+          OnCalendar=*-*-* 18:00:00
+          Unit=zfs-offsite-autobackup.service
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/zfs-offsite-autobackup.timer
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload systemd
+
+    # ============================================================================
+    # Python Virtual Environment and Tools
+    # ============================================================================
+    - name: Create Python virtual environment
+      shell: |
+        python3 -m venv /root/.venv
+      args:
+        creates: /root/.venv/bin/activate
+
+    - name: Install zfs-autobackup via pip
+      pip:
+        name: zfs-autobackup
+        state: latest
+        virtualenv: /root/.venv
+
+    # ============================================================================
+    # Systemd Timers
+    # ============================================================================
+    - name: Enable and start zfs-autobackup timer
+      systemd:
+        name: zfs-autobackup.timer
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+    - name: Enable and start zfs-offsite-autobackup timer
+      systemd:
+        name: zfs-offsite-autobackup.timer
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+    # ============================================================================
+    # ZFS Pool Import - Create systemd service for automatic import on boot
+    # ============================================================================
+    - name: Create ZFS pool import systemd service
+      copy:
+        content: |
+          [Unit]
+          Description=Import ZFS pools (for external USB devices)
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/bin/import-zfs-pools.sh
+          StandardOutput=journal
+          StandardError=journal
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/zfs-import-pools.service
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload systemd
+
+    - name: Create ZFS pool import timer (runs every 10 seconds until pools are imported)
+      copy:
+        content: |
+          [Unit]
+          Description=Timer to import ZFS pools periodically
+
+          [Timer]
+          OnBootSec=5s
+          OnUnitActiveSec=10s
+          Unit=zfs-import-pools.service
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/zfs-import-pools.timer
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload systemd
+
+    - name: Create ZFS pool import script
+      copy:
+        content: |
+          #!/bin/bash
+          # Script to import ZFS pools on boot (handles external USB devices)
+
+          POOLS=("backup" "kubernetes" "kubernetes-fast")
+
+          log() {
+            echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | systemd-cat -t zfs-import-pools -p "$1"
+          }
+
+          ALL_IMPORTED=true
+
+          for POOL in "${POOLS[@]}"; do
+            # Check if pool is already imported
+            if zpool list "$POOL" >/dev/null 2>&1; then
+              log info "ZFS pool '$POOL' is already imported"
+              continue
+            fi
+
+            # Try to import pool
+            if zpool import "$POOL" 2>/dev/null; then
+              log info "Successfully imported ZFS pool: $POOL"
+            else
+              log info "Waiting for ZFS pool '$POOL' (device may not be ready yet)"
+              ALL_IMPORTED=false
+            fi
+          done
+
+          # If all pools are imported, stop the timer to avoid repeated executions
+          if [ "$ALL_IMPORTED" = true ]; then
+            log info "All pools imported successfully. Stopping timer."
+            systemctl stop zfs-import-pools.timer
+          fi
+
+          exit 0
+        dest: /usr/local/bin/import-zfs-pools.sh
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Enable ZFS pool import timer on boot
+      systemd:
+        name: zfs-import-pools.timer
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+  handlers:
+    - name: Reload systemd
+      systemd:
+        daemon_reload: yes

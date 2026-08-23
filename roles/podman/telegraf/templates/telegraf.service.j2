@@ -1,0 +1,18 @@
+[Unit]
+Description=Telegraf metrics agent for rootless Podman ({{ telegraf_user }})
+Documentation=https://github.com/influxdata/telegraf
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# systemd --user sets this already; pinned explicitly so podman always finds
+# the rootless socket even if the unit is started from a stripped environment.
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+ExecStart={{ telegraf_binary }} --config {{ telegraf_config_dir }}/telegraf.conf
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=30s
+
+[Install]
+WantedBy=default.target

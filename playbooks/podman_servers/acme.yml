@@ -1,0 +1,226 @@
+---
+- name: Configure ACME.sh SSL Certificate Management
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  vars:
+    dns_zones: "{{ ([DNS_ZONE.external] if DNS_ZONE.external is defined and DNS_ZONE.external else [])
+                 + ([DNS_ZONE.internal] if DNS_ZONE.internal is defined and DNS_ZONE.internal else []) }}"
+
+  tasks:
+    # ============================================================================
+    # Make sure at least one DNS zone variable is defined
+    # ============================================================================
+    - name: Ensure at least one DNS zone variable is defined
+      assert:
+        that:
+          - dns_zones is defined and dns_zones | length > 0
+
+    # ============================================================================
+    # Install dependencies
+    # ============================================================================
+    - name: Install acme.sh dependencies
+      package:
+        name:
+          - curl
+          - openssl
+          - cron
+        state: present
+
+    # ============================================================================
+    # Install ACME.sh
+    # ============================================================================
+    - name: Check if acme.sh is installed
+      stat:
+        path: "{{ PODMAN_SERVER_ACME_HOME }}/acme.sh"
+      register: acme_installed
+
+    - name: Clone acme.sh repository
+      git:
+        repo: https://github.com/acmesh-official/acme.sh.git
+        dest: /tmp/acme.sh
+        version: master
+      when: not acme_installed.stat.exists
+      register: acme_cloned
+
+    - name: Install acme.sh
+      shell: cd /tmp/acme.sh && ./acme.sh --install --home {{ PODMAN_SERVER_ACME_HOME }}
+      when: acme_cloned is not skipped
+      environment:
+        LE_WORKING_DIR: "{{ PODMAN_SERVER_ACME_HOME }}"
+
+    - name: Set Let's Encrypt as default CA
+      shell: |
+        {{ PODMAN_SERVER_ACME_HOME }}/acme.sh --set-default-ca --server letsencrypt --home {{ PODMAN_SERVER_ACME_HOME }}
+      environment:
+        LE_WORKING_DIR: "{{ PODMAN_SERVER_ACME_HOME }}"
+      ignore_errors: yes
+
+    - name: Update acme.sh if already installed
+      shell: |
+        {{ PODMAN_SERVER_ACME_HOME }}/acme.sh --upgrade --home {{ PODMAN_SERVER_ACME_HOME }}
+      when: acme_installed.stat.exists
+      environment:
+        LE_WORKING_DIR: "{{ PODMAN_SERVER_ACME_HOME }}"
+      register: acme_upgrade
+      changed_when: "'Upgraded' in acme_upgrade.stdout"
+      ignore_errors: yes
+
+    - name: Create acme.sh certificate directory
+      file:
+        path: "{{ PODMAN_SERVER_ACME_HOME }}"
+        state: directory
+        owner: "{{ PODMAN_SERVER_ACME_USER }}"
+        group: "{{ PODMAN_SERVER_ACME_USER }}"
+        mode: '0755'
+
+    # ============================================================================
+    # Generate certificates for DNS zones (internal DNS server)
+    # ============================================================================
+
+    - name: Create acme.sh post-issue hook script
+      copy:
+        dest: "{{ PODMAN_SERVER_ACME_HOME }}/post-issue-hook-{{ item.name }}.sh"
+        owner: root
+        group: root
+        mode: '0755'
+        content: |
+          #!/bin/bash
+          # Post-issue hook for acme.sh - sets correct permissions on certificates
+          set -e
+
+          # Ensure certificates have correct ownership and permissions
+          chown root:www-data {{ item.ssl_certificate }} \
+                              {{ item.ssl_certificate_key }} \
+                              {{ item.ssl_trusted_certificate }}
+
+          chmod 0640 {{ item.ssl_certificate }} \
+                     {{ item.ssl_certificate_key }} \
+                     {{ item.ssl_trusted_certificate }}
+
+          exit 0
+      loop: "{{ dns_zones }}"
+
+    - name: Create certificate directory for DNS zone
+      file:
+        path: "{{ item.ssl_certificate | dirname }}"
+        state: directory
+        owner: root
+        group: www-data
+        mode: '0750'
+      loop: "{{ dns_zones }}"
+
+    - name: Create certificate directory for DNS zone keys
+      file:
+        path: "{{ item.ssl_certificate_key | dirname }}"
+        state: directory
+        owner: root
+        group: www-data
+        mode: '0750'
+      loop: "{{ dns_zones }}"
+
+    - name: Create certificate directory for DNS zone trusted certificates
+      file:
+        path: "{{ item.ssl_trusted_certificate | dirname }}"
+        state: directory
+        owner: root
+        group: www-data
+        mode: '0750'
+      loop: "{{ dns_zones }}"
+
+    - name: Generate ACME.sh certificates
+      shell: |
+        {{ PODMAN_SERVER_ACME_HOME }}/acme.sh \
+          --issue \
+          --dns dns_netcup \
+          -d *.{{ item.name }}
+      environment:
+        NC_Apikey: "{{ NETCUP_API_KEY }}"
+        NC_Apipw: "{{ NETCUP_API_PASSWORD }}"
+        NC_CID: "{{ NETCUP_CID }}"
+      loop: "{{ dns_zones }}"
+      register: acme_result
+      failed_when: acme_result.rc not in [0, 1, 2]
+      changed_when: acme_result.rc == 0
+
+    - name: Install certificates for DNS zone
+      shell: |
+        {{ PODMAN_SERVER_ACME_HOME }}/acme.sh \
+          --install-cert -d *.{{ item.name }} \
+          --fullchain-file {{ item.ssl_certificate }} \
+          --key-file {{ item.ssl_certificate_key }} \
+          --ca-file {{ item.ssl_trusted_certificate }} \
+          --reloadcmd "systemctl restart nginx"
+      environment:
+        LE_WORKING_DIR: "{{ PODMAN_SERVER_ACME_HOME }}"
+      loop: "{{ dns_zones }}"
+      register: acme_install_result
+      failed_when: acme_install_result.rc not in [0, 1, 2]
+      changed_when: acme_install_result.rc == 0
+      ignore_errors: yes
+
+    # ============================================================================
+    # Create systemd service for ACME.sh renewal
+    # ============================================================================
+    - name: Create acme.sh renewal systemd service
+      copy:
+        dest: /etc/systemd/system/acme-renew.service
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=ACME.sh Certificate Renewal
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=oneshot
+          User=root
+          ExecStart={{ PODMAN_SERVER_ACME_HOME }}/acme.sh --renew-all --home {{ PODMAN_SERVER_ACME_HOME }}
+          StandardOutput=journal
+          StandardError=journal
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: reload systemd
+
+    - name: Create acme.sh renewal systemd timer
+      copy:
+        dest: /etc/systemd/system/acme-renew.timer
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=ACME.sh Certificate Renewal Timer
+          Requires=acme-renew.service
+
+          [Timer]
+          # Run at 2 AM daily
+          OnCalendar=daily
+          OnCalendar=*-*-* 02:00:00
+          # Run on boot if it was missed
+          Persistent=true
+          # Randomize start time to avoid thundering herd
+          RandomizedDelaySec=1h
+
+          [Install]
+          WantedBy=timers.target
+      notify: reload systemd
+
+    - name: Enable and start acme.sh renewal timer
+      systemd:
+        name: acme-renew.timer
+        enabled: yes
+        state: started
+        daemon_reload: yes
+
+    # ============================================================================
+    # Create systemd service for certificate installation hooks
+    # ============================================================================
+
+  handlers:
+    - name: reload systemd
+      systemd:
+        daemon_reload: yes

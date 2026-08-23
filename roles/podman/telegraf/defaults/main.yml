@@ -1,0 +1,32 @@
+---
+# Default variables for the podman/telegraf role
+# These can be overridden when calling the role
+
+# Required variables:
+#   telegraf_user       - OS username of the podman user the agent runs as
+
+# Paths (the role runs as telegraf_user, everything lives in its home)
+telegraf_user_home: "/home/{{ telegraf_user }}"
+telegraf_config_dir: "{{ telegraf_user_home }}/.config/telegraf"
+telegraf_systemd_user_dir: "{{ telegraf_user_home }}/.config/systemd/user"
+
+# Binaries installed system-wide by playbooks/monitoring/setup-telegraf.yml
+telegraf_binary: /usr/bin/telegraf
+telegraf_podman_binary: /usr/bin/podman
+telegraf_stats_normalizer: /usr/local/bin/podman-stats-normalize
+telegraf_pod_network_collector: /usr/local/bin/podman-pod-network-metrics
+
+# Upper bound for the pod network collector - it forks podman twice, so give it
+# more room than the exec input's 5s default.
+telegraf_pod_network_timeout: "20s"
+
+# Collection / flush cadence
+telegraf_interval: "60s"
+
+# InfluxDB write target - defaults to the monitoring stack's own InfluxDB
+# (group_vars/monitoring/env.yml), override when calling the role to ship
+# metrics somewhere else.
+telegraf_influxdb_url: "https://{{ monitoring_influxdb_url }}"
+telegraf_influxdb_org: "{{ monitoring_influxdb_init_org }}"
+telegraf_influxdb_bucket: "{{ monitoring_influxdb_init_bucket }}"
+telegraf_influxdb_token: "{{ monitoring_influxdb_token }}"

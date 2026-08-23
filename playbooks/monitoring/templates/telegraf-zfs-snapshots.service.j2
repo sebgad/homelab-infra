@@ -1,0 +1,24 @@
+[Unit]
+Description=Telegraf agent shipping ZFS snapshot metrics to InfluxDB
+Documentation=https://github.com/influxdata/telegraf
+After=network-online.target zfs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=telegraf
+Group=telegraf
+ExecStart={{ zfs_snapshot_telegraf_binary }} --config {{ zfs_snapshot_telegraf_config }}
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=30s
+
+# The agent reads one config file and forks one collector through sudo, so it
+# needs neither home directories nor a writable system tree. NoNewPrivileges is
+# deliberately *not* set here - it would break the sudo call.
+ProtectHome=yes
+ProtectSystem=full
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

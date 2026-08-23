@@ -1,0 +1,154 @@
+# Upstream backend servers
+upstream {{ site_name }}-upstream {
+    zone {{ site_name }}-upstream 64k;
+    server {{ nginx_upstream_server }} max_fails=3 fail_timeout=30s;
+    keepalive 32;
+}
+
+# HTTP redirect to HTTPS
+{% if ssl_enabled | default(false) %}
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{ domain }};
+
+    location / {
+        return 301 https://$server_name$request_uri;
+    }
+}
+
+{% if extra_definitions is defined %}
+    # Extra custom definitions
+{{ extra_definitions | indent(4) }}
+{% endif %}
+
+# HTTPS server
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+
+    server_name {{ domain }};
+
+{% if ssl_certificate_path is defined %}
+    # SSL Certificates
+    ssl_certificate {{ ssl_certificate_path }};
+    ssl_certificate_key {{ ssl_certificate_key_path }};
+    ssl_trusted_certificate {{ ssl_trusted_certificate_path }};
+{% endif %}
+
+    # Security Headers
+    add_header Strict-Transport-Security "max-age={{ hsts_max_age | default('63072000') }}; includeSubDomains; preload" always;
+{% if x_content_type_options is defined %}
+    add_header X-Content-Type-Options "{{ x_content_type_options }}" always;
+{% endif %}
+{% if x_frame_options is defined %}
+    add_header X-Frame-Options "{{ x_frame_options }}" always;
+{% endif %}
+{% if x_xss_protection is defined %}
+    add_header X-XSS-Protection "{{ x_xss_protection }}" always;
+{% endif %}
+{% if referrer_policy is defined %}
+    add_header Referrer-Policy "{{ referrer_policy }}" always;
+{% endif %}
+{% if permissions_policy is defined %}
+    add_header Permissions-Policy "{{ permissions_policy }}" always;
+{% endif %}
+{% if content_security_policy is defined %}
+    add_header Content-Security-Policy "{{ content_security_policy }}" always;
+{% endif %}
+{% if cross_origin_opener_policy is defined %}
+    add_header Cross-Origin-Opener-Policy "{{ cross_origin_opener_policy }}" always;
+{% endif %}
+{% if cross_origin_resource_policy is defined %}
+    add_header Cross-Origin-Resource-Policy "{{ cross_origin_resource_policy }}" always;
+{% endif %}
+{% if cross_origin_embedder_policy is defined %}
+    add_header Cross-Origin-Embedder-Policy "{{ cross_origin_embedder_policy }}" always;
+{% endif %}
+
+    # deny allow hidden files, except for well-known
+    location ~ /\.(?!well-known) {
+        deny all;
+    }
+
+    # Remove X-Powered-By header (information leak)
+    fastcgi_hide_header X-Powered-By;
+    proxy_hide_header X-Powered-By;
+
+    # Logging
+    access_log /var/log/nginx/{{ domain }}.access.log;
+    error_log /var/log/nginx/{{ domain }}.error.log warn;
+
+    # Buffer settings
+    client_max_body_size {{ client_max_body_size | default('20M') }};
+    client_body_buffer_size {{ client_body_buffer_size }};
+    proxy_request_buffering off;
+    proxy_buffering off;
+
+{% if extra_params is defined %}
+    # Extra timeout settings
+{% for param in extra_params %}
+    {{ param | indent(4) }};
+{% endfor %}
+{% endif %}
+
+    location / {
+{% if upstream_ssl %}
+        proxy_pass https://{{ site_name }}-upstream;
+{% else %}
+        proxy_pass http://{{ site_name }}-upstream;
+{% endif %}
+{{ proxy_headers | indent(8) }}
+
+{% if custom_headers is defined %}
+{% for header in custom_headers %}
+        proxy_set_header {{ header }};
+{% endfor %}
+{% endif %}
+    }
+}
+{% else %}
+# HTTP server (no SSL)
+server {
+    listen {{ listen_port | default('80') }};
+    listen [::]:{{ listen_port | default('80') }};
+    server_name {{ domain }};
+
+    # Buffer settings
+    client_max_body_size {{ client_max_body_size | default('20M') }};
+    client_body_buffer_size 128k;
+    proxy_request_buffering off;
+    proxy_buffering off;
+
+{% if extra_timeouts is defined %}
+    # Extra timeout settings
+{% for key, value in extra_timeouts.items() %}
+    {{ key | replace('_', '_') }} {{ value }};
+{% endfor %}
+{% endif %}
+
+    # Logging
+    access_log /var/log/nginx/{{ domain }}.access.log;
+    error_log /var/log/nginx/{{ domain }}.error.log warn;
+
+    location / {
+{% if upstream_ssl %}
+        proxy_pass https://{{ site_name }}-upstream;
+{% else %}
+        proxy_pass http://{{ site_name }}-upstream;
+{% endif %}
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+{% if custom_headers is defined %}
+{% for key, value in custom_headers.items() %}
+        proxy_set_header {{ key }} {{ value }};
+{% endfor %}
+{% endif %}
+    }
+}
+{% endif %}

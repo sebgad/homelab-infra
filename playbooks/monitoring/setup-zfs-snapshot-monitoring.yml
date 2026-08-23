@@ -1,0 +1,239 @@
+---
+# ZFS snapshots are created on the NFS server (zfs-autobackup, see
+# playbooks/nfs_servers/setup-storage.yml), but observing them is a monitoring
+# concern - so, like setup-telegraf.yml, this play lives here and targets
+# nfs_servers rather than sitting under playbooks/nfs_servers.
+#
+# It installs a dedicated Telegraf instance that runs
+# playbooks/monitoring/files/zfs-snapshot-metrics.py every
+# monitoring_zfs_snapshot_interval and writes the result to the monitoring
+# InfluxDB. Every dataset is reported, including the ones with no snapshot at
+# all, so "dataset X has not been snapshotted since Y" and "backup job X went
+# stale" are both alertable in Grafana. Measurements: zfs_dataset_snapshots,
+# zfs_snapshot_group, zfs_snapshot_collector - see the collector's docstring.
+#
+# The same instance runs a second collector, zfs-backup-job-metrics.py, for the
+# outcome of the backup jobs themselves - exit codes, timer state and the
+# offsite target. Measurements: zfs_backup_job, zfs_backup_unit,
+# zfs_backup_remote, zfs_backup_remote_probe, zfs_backup_job_collector.
+# See docs/zfs-backup-job-monitoring.md.
+#
+# The InfluxDB credentials come from the monitoring group_vars; nfs_servers is
+# a child of the monitoring group in inventories/*/hosts.ini.
+- name: Ship ZFS snapshot metrics from NFS servers to InfluxDB
+  hosts: nfs_servers
+  become: yes
+  gather_facts: yes
+
+  vars:
+    zfs_snapshot_collector_path: /usr/local/bin/zfs-snapshot-metrics
+    zfs_backup_job_collector_path: /usr/local/bin/zfs-backup-job-metrics
+    zfs_snapshot_telegraf_binary: /usr/bin/telegraf
+    zfs_snapshot_telegraf_unit: telegraf-zfs-snapshots
+    zfs_snapshot_telegraf_config: /etc/telegraf/zfs-snapshots.conf
+    zfs_snapshot_sudoers_file: /etc/sudoers.d/telegraf-zfs-snapshot-metrics
+
+    # Collection cadence and dataset filters - override in
+    # inventories/<env>/group_vars/monitoring/env.yml.
+    zfs_snapshot_interval: "{{ monitoring_zfs_snapshot_interval | default('300s') }}"
+    zfs_snapshot_timeout: "{{ monitoring_zfs_snapshot_timeout | default('60s') }}"
+    zfs_snapshot_exclude_patterns: "{{ monitoring_zfs_snapshot_exclude_patterns | default([]) }}"
+    zfs_snapshot_include_patterns: "{{ monitoring_zfs_snapshot_include_patterns | default([]) }}"
+
+    # Where the backup scripts drop their outcome - must match
+    # zfs_backup_status_dir in playbooks/nfs_servers/setup-storage.yml.
+    zfs_backup_status_dir: "{{ monitoring_zfs_backup_status_dir | default('/var/lib/zfs-backup-status') }}"
+    zfs_backup_units: "{{ monitoring_zfs_backup_units | default(['zfs-autobackup.service', 'zfs-autobackup.timer', 'zfs-offsite-autobackup.service', 'zfs-offsite-autobackup.timer']) }}"
+
+    # Write target - same InfluxDB the per-user Podman agents report to.
+    zfs_snapshot_influxdb_url: "https://{{ monitoring_influxdb_url }}"
+    zfs_snapshot_influxdb_org: "{{ monitoring_influxdb_init_org }}"
+    zfs_snapshot_influxdb_bucket: "{{ monitoring_influxdb_init_bucket }}"
+    zfs_snapshot_influxdb_token: "{{ monitoring_influxdb_token }}"
+
+  tasks:
+    # ============================================================================
+    # Preconditions
+    # ============================================================================
+    - name: Ensure the InfluxDB write target is configured
+      ansible.builtin.assert:
+        that:
+          - monitoring_influxdb_url is defined
+          - monitoring_influxdb_init_org is defined
+          - monitoring_influxdb_init_bucket is defined
+          - monitoring_influxdb_token is defined
+        fail_msg: >-
+          The monitoring group_vars are not available on this host. Add the
+          nfs_servers group as a child of [monitoring] in the inventory and
+          provide monitoring_influxdb_token in group_vars/monitoring/vault.yml.
+
+    # ============================================================================
+    # Installation (Telegraf binary from the InfluxData repository)
+    # ============================================================================
+    - name: Download InfluxData archive key
+      ansible.builtin.get_url:
+        url: https://repos.influxdata.com/influxdata-archive.key
+        dest: /tmp/influxdata-archive.key
+        mode: '0644'
+
+    - name: Verify GPG fingerprint and install dearmored key
+      ansible.builtin.shell: |
+        gpg --show-keys --with-fingerprint --with-colons /tmp/influxdata-archive.key 2>&1 \
+          | grep -q '^fpr:\+24C975CBA61A024EE1B631787C3D57159FC2F927:$' \
+        && cat /tmp/influxdata-archive.key \
+          | gpg --dearmor \
+          | tee /etc/apt/trusted.gpg.d/influxdata-archive.gpg > /dev/null
+      args:
+        creates: /etc/apt/trusted.gpg.d/influxdata-archive.gpg
+
+    - name: Add InfluxData apt repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/influxdata.list
+        content: |
+          deb [signed-by=/etc/apt/trusted.gpg.d/influxdata-archive.gpg] https://repos.influxdata.com/debian stable main
+        mode: '0644'
+
+    - name: Install Telegraf
+      ansible.builtin.apt:
+        name: telegraf
+        state: present
+        update_cache: yes
+
+    # The packaged unit is enabled by the postinst and would run with the
+    # distribution's default telegraf.conf (default host inputs, no output).
+    # Only the explicitly configured instance below should run here.
+    - name: Disable the packaged Telegraf instance
+      ansible.builtin.systemd:
+        name: telegraf.service
+        state: stopped
+        enabled: no
+      failed_when: false
+
+    # ============================================================================
+    # Collector
+    # ============================================================================
+    - name: Deploy ZFS snapshot metrics collector
+      ansible.builtin.copy:
+        src: zfs-snapshot-metrics.py
+        dest: "{{ zfs_snapshot_collector_path }}"
+        owner: root
+        group: root
+        mode: '0755'
+      notify: Restart ZFS snapshot Telegraf agent
+
+    # Reading ZFS state requires root. Rather than running the whole agent as
+    # root, telegraf may call exactly this one root-owned script and nothing
+    # else. validate= keeps a syntax error from locking sudo on the host.
+    - name: Allow the telegraf user to run the collector as root
+      ansible.builtin.copy:
+        dest: "{{ zfs_snapshot_sudoers_file }}"
+        content: |
+          # Managed by Ansible - playbooks/monitoring/setup-zfs-snapshot-monitoring.yml
+          telegraf ALL=(root) NOPASSWD: {{ zfs_snapshot_collector_path }}
+        owner: root
+        group: root
+        mode: '0440'
+        validate: 'visudo -cf %s'
+
+    - name: Verify the collector runs as the telegraf user
+      ansible.builtin.command: >-
+        runuser -u telegraf -- /usr/bin/sudo -n {{ zfs_snapshot_collector_path }}
+      register: zfs_snapshot_probe
+      changed_when: false
+      failed_when: >-
+        zfs_snapshot_probe.rc != 0
+        or 'zfs_snapshot_collector' not in zfs_snapshot_probe.stdout
+
+    - name: Show the datasets currently reported
+      ansible.builtin.debug:
+        msg: "{{ zfs_snapshot_probe.stdout_lines | select('search', '^zfs_dataset_snapshots') | list }}"
+
+    # ============================================================================
+    # Backup job outcome collector
+    # ============================================================================
+    # Snapshot age says a dataset has a recent snapshot; it does not say whether
+    # the job that should have made it succeeded, was skipped because its lock
+    # was held, or whether the timer still fires at all. This collector reads the
+    # status files the backup scripts write, plus `systemctl show`, and it
+    # reports the offsite target captured over SSH while the tunnel was up -
+    # that host is not in the inventory and cannot be polled directly.
+    #
+    # Unlike the snapshot collector this one needs no privileges: the status
+    # files are world-readable and `systemctl show` is a read-only query.
+    - name: Deploy ZFS backup job metrics collector
+      ansible.builtin.copy:
+        src: zfs-backup-job-metrics.py
+        dest: "{{ zfs_backup_job_collector_path }}"
+        owner: root
+        group: root
+        mode: '0755'
+      notify: Restart ZFS snapshot Telegraf agent
+
+    # The directory is created by playbooks/nfs_servers/setup-storage.yml, and
+    # the status files inside it only appear once a backup has run. Create it
+    # here too so the collector has something to read on a host where the
+    # monitoring is rolled out before the first backup.
+    - name: Ensure the backup status directory exists
+      ansible.builtin.file:
+        path: "{{ zfs_backup_status_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Verify the backup job collector runs as the telegraf user
+      ansible.builtin.command: >-
+        runuser -u telegraf -- {{ zfs_backup_job_collector_path }}
+        --status-dir {{ zfs_backup_status_dir }}
+        {% for unit in zfs_backup_units %}--unit {{ unit }} {% endfor %}
+      register: zfs_backup_job_probe
+      changed_when: false
+      failed_when: >-
+        zfs_backup_job_probe.rc != 0
+        or 'zfs_backup_job_collector' not in zfs_backup_job_probe.stdout
+
+    - name: Show the backup job state currently reported
+      ansible.builtin.debug:
+        msg: "{{ zfs_backup_job_probe.stdout_lines | select('search', '^zfs_backup_(job|unit),') | list }}"
+
+    # ============================================================================
+    # Telegraf instance
+    # ============================================================================
+    # Mode 0640 root:telegraf - the file carries the InfluxDB write token.
+    - name: Deploy Telegraf configuration for ZFS snapshot metrics
+      ansible.builtin.template:
+        src: zfs-snapshots-telegraf.conf.j2
+        dest: "{{ zfs_snapshot_telegraf_config }}"
+        owner: root
+        group: telegraf
+        mode: '0640'
+      notify: Restart ZFS snapshot Telegraf agent
+
+    - name: Deploy Telegraf systemd unit for ZFS snapshot metrics
+      ansible.builtin.template:
+        src: telegraf-zfs-snapshots.service.j2
+        dest: "/etc/systemd/system/{{ zfs_snapshot_telegraf_unit }}.service"
+        owner: root
+        group: root
+        mode: '0644'
+      notify:
+        - Reload systemd
+        - Restart ZFS snapshot Telegraf agent
+
+    - name: Enable and start the ZFS snapshot Telegraf agent
+      ansible.builtin.systemd:
+        name: "{{ zfs_snapshot_telegraf_unit }}.service"
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: yes
+
+    - name: Restart ZFS snapshot Telegraf agent
+      ansible.builtin.systemd:
+        name: "{{ zfs_snapshot_telegraf_unit }}.service"
+        state: restarted
+        daemon_reload: yes

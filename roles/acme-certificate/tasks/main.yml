@@ -1,0 +1,277 @@
+---
+
+# Install dependencies
+- name: Install acme.sh dependencies
+  package:
+    name:
+      - curl
+      - openssl
+      - cron
+    state: present
+  when: acme_install_dependencies | default(true)
+
+# Create a group ssl-certs if it doesn't exist
+- name: Create ssl-certs group
+  group:
+    name: "{{ cert_group }}"
+    state: present
+
+# Add group to cert_owner user if it doesn't exist
+- name: Add group to cert_owner user
+  user:
+    name: "{{ cert_owner }}"
+    groups: "{{ cert_group }}"
+    append: yes
+
+# Check if acme.sh is installed
+- name: Check if acme.sh is installed
+  stat:
+    path: "{{ acme_home }}/acme.sh"
+  register: acme_installed
+
+# Clone and install acme.sh
+- name: Clone acme.sh repository
+  git:
+    repo: https://github.com/acmesh-official/acme.sh.git
+    dest: /tmp/acme.sh
+    version: master
+  when: not acme_installed.stat.exists
+  register: acme_cloned
+
+- name: Create acme.sh home directory
+  file:
+    path: "{{ acme_home }}"
+    state: directory
+    owner: "{{ acme_user }}"
+    group: "{{ acme_user }}"
+    mode: '0755'
+  when: acme_cloned is not skipped
+
+- name: Install acme.sh
+  shell: cd /tmp/acme.sh && ./acme.sh --install --home {{ acme_home }}
+  environment:
+    LE_WORKING_DIR: "{{ acme_home }}"
+  when: acme_cloned is not skipped
+
+- name: Set Let's Encrypt as default CA
+  shell: |
+    {{ acme_home }}/acme.sh --set-default-ca --server letsencrypt --home {{ acme_home }}
+  environment:
+    LE_WORKING_DIR: "{{ acme_home }}"
+  ignore_errors: yes
+
+- name: Update acme.sh if already installed
+  shell: |
+    {{ acme_home }}/acme.sh --upgrade --home {{ acme_home }}
+  environment:
+    LE_WORKING_DIR: "{{ acme_home }}"
+  register: acme_upgrade
+  changed_when: "'Upgraded' in acme_upgrade.stdout"
+  ignore_errors: yes
+  when: acme_installed.stat.exists
+
+# Change ownership of acme.sh directory
+- name: Change ownership of acme.sh directory
+  file:
+    path: "{{ acme_home }}"
+    state: directory
+    owner: "{{ acme_user }}"
+    group: "{{ acme_user }}"
+    mode: '0755'
+
+- name: Create shared certificate directory
+  file:
+    path: "{{ cert_root_directory }}/{{ acme_domain }}"
+    state: directory
+    owner: "{{ cert_owner }}"
+    group: "{{ cert_group }}"
+    mode: '0750'
+
+- name: Create post-install hook script if not defined yet
+  copy:
+    dest: "{{ cert_post_install_hook }}"
+    owner: "{{ cert_owner }}"
+    group: "{{ cert_group }}"
+    mode: '0750'
+    force: no
+    content: |
+      #!/bin/bash
+      echo "Post-install hook executed for {{ acme_domain }}"
+  when: cert_post_install_hook is defined
+
+- name: Check whether certificate path exists for domain {{ acme_domain }}
+  stat:
+    path: "{{ acme_home }}/{{ acme_domain }}"
+  when: acme_domain is defined
+  register: cert_check
+  failed_when: false
+  changed_when: false
+
+- name: Generate ACME.sh certificate for domain {{ acme_domain }} using Netcup DNS API
+  shell: |
+    {{ acme_home }}/acme.sh \
+      --issue \
+      --dns dns_netcup \
+      {% if use_letsencrypt_staging %}--staging \{% endif %}
+      -d "{{ acme_domain }}"
+  environment:
+    LE_WORKING_DIR: "{{ acme_home }}"
+    NC_Apikey: "{{ NETCUP_API_KEY }}"
+    NC_Apipw: "{{ NETCUP_API_PASSWORD }}"
+    NC_CID: "{{ NETCUP_CID }}"
+  when:
+    - acme_domain is defined
+    - cert_check.stat.exists == false
+  register: acme_result
+  failed_when:
+    - acme_result.rc != 0
+    - "'Domains not changed' not in acme_result.stdout"
+  changed_when: "'Issued cert' in acme_result.stdout or 'Domains not changed' in acme_result.stdout"
+  ignore_errors: yes
+
+- name: Debug - Certificate generation result
+  debug:
+    msg: |
+      ACME Result
+      ===========
+      Certificate exists: {{ cert_check.stat.exists }}
+      Changed: {{ acme_result is changed }}
+      RC: {{ acme_result.rc | default('skipped - cert exists') }}
+      Stdout: {{ acme_result.stdout | default('empty') }}
+      Stderr: {{ acme_result.stderr | default('empty') }}
+  when:
+    - acme_domain is defined
+    - cert_check.stat.exists == false
+
+- name: Verify certificate files exist in acme.sh storage
+  stat:
+    path: "{{ acme_home }}/{{ acme_domain }}_ecc/{{ acme_domain }}.cer"
+  register: acme_cert_file
+  when: acme_domain is defined
+
+- name: Install certificates to certificate directory
+  shell: |
+    {{ acme_home }}/acme.sh \
+      --install-cert -d "{{ acme_domain }}" \
+      --key-file "{{ cert_root_directory }}/{{ acme_domain }}/privkey.pem" \
+      --fullchain-file "{{ cert_root_directory }}/{{ acme_domain }}/fullchain.pem" \
+      --cert-file "{{ cert_root_directory }}/{{ acme_domain }}/cert.pem" \
+      --ca-file "{{ cert_root_directory }}/{{ acme_domain }}/ca.pem" \
+      {% if cert_post_install_hook is defined %}--reloadcmd "sh {{ cert_post_install_hook }}"{% endif %}
+  environment:
+    LE_WORKING_DIR: "{{ acme_home }}"
+  when:
+    - acme_domain is defined
+    - acme_cert_file.stat.exists
+  register: acme_install_result
+  ignore_errors: yes
+
+- name: Debug - Certificate installation result
+  debug:
+    msg: |
+      Certificate Installation
+      ========================
+      Certificate file exists: {{ acme_cert_file.stat.exists | default(false) }}
+      Changed: {{ acme_install_result is changed }}
+      RC: {{ acme_install_result.rc | default('unknown') }}
+      Stdout: {{ acme_install_result.stdout | default('empty') }}
+      Stderr: {{ acme_install_result.stderr | default('empty') }}
+  when:
+    - acme_domain is defined
+
+- name: Set proper permissions on private key
+  file:
+    path: "{{ cert_root_directory }}/{{ acme_domain }}/privkey.pem"
+    owner: "{{ cert_owner }}"
+    group: "{{ cert_group }}"
+    mode: "0640"
+  when:
+    - acme_domain is defined
+  ignore_errors: yes
+
+- name: Set proper permissions on fullchain certificate
+  file:
+    path: "{{ cert_root_directory }}/{{ acme_domain }}/fullchain.pem"
+    owner: "{{ cert_owner }}"
+    group: "{{ cert_group }}"
+    mode: "0644"
+  when:
+    - acme_domain is defined
+  ignore_errors: yes
+
+- name: Set proper permissions on cert.pem certificate
+  file:
+    path: "{{ cert_root_directory }}/{{ acme_domain }}/cert.pem"
+    owner: "{{ cert_owner }}"
+    group: "{{ cert_group }}"
+    mode: "0644"
+  when:
+    - acme_domain is defined
+  ignore_errors: yes
+
+- name: Set proper permissions on ca.pem certificate
+  file:
+    path: "{{ cert_root_directory }}/{{ acme_domain }}/ca.pem"
+    owner: "{{ cert_owner }}"
+    group: "{{ cert_group }}"
+    mode: "0644"
+  when:
+    - acme_domain is defined
+  ignore_errors: yes
+
+# ============================================================================
+# Create systemd service for ACME.sh renewal
+# ============================================================================
+- name: Create acme.sh renewal systemd service
+  copy:
+    dest: /etc/systemd/system/acme-renew.service
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=ACME.sh Certificate Renewal
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      User=root
+      ExecStart={{ acme_home }}/acme.sh --renew-all --home {{ acme_home }}
+      StandardOutput=journal
+      StandardError=journal
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: reload systemd
+
+- name: Create acme.sh renewal systemd timer
+  copy:
+    dest: /etc/systemd/system/acme-renew.timer
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=ACME.sh Certificate Renewal Timer
+      Requires=acme-renew.service
+
+      [Timer]
+      # Run at 2 AM daily
+      OnCalendar=daily
+      OnCalendar=*-*-* 02:00:00
+      # Run on boot if it was missed
+      Persistent=true
+      # Randomize start time to avoid thundering herd
+      RandomizedDelaySec=1h
+
+      [Install]
+      WantedBy=timers.target
+  notify: reload systemd
+
+- name: Enable and start acme.sh renewal timer
+  systemd:
+    name: acme-renew.timer
+    enabled: yes
+    state: started
+    daemon_reload: yes

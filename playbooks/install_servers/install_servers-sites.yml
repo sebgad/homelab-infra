@@ -1,0 +1,5 @@
+---
+# Main playbook that orchestrates all Install-Server server configuration playbooks
+- import_playbook: setup-system.yml
+- import_playbook: setup-services.yml
+- import_playbook: setup-users.yml

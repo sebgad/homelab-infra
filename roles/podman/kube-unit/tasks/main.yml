@@ -1,0 +1,70 @@
+---
+
+- name: Create systemd unit directory if it doesn't exist
+  file:
+    path: "{{ (kube_unit_path | dirname) }}"
+    state: directory
+    mode: '0744'
+
+- name: Create systemd unit directory if it doesn't exist
+  file:
+    path: "~/.config/systemd/user"
+    state: directory
+    mode: '0744'
+
+- name: Generate systemd kube unit file for application
+  template:
+    src: app.kube.j2
+    dest: "{{ kube_unit_path }}"
+    mode: '0644'
+  vars:
+    kube_unit_description: "Kube file for manifest {{ kube_manifest_file | basename }}"
+    kube_after_targets: "{{ 'network-online.target' }}"
+    kube_wants_targets: "{{ 'network-online.target' }}"
+  when:
+    - kube_manifest_file is defined
+    - kube_unit_path is defined
+  register: kube_unit_file
+
+- name: Generate systemd timer unit file for podman prune
+  template:
+    src: app-podman-image-prune.timer.j2
+    dest: "~/.config/systemd/user/podman-image-prune.timer"
+    mode: '0644'
+
+- name: Generate systemd service unit file for podman prune
+  template:
+    src: app-podman-image-prune.service.j2
+    dest: "~/.config/systemd/user/podman-image-prune.service"
+    mode: '0644'
+
+- name: Generate systemd timer unit file for podman-monitor
+  template:
+    src: podman-monitor.timer.j2
+    dest: "~/.config/systemd/user/podman-monitor.timer"
+    mode: '0644'
+
+- name: Generate systemd service unit file for podman-monitor
+  template:
+    src: podman-monitor.service.j2
+    dest: "~/.config/systemd/user/podman-monitor.service"
+    mode: '0644'
+
+- name: Daemon reload systemd user units
+  systemd:
+    daemon_reload: yes
+    scope: user
+
+- name: Enable and start Podman prune timer
+  systemd:
+    name: "podman-image-prune.timer"
+    enabled: yes
+    state: started
+    scope: user
+
+- name: Enable and start Podman monitor timer
+  systemd:
+    name: "podman-monitor.timer"
+    enabled: yes
+    state: started
+    scope: user

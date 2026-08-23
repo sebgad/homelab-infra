@@ -1,0 +1,65 @@
+# Managed by Ansible - roles/podman/telegraf
+#
+# Per-user Telegraf agent. Runs unprivileged inside the systemd --user
+# instance of {{ telegraf_user }}, so podman talks to this user's rootless
+# socket directly - no root process and no machinectl/runuser indirection.
+
+[agent]
+  interval = "{{ telegraf_interval }}"
+  flush_interval = "{{ telegraf_interval }}"
+  hostname = "{{ inventory_hostname }}"
+
+# ── Inputs ────────────────────────────────────────────────────────────────────
+
+# Per-container CPU, memory and block IO. The NetIO_* fields in here are the
+# *pod's* traffic repeated on every container row (containers share the pod's
+# network namespace) - do not sum them, use podman_pod_network below.
+[[inputs.exec]]
+  name_override = "podman_container_stats"
+  interval = "{{ telegraf_interval }}"
+  data_format = "json"
+  tag_keys = ["Name"]
+  ignore_error = true
+  commands = [["bash", "-c", "{{ telegraf_podman_binary }} pod stats --no-stream --format json | {{ telegraf_stats_normalizer }}"]]
+  [inputs.exec.tags]
+    podman_user = "{{ telegraf_user }}"
+
+# Network IO per pod - i.e. per service - read once per network namespace out
+# of /proc/<infra pid>/net/dev, as exact counters rather than podman's rounded
+# "49.84kB", plus the throughput in bits/s between runs.
+#
+# The rate needs the previous sample, which the collector caches in
+# $XDG_RUNTIME_DIR (pinned to /run/user/%U by telegraf.service, and already
+# what lets podman below find the rootless socket).
+# See docs/podman-pod-network-monitoring.md.
+[[inputs.exec]]
+  interval = "{{ telegraf_interval }}"
+  timeout = "{{ telegraf_pod_network_timeout }}"
+  data_format = "influx"
+  ignore_error = true
+  commands = [["{{ telegraf_pod_network_collector }}", "--podman", "{{ telegraf_podman_binary }}"]]
+  [inputs.exec.tags]
+    podman_user = "{{ telegraf_user }}"
+
+[[inputs.exec]]
+  name_override = "podman_pod_ps"
+  interval = "{{ telegraf_interval }}"
+  data_format = "json_v2"
+  ignore_error = true
+  commands = [["{{ telegraf_podman_binary }}","pod","ps","--format","json"]]
+  [inputs.exec.tags]
+    podman_user = "{{ telegraf_user }}"
+
+  [[inputs.exec.json_v2]]
+    [[inputs.exec.json_v2.object]]
+      path = "@this"
+      tags = ["Name"]
+      included_keys = ["Name", "Status"]
+
+# ── Output ────────────────────────────────────────────────────────────────────
+
+[[outputs.influxdb_v2]]
+  urls = ["{{ telegraf_influxdb_url }}"]
+  token = "{{ telegraf_influxdb_token }}"
+  organization = "{{ telegraf_influxdb_org }}"
+  bucket = "{{ telegraf_influxdb_bucket }}"

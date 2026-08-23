@@ -1,0 +1,60 @@
+---
+# ============================================================================
+# Ansible role: podman/telegraf
+# Description: Run a Telegraf agent inside the systemd --user instance of a
+#              rootless Podman user, reporting pod metrics to InfluxDB.
+# ============================================================================
+# Required variables:
+#   telegraf_user - OS username of the podman user the agent runs as
+#
+# The role expects to be imported with `become_user: {{ telegraf_user }}` and
+# XDG_RUNTIME_DIR pointing at that user's runtime dir (see podman/deploy-app).
+# The telegraf binary itself is installed system-wide by
+# playbooks/monitoring/setup-telegraf.yml.
+
+- name: Ensure telegraf_user is defined
+  ansible.builtin.assert:
+    that:
+      - telegraf_user is defined
+      - telegraf_user != ""
+    fail_msg: "The 'telegraf_user' variable must be defined when calling the podman/telegraf role."
+
+- name: Ensure Telegraf config directory exists
+  ansible.builtin.file:
+    path: "{{ telegraf_config_dir }}"
+    state: directory
+    mode: '0700'
+
+- name: Ensure systemd user unit directory exists
+  ansible.builtin.file:
+    path: "{{ telegraf_systemd_user_dir }}"
+    state: directory
+    mode: '0755'
+
+# Mode 0600: the file carries the InfluxDB write token.
+- name: Deploy per-user Telegraf configuration
+  ansible.builtin.template:
+    src: telegraf.conf.j2
+    dest: "{{ telegraf_config_dir }}/telegraf.conf"
+    mode: '0600'
+  register: telegraf_config
+
+- name: Deploy Telegraf systemd user unit
+  ansible.builtin.template:
+    src: telegraf.service.j2
+    dest: "{{ telegraf_systemd_user_dir }}/telegraf.service"
+    mode: '0644'
+  register: telegraf_unit
+
+- name: Reload user systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: yes
+    scope: user
+  when: telegraf_unit is changed
+
+- name: Enable and start per-user Telegraf agent
+  ansible.builtin.systemd:
+    name: telegraf.service
+    enabled: yes
+    state: "{{ 'restarted' if (telegraf_config is changed or telegraf_unit is changed) else 'started' }}"
+    scope: user

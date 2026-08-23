@@ -1,0 +1,36 @@
+---
+- name: Add custom nginx block for paperless-gpt
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+  # ============================================================================
+  # Apply Template file for nginx configuration
+  # ============================================================================
+  - name: Apply nginx configuration template for paperless-gpt
+    template:
+      src: "templates/ollama-backend.yml.j2"
+      dest: "/etc/nginx/sites-available/ollama-backend.conf"
+    become: yes
+    tags: ['nginx-reverse-proxy']
+
+  - name: Enable nginx site configuration for paperless-gpt
+    file:
+      src: "/etc/nginx/sites-available/ollama-backend.conf"
+      dest: "/etc/nginx/sites-enabled/ollama-backend.conf"
+      state: link
+    become: yes
+    tags: ['nginx-reverse-proxy']
+
+  - name: Test nginx configuration
+    command: nginx -t
+    become: yes
+    tags: ['nginx-reverse-proxy']
+
+  - name: Reload nginx
+    service:
+      name: nginx
+      state: reloaded
+    become: yes
+    tags: ['nginx-reverse-proxy']

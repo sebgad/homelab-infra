@@ -1,0 +1,149 @@
+# homelab-infra
+
+Ansible automation for a self-hosted homelab: containerised services running as
+rootless Podman pods on one server, with their persistent data on ZFS datasets
+exported over NFS from another, internal DNS from BIND, TLS from ACME, and
+Telegraf/InfluxDB/Grafana watching all of it.
+
+It is a real deployment rather than a reference architecture, so it is opinionated
+in places. The parts specific to *my* deployment — domain, addresses, credentials —
+are not in this repository; see [Inventories](#inventories-not-in-this-repository).
+
+## Layout
+
+```
+playbooks/<service>/     one directory per service: playbook, templates, files
+roles/                   the shared building blocks the playbooks compose
+inventories/<env>/       git-ignored: hosts.ini + group_vars per environment
+docs/                    how the non-obvious subsystems work
+scripts/                 Proxmox VM provisioning, and the VS Code extension
+ansible.cfg              roles_path, editor for `ansible-vault edit`
+```
+
+There is no top-level site playbook. A service is deployed by running its own
+playbook — `playbooks/nextcloud/nextcloud.yml` — against an environment.
+
+## Host groups
+
+| Group | Runs |
+| --- | --- |
+| `podman_servers` | the service pods, nginx reverse proxy, ACME |
+| `nfs_servers` | ZFS pools, NFS exports, snapshot/backup/offsite jobs |
+| `dns_servers` | BIND, serving the internal zone |
+| `install_servers` | PXE/install tooling |
+| `authentik_servers` | Authentik, where it runs on its own host |
+
+Services are inventory groups too — `[nextcloud:children]` pulls in both
+`nfs_servers` and `podman_servers`, because deploying one touches both.
+
+## How a service is deployed
+
+Every service playbook is the same five-stage pipeline, composed from roles:
+
+1. **`podman/user`** on the podman server — creates the service's unprivileged
+   user and registers its UID and subuid range as facts.
+2. **Fact propagation** — those values are pushed to the NFS server. This is the
+   load-bearing step: a rootless container's files are owned by a *subuid*, so
+   the dataset on the other machine has to be chowned to the mapped ID, not the
+   one the container thinks it is using.
+3. **`storage/zfs-nfs`** on the NFS server — creates the datasets with that
+   ownership and sets `sharenfs` scoped to the podman server.
+4. **`storage/nfs`** on the podman server — mounts them.
+5. **`podman/deploy-app`** — renders a Kubernetes pod manifest, creates any
+   Podman secrets from the vault, and starts it as a systemd **user** unit via
+   `podman kube play` (`podman/kube-unit`).
+
+Then **`nginx-reverse-proxy`** writes the vhost, using certificates that
+**`acme-certificate`** obtained once into a shared directory and that every
+service reuses.
+
+Adding a service means following that shape — [docs/new-service-workflow.md](docs/new-service-workflow.md)
+walks it end to end.
+
+### Tags
+
+Re-running a whole playbook to change one thing is slow. The common tags:
+
+| Tag | Does |
+| --- | --- |
+| `podman-user-setup` | user, UID, subuid |
+| `create-zfs-datasets` | datasets and NFS exports |
+| `create-nfs-mounts` | client-side mounts |
+| `deploy-app` | manifest, secrets, unit |
+| `podman-kube-start` | restart the pod only |
+| `nginx-reverse-proxy` | vhost only |
+
+## Running it
+
+Either from the command line:
+
+```bash
+ansible-playbook -i inventories/production/hosts.ini \
+  playbooks/nextcloud/nextcloud.yml --ask-vault-password
+```
+
+…or from the **Homelab** VS Code extension in
+[scripts/vscode-extension/](scripts/vscode-extension/), which is the usual way. It
+discovers environments, services, playbooks and vaults from the filesystem — no
+paths are configured — and gives each a ▶ to run, a ⚙ for tags/limit/check/diff,
+and a row that opens `ansible-vault edit` in a terminal of its own. Production
+rows are red and ask before running.
+
+`ansible.cfg` is read from the working directory and its `roles_path` is
+relative, so run everything from the repository root.
+
+## Inventories (not in this repository)
+
+`inventories/` is git-ignored. It holds `hosts.ini` and, per group,
+`group_vars/<group>/env.yml` (plain configuration) and `vault.yml`
+(ansible-vault encrypted secrets) — which together are the domain, the DNS zone,
+every host address, every SSH user and every credential. None of that belongs in
+a public repository, and the encrypted vaults least of all: published ciphertext
+is an offline cracking target forever.
+
+To use these playbooks you supply your own, shaped like this:
+
+```
+inventories/production/
+├── hosts.ini
+└── group_vars/
+    ├── all/env.yml              ROOT_DOMAIN, DNS_ZONE, LAN_SUBNET, SHARED_CERT_DIRECTORY
+    └── <service>/
+        ├── env.yml              <service>_domain, _user, _datasets, _upstream_port, …
+        └── vault.yml            ansible-vault encrypted
+```
+
+Names in `env.yml` are expressed through `DNS_ZONE.internal.name` and
+`ROOT_DOMAIN` rather than written out, so one variable moves a deployment to a
+different domain.
+
+How that directory is itself backed up and restored — and the deadlock you get if
+it is stored only inside the homelab it describes — is
+[docs/disaster-recovery.md](docs/disaster-recovery.md).
+
+## Documentation
+
+| | |
+| --- | --- |
+| [disaster-recovery.md](docs/disaster-recovery.md) | what has to survive, and the order to rebuild in |
+| [new-service-workflow.md](docs/new-service-workflow.md) | adding a service, step by step |
+| [zfs-snapshot-monitoring.md](docs/zfs-snapshot-monitoring.md) | snapshot age as a metric |
+| [zfs-backup-job-monitoring.md](docs/zfs-backup-job-monitoring.md) | whether the backup jobs actually ran |
+| [podman-pod-network-monitoring.md](docs/podman-pod-network-monitoring.md) | per-pod network counters |
+
+## Requirements
+
+Debian/Ubuntu hosts, ZFS on the storage server, Podman ≥ 4 with `podman kube play`
+and systemd user units, and `ansible-core` on the control node. VMs are provisioned
+from cloud images with the scripts in [scripts/](scripts/) against Proxmox.
+
+## Services
+
+authentik · bentopdf · dovecot · homeassistant · homepage · immich · jellyfin ·
+monitoring · netcup · nextcloud · ollama · opencloud · paperless-ngx · roundcube ·
+rustdesk · vaultwarden
+
+## License
+
+No license is granted. Published to be read and borrowed from, not as a supported
+product.

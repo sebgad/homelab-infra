@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Publish Podman pod and container status to Home Assistant via MQTT discovery."""
+
+import json
+import subprocess
+from enum import IntEnum
+import paho.mqtt.client as mqtt_client
+
+
+class StateClass(IntEnum):
+    """Numeric states for Podman pods and containers."""
+
+    UNKNOWN = 0
+    CREATED = 1
+    RUNNING = 2
+    STOPPED = 3
+    EXITED = 4
+    PAUSED = 5
+    DEGRADED = 6
+    ERROR = 7
+
+
+class PodmanMonitor:
+    """Monitor Podman pods and publish their status as MQTT discovery sensors."""
+
+    STATE_OPTIONS = [
+        {"value": int(StateClass.UNKNOWN), "label": "unknown"},
+        {"value": int(StateClass.CREATED), "label": "created"},
+        {"value": int(StateClass.RUNNING), "label": "running"},
+        {"value": int(StateClass.STOPPED), "label": "stopped"},
+        {"value": int(StateClass.EXITED), "label": "exited"},
+        {"value": int(StateClass.PAUSED), "label": "paused"},
+        {"value": int(StateClass.DEGRADED), "label": "degraded"},
+        {"value": int(StateClass.ERROR), "label": "error"},
+    ]
+    ENUM_OPTIONS = [option["label"] for option in STATE_OPTIONS]
+
+    def __init__(
+        self,
+        broker,
+        port,
+        username,
+        password,
+        users,
+        base_topic="podman",
+        discovery_prefix="homeassistant",
+    ):
+        """Initialize the monitor with MQTT broker connection details.
+
+        Args:
+            broker: MQTT broker hostname or IP address.
+            port: MQTT broker port.
+            username: MQTT authentication username.
+            password: MQTT authentication password.
+            users: List of OS usernames running rootless Podman pods.
+            base_topic: Base MQTT topic for state messages.
+            discovery_prefix: Home Assistant MQTT discovery prefix.
+        """
+        self.broker = broker
+        self.port = port
+        self.username = username
+        self.password = password
+        self.users = users
+        self.base_topic = base_topic
+        self.discovery_prefix = discovery_prefix
+        self.client = None
+
+    def connect(self):
+        """Connect to the MQTT broker."""
+
+        def on_connect(client, userdata, flags, rc, properties=None):
+            if rc == 0:
+                print("Connected to MQTT Broker!")
+            else:
+                print(f"Failed to connect, return code {rc}")
+
+        self.client = mqtt_client.Client(
+            client_id="podman_monitor",
+            callback_api_version=mqtt_client.CallbackAPIVersion.VERSION2,
+        )
+        self.client.on_connect = on_connect
+        self.client.username_pw_set(self.username, self.password)
+        self.client.connect(self.broker, self.port)
+
+    def _publish_discovery(
+        self,
+        sensor_id,
+        name,
+        state_topic,
+        attributes_topic=None,
+        device_class=None,
+        state_class=None,
+        options=None,
+    ):
+        """Publish an MQTT discovery config so Home Assistant auto-creates a sensor.
+
+        Args:
+            sensor_id: Unique identifier for the sensor.
+            name: Human-readable sensor name.
+            state_topic: MQTT topic where the sensor state is published.
+            attributes_topic: Optional MQTT topic for JSON attributes.
+            device_class: Optional Home Assistant device class (e.g. 'timestamp').
+            state_class: Optional Home Assistant state class (e.g. 'measurement').
+            options: Optional Home Assistant enum options list.
+        """
+        config_topic = f"{self.discovery_prefix}/sensor/{sensor_id}/config"
+        config = {
+            "name": name,
+            "state_topic": state_topic,
+            "unique_id": sensor_id,
+        }
+        if attributes_topic:
+            config["json_attributes_topic"] = attributes_topic
+        if device_class:
+            config["device_class"] = device_class
+        if state_class:
+            config["state_class"] = state_class
+        if options:
+            config["options"] = options
+        self.client.publish(config_topic, json.dumps(config), retain=True)
+
+    @classmethod
+    def _build_state_attributes(cls, raw_status, current_state):
+        """Build sensor attributes containing the state mapping and current labels."""
+        return {
+            "state_options": cls.STATE_OPTIONS,
+            "raw_status": str(raw_status),
+            "state_value": int(current_state),
+            "state_label": current_state.name.lower(),
+        }
+
+    @staticmethod
+    def _map_status_to_state(status):
+        """Map textual Podman status to a numeric enum value."""
+        normalized_status = str(status).strip().lower()
+
+        if "running" in normalized_status or normalized_status.startswith("up"):
+            return StateClass.RUNNING
+        if "created" in normalized_status:
+            return StateClass.CREATED
+        if "paused" in normalized_status:
+            return StateClass.PAUSED
+        if "degraded" in normalized_status:
+            return StateClass.DEGRADED
+        if "stopped" in normalized_status:
+            return StateClass.STOPPED
+        if "exited" in normalized_status:
+            return StateClass.EXITED
+        if "error" in normalized_status or "failed" in normalized_status:
+            return StateClass.ERROR
+
+        return StateClass.UNKNOWN
+
+    @staticmethod
+    def _get_pod_data(users):
+        """Retrieve pod data from all rootless Podman users."""
+        all_pods = []
+        for user in users:
+            try:
+                uid = subprocess.check_output(
+                    ["id", "-u", user], text=True
+                ).strip()
+                data = subprocess.check_output(
+                    [
+                        "runuser", "-u", user, "--",
+                        "env",
+                        f"XDG_RUNTIME_DIR=/run/user/{uid}",
+                        f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus",
+                        "podman", "pod", "ps", "--format", "json",
+                    ],
+                    stderr=subprocess.DEVNULL,
+                )
+                all_pods.extend(json.loads(data))
+            except (subprocess.CalledProcessError, json.JSONDecodeError, ValueError):
+                print(f"Warning: could not fetch pods for user {user}")
+        return all_pods
+
+    def _publish_pod_sensors(self, pod):
+        """Publish discovery config and state for a single pod."""
+        pod_name = pod["Name"]
+        if "-infra" not in pod_name:
+            print(f"Publishing data for pod {pod_name}...")
+
+            state_topic = f"{self.base_topic}/{pod_name}/state"
+            attributes_topic = f"{self.base_topic}/{pod_name}/attributes"
+            self._publish_discovery(
+                f"podman_{pod_name}",
+                f"Podman {pod_name}",
+                state_topic,
+                attributes_topic=attributes_topic,
+                device_class="enum",
+                options=self.ENUM_OPTIONS,
+            )
+            pod_state = self._map_status_to_state(pod["Status"])
+            self.client.publish(state_topic, pod_state.name.lower(), retain=True)
+            self.client.publish(
+                attributes_topic,
+                json.dumps(self._build_state_attributes(pod["Status"], pod_state)),
+                retain=True,
+            )
+
+    def _publish_container_sensors(self, pod_name, container):
+        """Publish discovery config and state for a single container."""
+        cname = container["Names"]
+        if "-infra" not in cname:
+            print(f"Publishing data for container {cname}...")
+
+        state_topic = f"{self.base_topic}/{pod_name}/{cname}/state"
+        attributes_topic = f"{self.base_topic}/{pod_name}/{cname}/attributes"
+        self._publish_discovery(
+            f"podman_{cname}",
+            f"Podman {cname}",
+            state_topic,
+            attributes_topic=attributes_topic,
+            device_class="enum",
+            options=self.ENUM_OPTIONS,
+        )
+        container_state = self._map_status_to_state(container["Status"])
+        self.client.publish(state_topic, container_state.name.lower(), retain=True)
+        self.client.publish(
+            attributes_topic,
+            json.dumps(self._build_state_attributes(container["Status"], container_state)),
+            retain=True,
+        )
+
+    def publish_all(self):
+        """Fetch all pods from all users and publish sensors."""
+        for pod in self._get_pod_data(self.users):
+            self._publish_pod_sensors(pod)
+            for container in pod.get("Containers", []):
+                self._publish_container_sensors(pod["Name"], container)
+
+    def run(self):
+        """Connect to the broker, publish all sensors, then disconnect."""
+        self.connect()
+        self.client.loop_start()
+        self.publish_all()
+        self.client.loop_stop()
+
+
+if __name__ == "__main__":
+    monitor = PodmanMonitor(
+        broker="{{ PODMAN_MONITOR_MQTT_BROKER }}",
+        port={{ PODMAN_MONITOR_MQTT_PORT }},
+        username="{{ PODMAN_MONITOR_MQTT_USERNAME }}",
+        password="{{ PODMAN_MONITOR_MQTT_PASSWORD }}",
+        users={{ podman_monitor_users | to_json }},
+    )
+    monitor.run()
+
+    def run(self):
+        """Connect to the broker, publish all sensors and push metrics, then disconnect."""
+        self.connect()
+        self.client.loop_start()
+        self.publish_all()
+        self.client.loop_stop()
+
+
+if __name__ == "__main__":
+    monitor = PodmanMonitor(
+        broker="{{ PODMAN_MONITOR_MQTT_BROKER }}",
+        port={{ PODMAN_MONITOR_MQTT_PORT }},
+        username="{{ PODMAN_MONITOR_MQTT_USERNAME }}",
+        password="{{ PODMAN_MONITOR_MQTT_PASSWORD }}"
+    )
+    monitor.run()

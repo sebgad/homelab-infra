@@ -1,0 +1,82 @@
+---
+- name: Create user and store uuid
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Setup podman user
+      import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ bentopdf_user }}"
+      tags: ['podman-user-setup', 'podman-kube-start']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+  tasks:
+    - name: Set podman user facts from podman_servers
+      set_fact:
+        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets', 'podman-kube-start']
+
+- name: Deploy BentoPDF via Podman
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Deploy BentoPDF via Podman
+      import_role:
+        name: podman/deploy-app
+        tasks_from: main
+      vars:
+        app_name: "{{ bentopdf_app_name }}"
+        app_user: "{{ bentopdf_user }}"
+        app_k8s_manifest_path: "{{ bentopdf_k8s_manifest_path }}"
+      tags: ['deploy-app']
+
+- name: Generate SSL certificate and configure nginx for BentoPDF
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # Configure nginx reverse proxy for BentoPDF
+    # ============================================================================
+    - name: Generate nginx site configuration for BentoPDF
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "{{ bentopdf_app_name }}"
+        nginx_upstream_server: "{{ bentopdf_upstream_server }}:{{ bentopdf_upstream_server_port }}"
+        nginx_domain: "{{ bentopdf_domain }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+- name: Run and verify BentoPDF deployment
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+  # ============================================================================
+  # Start BentoPDF kube service
+  # ============================================================================
+    - name: Start kube service as podman user
+      systemd:
+        name: "{{ bentopdf_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become_user: "{{ bentopdf_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['podman-kube-start']

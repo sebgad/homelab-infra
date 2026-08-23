@@ -1,0 +1,25 @@
+
+
+default_cert_dir: "/etc/nginx/certs"
+nginx_ssl_enabled: true
+nginx_upstream_ssl: false
+client_body_buffer_size: "128k"
+proxy_headers: |
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+
+# Optional additional security headers for nginx reverse proxy
+# x_content_type_options: "nosniff"
+# referrer_policy: "strict-origin-when-cross-origin"
+# content_security_policy: "default-src 'self' http: https: ws: wss: data: blob: 'unsafe-inline'; frame-ancestors 'self';"
+# permissions_policy: "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+# cross_origin_opener_policy: "same-origin"
+# cross_origin_resource_policy: "same-origin"
+# cross_origin_embedder_policy: "require-corp"
+# x_frame_options: "SAMEORIGIN"
+# x_xss_protection: "1; mode=block"

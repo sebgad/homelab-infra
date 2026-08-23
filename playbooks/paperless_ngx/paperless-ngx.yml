@@ -1,0 +1,159 @@
+---
+- name: Create user and store uuid
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Setup podman user
+      import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ paperless_user }}"
+      tags: ['podman-user-setup']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+  tasks:
+    - name: Set podman user facts from podman_servers
+      set_fact:
+        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets']
+
+- name: Create ZFS datasets on NFS servers
+  hosts: nfs_servers
+  become: yes
+  roles:
+    - role: storage/zfs-nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+    datasets: "{{ paperless_datasets }}"
+  tags: ["create-zfs-datasets"]
+
+- name: Create NFS mounts on podman servers
+  hosts: podman_servers
+  become: yes
+  roles:
+    - role: storage/nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+
+    datasets: "{{ paperless_datasets }}"
+  tags: ["create-nfs-mounts"]
+
+- name: Deploy Paperless via Podman
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    # ============================================================================
+    # AI suggestion sidecar script, bind mounted into the pod
+    # ============================================================================
+    - name: Ensure AI suggestion script directory exists
+      file:
+        path: "{{ paperless_ai_suggest_script_dir }}"
+        state: directory
+        mode: '0755'
+        owner: "{{ paperless_user }}"
+        group: "{{ paperless_user }}"
+      when: paperless_ai_suggest_enabled | default(false)
+      tags: ['deploy-app', 'ai-suggest']
+
+    - name: Install AI suggestion script
+      copy:
+        src: files/paperless_ai_suggest.py
+        dest: "{{ paperless_ai_suggest_script_dir }}/paperless_ai_suggest.py"
+        mode: '0755'
+        owner: "{{ paperless_user }}"
+        group: "{{ paperless_user }}"
+      when: paperless_ai_suggest_enabled | default(false)
+      tags: ['deploy-app', 'ai-suggest']
+
+    - name: Deploy Paperless via Podman
+      import_role:
+        name: podman/deploy-app
+        tasks_from: main
+      vars:
+        app_name: "{{ paperless_app_name }}"
+        app_user: "{{ paperless_user }}"
+        app_datasets: "{{ paperless_datasets }}"
+        app_k8s_manifest_path: "{{ paperless_k8s_manifest_path }}"
+        app_podman_secrets: "{{ paperless_podman_secrets }}"
+      tags: ['deploy-app']
+
+- name: Generate SSL certificate and configure nginx for Paperless
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # Configure nginx reverse proxy for Paperless
+    # ============================================================================
+    - name: Generate nginx site configuration for Paperless
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "{{ paperless_app_name }}"
+        nginx_upstream_server: "{{ paperless_upstream_server }}:{{ paperless_upstream_port }}"
+        nginx_domain: "{{ paperless_domain }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
+        client_max_body_size: "10M"
+        content_security_policy: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: 'self'; upgrade-insecure-requests"
+        # /api/documents/<pk>/ai_suggestions/ blocks on the LLM: one call to
+        # classify, a second to localize the result. Two calls do not fit into
+        # nginx's default 60s read timeout, and the browser gets a 504 while the
+        # classification is still running. Sized above 2x
+        # paperless_ai_llm_request_timeout so paperless reports its own timeout
+        # error first instead of an HTML error page.
+        extra_params:
+          - "proxy_connect_timeout 10s"
+          - "proxy_send_timeout {{ (paperless_ai_llm_request_timeout | default(180) | int * 2) + 60 }}s"
+          - "proxy_read_timeout {{ (paperless_ai_llm_request_timeout | default(180) | int * 2) + 60 }}s"
+
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+    - name: Generate nginx site configuration for Paperless
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "{{ paperless_gpt_app_name }}"
+        nginx_upstream_server: "{{ paperless_gpt_upstream_server }}:{{ paperless_gpt_upstream_port }}"
+        nginx_domain: "{{ paperless_gpt_domain }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+        client_max_body_size: "10M"
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy','nginx-reverse-proxy-paperless-gpt']
+
+- name: Run and verify Paperless deployment
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+  # ============================================================================
+  # Start Paperless kube service
+  # ============================================================================
+    - name: Start kube service as podman user
+      systemd:
+        name: "{{ paperless_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become_user: "{{ paperless_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['podman-kube-start']

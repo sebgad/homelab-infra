@@ -1,0 +1,20 @@
+---
+- name: Configure Install-Server Server Users and Groups
+  hosts: install_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Add install-server user to sudoers
+      lineinfile:
+        path: /etc/sudoers
+        line: "install-server ALL=(ALL) NOPASSWD:ALL"
+        state: present
+        validate: visudo -cf %s
+
+    - name: add public SSH to authorized_keys for install-server user
+      authorized_key:
+        user: install-server
+        state: present
+        key: "{{ item }}"
+      loop: "{{ SSH_AUTHORIZED_KEYS }}"

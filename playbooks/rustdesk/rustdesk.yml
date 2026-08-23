@@ -1,0 +1,82 @@
+---
+- name: Create user and store uuid
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Setup podman user
+      import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ rustdesk_user }}"
+      tags: ['podman-user-setup']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+  tasks:
+    - name: Set podman user facts from podman_servers
+      set_fact:
+        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets']
+
+- name: Create ZFS datasets on NFS servers
+  hosts: nfs_servers
+  become: yes
+  roles:
+    - role: storage/zfs-nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+    datasets: "{{ rustdesk_datasets }}"
+  tags: ["create-zfs-datasets"]
+
+- name: Create NFS mounts on podman servers
+  hosts: podman_servers
+  become: yes
+  roles:
+    - role: storage/nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+
+    datasets: "{{ rustdesk_datasets }}"
+  tags: ["create-nfs-mounts"]
+
+- name: Deploy Rustdesk via Podman
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Deploy Rustdesk via Podman
+      import_role:
+        name: podman/deploy-app
+        tasks_from: main
+      vars:
+        app_name: "{{ rustdesk_app_name }}"
+        app_user: "{{ rustdesk_user }}"
+        app_datasets: "{{ rustdesk_datasets }}"
+        app_k8s_manifest_path: "{{ rustdesk_k8s_manifest_path }}"
+      tags: ['deploy-app']
+
+- name: Run and verify Rustdesk deployment
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+  # ============================================================================
+  # Start Rustdesk kube service
+  # ============================================================================
+    - name: Start kube service as podman user
+      systemd:
+        name: "{{ rustdesk_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become_user: "{{ rustdesk_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['podman-kube-start']

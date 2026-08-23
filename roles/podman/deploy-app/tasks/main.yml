@@ -1,0 +1,154 @@
+---
+# ============================================================================
+# Ansible role: podman/deploy-app
+# Description: Deploy an application using Podman and systemd kube units
+# ============================================================================
+# Required variables:
+#   app_user            - OS username of the podman user
+#   app_name            - Application name (used for kube unit filename and secret name)
+
+- name: Check required variables for podman app deployment
+  ansible.builtin.assert:
+    that:
+      - app_user is defined
+      - app_name is defined
+      - app_datasets is defined
+      - app_k8s_manifest_path is defined
+    fail_msg: |
+      app_user, app_name, app_datasets, and app_k8s_manifest_path must be defined
+      to deploy the application via Podman
+  tags: ['podman-deploy']
+
+# ============================================================================
+# Fetch UID of the podman user (may not be in scope from a prior play)
+# ============================================================================
+- name: Get podman user UID
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ app_user }}"
+  register: deploy_app_user_getent
+  tags: ['podman-user-uid']
+
+- name: Set podman user UID fact
+  ansible.builtin.set_fact:
+    podman_user_uid: "{{ deploy_app_user_getent.ansible_facts.getent_passwd[app_user][1] }}"
+  tags: ['podman-user-uid']
+
+# ============================================================================
+# Ensure systemd user instance is running (required for nologin users)
+# ============================================================================
+- name: Start systemd user instance for podman user
+  ansible.builtin.systemd:
+    name: "user@{{ podman_user_uid }}.service"
+    state: started
+  become: yes
+  tags: ['podman-user-setup']
+
+# ============================================================================
+# Create k8s manifest directories
+# ============================================================================
+- name: Ensure k8s base directory exists
+  ansible.builtin.file:
+    path: "{{ app_user_home }}/k8s"
+    state: directory
+    mode: '0755'
+    owner: "{{ app_user }}"
+    group: "{{ app_user }}"
+  become: yes
+  tags: ['k8s-manifest', 'podman-deploy']
+
+- name: Ensure k8s manifest directory exists
+  ansible.builtin.file:
+    path: "{{ app_k8s_manifest_path | dirname }}"
+    state: directory
+    mode: '0744'
+    owner: "{{ app_user }}"
+    group: "{{ app_user }}"
+  become: yes
+  tags: ['k8s-manifest']
+
+# ============================================================================
+# Generate k8s deployment manifest
+# Template is resolved from the calling playbook's templates/ directory:
+#   playbooks/<service>/templates/k8s/deployment.yml.j2
+# ============================================================================
+- name: Generate Kubernetes deployment manifest from template
+  ansible.builtin.template:
+    src: k8s/deployment.yml.j2
+    dest: "{{ app_k8s_manifest_path }}"
+    mode: '0644'
+  become_user: "{{ app_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+  vars:
+    k8s_nfs_mounts: "{{ app_datasets }}"
+  tags: ['k8s-manifest']
+
+# ============================================================================
+# Create podman secrets vault (optional)
+# ============================================================================
+- name: Create podman secrets vault
+  ansible.builtin.import_role:
+    name: podman/secrets
+    tasks_from: main
+  become_user: "{{ app_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+  vars:
+    podman_secret_name: "{{ app_name }}"
+    podman_secret_data: "{{ app_podman_secrets }}"
+  when: app_podman_secrets | length > 0
+  tags: ['podman-secrets']
+
+# ============================================================================
+# Generate systemd kube unit file
+# ============================================================================
+- name: Generate systemd kube unit file
+  ansible.builtin.import_role:
+    name: podman/kube-unit
+    tasks_from: main
+  become_user: "{{ app_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+  vars:
+    kube_manifest_file: "{{ app_k8s_manifest_path }}"
+    kube_unit_path: "{{ app_user_home }}/.config/containers/systemd/{{ app_name }}.kube"
+  tags: ['podman-kube-unit']
+
+- name: Reload user systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: yes
+    scope: user
+  become_user: "{{ app_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+  tags: ['podman-kube-unit']
+
+# ============================================================================
+# Per-user Telegraf agent reporting pod metrics to InfluxDB
+# ============================================================================
+- name: Deploy per-user Telegraf agent
+  ansible.builtin.import_role:
+    name: podman/telegraf
+    tasks_from: main
+  become_user: "{{ app_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+  vars:
+    telegraf_user: "{{ app_user }}"
+    telegraf_user_home: "{{ app_user_home }}"
+  tags: ['podman-telegraf']
+
+# ============================================================================
+# Start / restart the kube service
+# ============================================================================
+- name: Start kube service as podman user
+  ansible.builtin.systemd:
+    name: "{{ app_name }}"
+    state: "{{ app_systemd_state }}"
+    enabled: yes
+    scope: user
+  become_user: "{{ app_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+  tags: ['podman-kube-start']

@@ -1,0 +1,26 @@
+# ---------------------------------------------------------------------------
+# Deployment-specific data. The inventories describe *this* homelab -- real
+# domain, DNS zone, host IPs, SSH users -- and the vaults are an offline
+# cracking target once published. None of it belongs in a public repository.
+# ---------------------------------------------------------------------------
+inventories/
+
+# Vault passwords and rendered secrets
+*.vault_pass
+*.env
+!*.env.example
+ansible-inventory.ini
+
+# Ansible run artefacts
+*.retry
+*.log
+
+# Local editor / tooling state
+.claude/settings.local.json
+__pycache__/
+*.pyc
+
+# VS Code extension build output
+scripts/vscode-extension/node_modules/
+scripts/vscode-extension/dist/
+*.vsix

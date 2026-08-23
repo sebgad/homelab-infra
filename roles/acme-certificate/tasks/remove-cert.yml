@@ -1,0 +1,27 @@
+---
+# Remove ACME certificate and certificate files
+
+- name: Remove ACME certificate
+  shell: |
+    {{ acme_home }}/acme.sh --remove -d {{ acme_domain }} --home {{ acme_home }}
+  environment:
+    LE_WORKING_DIR: "{{ acme_home }}"
+  when:
+    - acme_cert_remove | default(false)
+    - acme_domain is defined
+  ignore_errors: yes
+  register: acme_remove_result
+  changed_when: "'Removed cert' in acme_remove_result.stdout or acme_remove_result.rc == 0"
+
+- name: Remove certificate files from directory
+  file:
+    path: "{{ cert_root_directory }}/{{ acme_cert_name }}.{{ item }}"
+    state: absent
+  with_items:
+    - crt
+    - key
+    - fullchain.pem
+  when:
+    - acme_cert_remove | default(false)
+    - acme_domain is defined
+  ignore_errors: yes

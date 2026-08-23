@@ -1,0 +1,129 @@
+---
+- name: Create user and store uuid
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Setup podman user
+      import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ vaultwarden_user }}"
+      tags: ['podman-user-setup']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+  tasks:
+    - name: Set podman user facts from podman_servers
+      set_fact:
+        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets']
+
+- name: Create ZFS datasets on NFS servers
+  hosts: nfs_servers
+  become: yes
+  roles:
+    - role: storage/zfs-nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+    datasets: "{{ vaultwarden_datasets }}"
+  tags: ["create-zfs-datasets"]
+
+- name: Create NFS mounts on podman servers
+  hosts: podman_servers
+  become: yes
+  roles:
+    - role: storage/nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+
+    datasets: "{{ vaultwarden_datasets }}"
+  tags: ["create-nfs-mounts"]
+
+- name: Deploy Vaultwarden via Podman
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Deploy Vaultwarden via Podman
+      import_role:
+        name: podman/deploy-app
+        tasks_from: main
+      vars:
+        app_name: "{{ vaultwarden_app_name }}"
+        app_user: "{{ vaultwarden_user }}"
+        app_datasets: "{{ vaultwarden_datasets }}"
+        app_k8s_manifest_path: "{{ vaultwarden_k8s_manifest_path }}"
+        app_podman_secrets: "{{ vaultwarden_podman_secrets }}"
+      tags: ['deploy-app']
+
+- name: Generate SSL certificate and configure nginx for Vaultwarden
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # Configure nginx reverse proxy for Vaultwarden
+    # ============================================================================
+    - name: Generate nginx site configuration for Vaultwarden
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "{{ vaultwarden_app_name }}"
+        nginx_upstream_server: "{{ vaultwarden_upstream_server }}:{{ vaultwarden_upstream_port }}"
+        nginx_domain: "{{ vaultwarden_domain }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
+        client_max_body_size: "525M"
+        extra_definitions: |
+          # Needed to support websocket connections
+          # See: https://nginx.org/en/docs/http/websocket.html
+          # Instead of "close" as stated in the above link we send an empty value.
+          # Else all keepalive connections will not work.
+          map $http_upgrade $connection_upgrade {
+              default upgrade;
+              ''      "";
+          }
+
+        proxy_headers: |
+          proxy_http_version 1.1;
+          proxy_set_header Upgrade $http_upgrade;
+          proxy_set_header Connection $connection_upgrade;
+
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+- name: Run and verify Vaultwarden deployment
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+  # ============================================================================
+  # Start Vaultwarden kube service
+  # ============================================================================
+    - name: Start kube service as podman user
+      systemd:
+        name: "{{ vaultwarden_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become_user: "{{ vaultwarden_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['podman-kube-start']

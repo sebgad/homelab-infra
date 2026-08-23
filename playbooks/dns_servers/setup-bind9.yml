@@ -1,0 +1,53 @@
+---
+- name: Configure DNS Server Network
+  hosts: dns_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # UFW Firewall Configuration
+    # ============================================================================
+    - name: Set UFW default incoming policy to deny
+      ufw:
+        direction: incoming
+        policy: deny
+
+    - name: Set UFW default outgoing policy to allow
+      ufw:
+        direction: outgoing
+        policy: allow
+
+    - name: Configure UFW firewall rules for SSH and DNS
+      ufw:
+        rule: allow
+        from_ip: "{{ LAN_SUBNET }}"
+        to_port: "{{ item.port }}"
+        proto: "{{ item.protocol }}"
+      loop:
+        - { port: "22", protocol: "tcp" }      # SSH
+        - { port: "53", protocol: "tcp" }      # DNS TCP
+        - { port: "53", protocol: "udp" }      # DNS UDP
+
+    - name: Enable UFW
+      ufw:
+        state: enabled
+
+    # ============================================================================
+    # Ensure BIND is listening on all interfaces
+    # ============================================================================
+    - name: Ensure BIND listens on all addresses
+      lineinfile:
+        path: /etc/bind/named.conf.options
+        regexp: '^\s*//?\s*listen-on'
+        line: '	listen-on { any; };'
+        state: present
+        insertafter: 'options {'
+      notify: restart bind9
+
+  handlers:
+    - name: restart bind9
+      systemd:
+        name: bind9
+        state: restarted
+        daemon_reload: yes

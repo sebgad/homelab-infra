@@ -1,0 +1,48 @@
+$TTL {{ zone_ttl | default(3600) }}
+@   IN  SOA {{ zone_soa_primary }}. {{ zone_soa_email | replace('@', '.') }}. (
+            {{ zone_serial }}      ; Serial
+            3600           ; Refresh (1 hour)
+            1800           ; Retry (30 minutes)
+            604800         ; Expire (7 days)
+            86400 )        ; Minimum TTL (1 day)
+
+; Nameserver records
+{% for ns in zone_nameservers %}
+{{ ns.name }}   IN  A   {{ ns.ip }}
+@               IN  NS  {{ ns.name }}.{{ zone_name }}.
+{% endfor %}
+
+; A Records
+{% for record in zone_records | selectattr('type', 'equalto', 'A') | list %}
+{{ record.name | default('@') }}   IN  A   {{ record.value }}
+{% endfor %}
+
+; AAAA Records (IPv6)
+{% for record in zone_records | selectattr('type', 'equalto', 'AAAA') | list %}
+{{ record.name | default('@') }}   IN  AAAA {{ record.value }}
+{% endfor %}
+
+; CNAME Records
+{% for record in zone_records | selectattr('type', 'equalto', 'CNAME') | list %}
+{{ record.name }}   IN  CNAME {{ record.value }}.
+{% endfor %}
+
+; MX Records
+{% for record in zone_records | selectattr('type', 'equalto', 'MX') | list %}
+@   IN  MX  {{ record.priority | default(10) }} {{ record.value }}.
+{% endfor %}
+
+; TXT Records
+{% for record in zone_records | selectattr('type', 'equalto', 'TXT') | list %}
+{{ record.name | default('@') }}   IN  TXT "{{ record.value }}"
+{% endfor %}
+
+; SRV Records
+{% for record in zone_records | selectattr('type', 'equalto', 'SRV') | list %}
+{{ record.name }}   IN  SRV {{ record.priority }} {{ record.weight }} {{ record.port }} {{ record.target }}.
+{% endfor %}
+
+; NS Records (Additional)
+{% for record in zone_records | selectattr('type', 'equalto', 'NS') | list %}
+@   IN  NS  {{ record.value }}.
+{% endfor %}

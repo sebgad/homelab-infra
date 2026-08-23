@@ -1,0 +1,36 @@
+---
+# Default ZFS and NFS configuration for zfs-nfs role
+
+# Datasets configuration - override in group_vars or host_vars
+# Example structure:
+# datasets:
+#   dataset_name:
+#     zfs:
+#       dataset: "pool/dataset"
+#       owner: "root"
+#       group: "root"
+#       mode:
+#         file: "0644"
+#         directory: "0755"
+#     nfs:
+#       allowed_hosts:
+#         - "192.168.1.0/24"
+datasets: {}
+
+# Default ZFS ownership and permissions
+zfs_owner: root
+zfs_group: root
+
+# Default file and directory permissions
+zfs_mode_file: "0644"
+zfs_mode_directory: "0755"
+
+set_ownership: true
+set_group: true
+set_permissions: true
+
+nfs_share_options: sync,crossmnt,no_subtree_check,all_squash
+
+# Default NFS settings
+nfs_allowed_hosts:
+  - "*"

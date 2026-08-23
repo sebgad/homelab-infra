@@ -1,0 +1,127 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    bind-mount-options: /opt/pods/vaultwarden/database/data:Z
+    io.containers.autoupdate/backend: registry
+    io.containers.autoupdate/database: registry
+  labels:
+    app: {{ vaultwarden_app_name }}
+  name: {{ vaultwarden_app_name }}
+spec:
+  restartPolicy: always
+  containers:
+    - name: backend
+      image: docker.io/sebgad/vaultwarden-alpine-updated
+      env:
+        - name: INVITATIONS_ALLOWED
+          value: "false"
+        - name: ADMIN_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: {{ vaultwarden_app_name }}
+              key: admin_token
+        - name: LOG_FILE
+          value: /data/vaultwarden.log
+        - name: YUBICO_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: {{ vaultwarden_app_name }}
+              key: yubico_client_id
+        - name: ENABLE_DB_WAL
+          value: "false"
+        - name: YUBICO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ vaultwarden_app_name }}
+              key: yubico_secret
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: {{ vaultwarden_app_name }}
+              key: database_url
+        - name: WEBSOCKET_ENABLED
+          value: "false"
+        - name: TIME_ZONE
+          value: Europe/Berlin
+        - name: SIGNUPS_ALLOWED
+          value: "false"
+        - name: DOMAIN
+          value: https://{{ vaultwarden_domain }}
+{% if vaultwarden_sso_enabled %}
+        - name: SSO_ENABLED
+          value: true
+        - name: SSO_AUTHORITY
+          value: "https://authentik.{{ DNS_ZONE.external.name }}/application/o/vaultwarden/"
+        - name: SSO_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: {{ vaultwarden_app_name }}
+              key: sso_client_id
+        - name: SSO_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ vaultwarden_app_name }}
+              key: sso_client_secret
+        - name: SSO_SCOPES
+          value: email profile offline_access
+        - name: SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION
+          value: "false"
+        - name: SSO_CLIENT_CACHE_EXPIRATION
+          value: 0
+        - name: SSO_ONLY
+          value: true # Set to true to disable email+master password login and require SSO
+        - name: SSO_SIGNUPS_MATCH_EMAIL
+          value: true # Match first SSO login to existing account by email
+{% endif %}
+      ports:
+        - containerPort: 80
+          hostPort: {{ vaultwarden_upstream_port }}
+      volumeMounts:
+        - mountPath: /data
+          name: backend
+        - mountPath: /etc/localtime
+          name: etc-localtime
+          readOnly: true
+    - name: database
+      image: docker.io/library/mariadb:latest
+      env:
+        - name: MYSQL_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ vaultwarden_app_name }}
+              key: database_root_pw
+        - name: MARIADB_USER
+          value: vaultwarden
+        - name: MARIADB_DATABASE
+          value: vaultwarden
+        - name: TZ
+          value: Europe/Berlin
+        - name: MARIADB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ vaultwarden_app_name }}
+              key: database_user_pw
+      volumeMounts:
+        - mountPath: /var/lib/mysql
+          name: database-data
+        - mountPath: /docker-entrypoint-initdb.d
+          name: database-entrypoint
+        - mountPath: /etc/localtime
+          name: etc-localtime
+      args:
+        - mariadbd
+  volumes:
+    - hostPath:
+        path: /etc/localtime
+        type: File
+      name: etc-localtime
+{% for mount_name, mount_config in k8s_nfs_mounts.items() %}
+{% if generate_k8n_volume is not defined or generate_k8n_volume %}
+    - hostPath:
+        path: {{ mount_config.nfs.client_mount_point }}
+        type: Directory
+      name: {{ mount_name }}
+{% endif %}
+{% endfor %}
+

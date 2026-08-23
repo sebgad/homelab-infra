@@ -1,0 +1,101 @@
+---
+- name: Create user and store uuid
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Setup podman user
+      import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ roundcube_user }}"
+      tags: ['podman-user-setup', 'podman-kube-start', 'copy-config-to-nfs']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+  tasks:
+    - name: Set podman user facts from podman_servers
+      set_fact:
+        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets', 'podman-kube-start', 'copy-config-to-nfs']
+
+- name: Create ZFS datasets on NFS servers
+  hosts: nfs_servers
+  become: yes
+  roles:
+    - role: storage/zfs-nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+    datasets: "{{ roundcube_datasets }}"
+  tags: ["create-zfs-datasets"]
+
+- name: Create NFS mounts on podman servers
+  hosts: podman_servers
+  become: yes
+  roles:
+    - role: storage/nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+
+    datasets: "{{ roundcube_datasets }}"
+  tags: ["create-nfs-mounts"]
+
+- name: Deploy roundcube via Podman
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Deploy roundcube via Podman
+      import_role:
+        name: podman/deploy-app
+        tasks_from: main
+      vars:
+        app_name: "{{ roundcube_app_name }}"
+        app_user: "{{ roundcube_user }}"
+        app_k8s_manifest_path: "{{ roundcube_k8s_manifest_path }}"
+        app_datasets: "{{ roundcube_datasets }}"
+        app_podman_secrets: "{{ roundcube_podman_secrets }}"
+      tags: ['deploy-app']
+
+- name: Run and verify roundcube deployment
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Generate nginx site configuration for roundcube
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "{{ roundcube_app_name }}"
+        nginx_upstream_server: "{{ roundcube_upstream_server }}:{{ roundcube_upstream_server_port }}"
+        nginx_domain: "{{ roundcube_domain }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+        client_max_body_size: "50000M"
+        client_body_buffer_size: "1024k"
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+  # ============================================================================
+  # Start roundcube kube service
+  # ============================================================================
+    - name: Start kube service as podman user
+      systemd:
+        name: "{{ roundcube_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become_user: "{{ roundcube_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['podman-kube-start']
+
+

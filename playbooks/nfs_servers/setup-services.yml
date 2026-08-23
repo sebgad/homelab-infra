@@ -1,0 +1,103 @@
+---
+- name: Configure NFS Server Services
+  hosts: nfs_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # UFW Firewall Configuration
+    # ============================================================================
+    - name: Set UFW default incoming policy to deny
+      ufw:
+        direction: incoming
+        policy: deny
+
+    - name: Configure UFW firewall rules
+      ufw:
+        rule: allow
+        from_ip: "{{ NFS_SERVER_SUBNET }}"
+        to_port: "{{ item }}"
+        proto: tcp
+      loop:
+        - "22"    # SSH
+        - "2049"  # NFS
+        - "9090"  # Cockpit
+        - "111"   # NFS portmapper
+        - "21"    # FTP
+        - "50000:50100"  # VSFTP passive mode
+
+    - name: Enable UFW
+      ufw:
+        state: enabled
+
+    # ============================================================================
+    # vsftpd Configuration
+    # ============================================================================
+    - name: Configure vsftpd passive mode and user access
+      blockinfile:
+        path: /etc/vsftpd.conf
+        block: |
+          pasv_enable=YES
+          pasv_min_port=50000
+          pasv_max_port=50100
+          local_enable=YES
+          write_enable=YES
+          local_umask=022
+          allow_writeable_chroot=YES
+          chroot_local_user=YES
+          userlist_enable=YES
+          userlist_file=/etc/vsftpd.userlist
+          userlist_deny=NO
+        marker: "# {mark} ANSIBLE MANAGED BLOCK - PASSIVE MODE"
+        state: present
+        create: yes
+
+    - name: Add brotherscan to vsftpd userlist
+      lineinfile:
+        path: /etc/vsftpd.userlist
+        line: brotherscan
+        create: yes
+        state: present
+
+    - name: Set vsftpd.userlist permissions
+      file:
+        path: /etc/vsftpd.userlist
+        mode: '0600'
+
+    - name: Enable and start vsftpd
+      systemd:
+        name: vsftpd
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+    # ============================================================================
+    # NFS Configuration
+    # ============================================================================
+    - name: Start and enable NFS server
+      systemd:
+        name: nfs-kernel-server
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+    # ============================================================================
+    # Cockpit ZFS Manager
+    # ============================================================================
+    - name: Clone cockpit-zfs-manager repository
+      git:
+        repo: https://github.com/45drives/cockpit-zfs-manager.git
+        dest: /tmp/cockpit-zfs-manager
+        version: master
+
+    - name: Copy cockpit-zfs-manager to system directory
+      shell: cp -r /tmp/cockpit-zfs-manager/zfs /usr/share/cockpit
+      changed_when: true
+
+    - name: Enable and start Cockpit
+      systemd:
+        name: cockpit
+        state: started
+        enabled: yes
+        daemon_reload: yes

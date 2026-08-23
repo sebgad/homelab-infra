@@ -1,0 +1,10 @@
+[Unit]
+Description={{ kube_unit_description }}
+After={{ kube_after_targets }}
+Wants={{ kube_wants_targets }}
+
+[Kube]
+Yaml={{ kube_manifest_file }}
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,19 @@
+---
+# Default variables for podman-user-setup role
+# These can be overridden when calling the role
+
+# User configuration
+podman_user_shell: "/usr/sbin/nologin" # Default shell for the podman user
+
+# UUID mapping configuration
+# podman_subuid_start is now detected dynamically from /etc/subuid
+podman_subuid_count: 65536
+
+# Optional: Starting port for unprivileged containers (if needed for configuration)
+podman_unprivileged_port_start: 0
+
+# Output facts set during role execution:
+# - app_user_uid: The actual UID of the configured user
+# - podman_subuid_start_final: The starting subuid range (auto-detected)
+# - podman_subuid_end_final: The ending subuid range (auto-calculated)
+

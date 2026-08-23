@@ -1,0 +1,16 @@
+# Create a systemd timer to run podman prune every
+# 24 hours. Every day at 2am, the system will automatically clean up unused containers,
+# images, and volumes.
+# This will help to keep the disk usage in check by removing
+# unused containers, images, and volumes.
+[Unit]
+Description=Podman Prune Timer
+After=network.target
+Wants=podman-prune.service
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+Persistent=true
+
+[Install]
+WantedBy=default.target

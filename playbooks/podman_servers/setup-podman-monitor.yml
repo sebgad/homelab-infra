@@ -1,0 +1,62 @@
+---
+- name: Install python environment for podman-monitor
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    # ============================================================================
+    # UFW Firewall Configuration
+    # ============================================================================
+    - name: install required python packages for podman-monitor
+      ansible.builtin.apt:
+        name:
+          - python3-paho-mqtt
+          - python3-influxdb-client
+        state: present
+        update_cache: yes
+
+    - name: Copy python template script to podman servers
+      template:
+        src: podman_monitor.py.j2
+        dest: /usr/local/bin/podman_monitor.py
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Install podman-monitor systemd service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/podman-monitor.service
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Publish Podman pod status to Home Assistant via MQTT
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/bin/podman_monitor.py
+
+    - name: Install podman-monitor systemd timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/podman-monitor.timer
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Run Podman monitor every minute
+
+          [Timer]
+          OnBootSec=30s
+          OnUnitActiveSec=60s
+
+          [Install]
+          WantedBy=timers.target
+
+    - name: Enable and start podman-monitor timer
+      ansible.builtin.systemd:
+        name: podman-monitor.timer
+        enabled: yes
+        state: started
+        daemon_reload: yes

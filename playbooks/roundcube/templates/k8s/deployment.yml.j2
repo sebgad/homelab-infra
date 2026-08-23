@@ -1,0 +1,94 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    io.containers.autoupdate/roundcube: registry
+  labels:
+    app: {{ roundcube_app_name }}
+  name: {{ roundcube_app_name }}
+spec:
+  restartPolicy: always
+  containers:
+    - name: webserver
+      image: docker.io/sebgad/nginx-stable-alpine-updated
+      env:
+        - name: TZ
+          value: Europe/Berlin
+      ports:
+        - containerPort: 80
+          hostPort: {{ roundcube_upstream_server_port }}
+      volumeMounts:
+        - mountPath: /etc/nginx/nginx.conf
+          name: webserver-conf
+        - mountPath: /var/www/html
+          name: roundcube-data
+    - name: roundcube
+      image: docker.io/roundcube/roundcubemail:latest-fpm-alpine-nonroot
+      env:
+        - name: TZ
+          value: Europe/Berlin
+        - name: ROUNDCUBEMAIL_DB_TYPE
+          value: pgsql
+        - name: ROUNDCUBEMAIL_DB_HOST
+          value: localhost
+        - name: ROUNDCUBEMAIL_DB_PORT
+          value: "5432"
+        - name: ROUNDCUBEMAIL_DB_USER
+          value: roundcube
+        - name: ROUNDCUBEMAIL_DEFAULT_HOST
+          value: {{ roundcube_dovecot_imap_host }}
+        - name: ROUNDCUBEMAIL_DEFAULT_PORT
+          value: "{{ roundcube_dovecot_imap_port }}"
+        - name: ROUNDCUBEMAIL_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ roundcube_app_name }}
+              key: database_password
+      ports:
+        - containerPort: 80
+          hostPort: {{ roundcube_upstream_server_port }}
+      volumeMounts:
+        - mountPath: /etc/localtime
+          name: etc-localtime
+          readOnly: true
+        - mountPath: /var/roundcube/config
+          name: roundcube-config
+        - mountPath: /var/www/html
+          name: roundcube-data
+    - name: database
+      image: docker.io/postgres:18-alpine
+      env:
+        - name: TZ
+          value: Europe/Berlin
+        - name: POSTGRES_USER
+          value: roundcube
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ roundcube_app_name }}
+              key: database_password
+        - name: POSTGRES_DB
+          value: roundcubemail
+      volumeMounts:
+        - mountPath: /etc/localtime
+          name: etc-localtime
+          readOnly: true
+        - mountPath: /var/lib/postgresql/18/docker
+          name: database-data
+  volumes:
+    - hostPath:
+        path: /etc/localtime
+        type: File
+      name: etc-localtime
+    - hostPath:
+        path: {{ roundcube_datasets['webserver-conf'].nfs.client_mount_point }}/nginx.conf
+        type: File
+      name: webserver-conf
+{% for mount_name, mount_config in k8s_nfs_mounts.items() %}
+{% if mount_config.generate_k8n_volume is not defined or mount_config.generate_k8n_volume %}
+    - hostPath:
+        path: {{ mount_config.nfs.client_mount_point }}
+        type: Directory
+      name: {{ mount_name }}
+{% endif %}
+{% endfor %}

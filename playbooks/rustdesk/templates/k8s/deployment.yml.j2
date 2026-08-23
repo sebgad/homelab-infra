@@ -1,0 +1,64 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    io.containers.autoupdate/hbbs: registry
+    io.containers.autoupdate/hbbr: registry
+  labels:
+    app: {{ rustdesk_app_name }}
+  name: {{ rustdesk_app_name }}
+spec:
+  restartPolicy: always
+  podManagementPolicy: OrderedReady
+  containers:
+    - name: hbbr
+      image: docker.io/rustdesk/rustdesk-server:latest
+      command: ["hbbr"]
+      env:
+        - name: TZ
+          value: "Europe/Berlin"
+      ports:
+        - containerPort: 21117 # Relay service
+          hostPort: {{ rustdesk_relay_port }}
+        - containerPort: 21119 # webUI
+          hostPort: {{ rustdesk_webui_port_2 }}
+      volumeMounts:
+        - mountPath: /root
+          name: rustdesk-root
+        - mountPath: /etc/localtime
+          name: etc-localtime
+    - name: hbbs
+      image: docker.io/rustdesk/rustdesk-server:latest
+      command: ["hbbs", "-r", "localhost:21117"]
+      ports:
+        - containerPort: 21115
+          hostPort: {{ rustdesk_tcp_connection_port }}
+        - containerPort: 21116
+          hostPort: {{ rustdesk_udp_connection_port }}
+        - containerPort: 21116
+          hostPort: {{ rustdesk_udp_connection_port }}
+          protocol: UDP
+        - containerPort: 21118 # webUI
+          hostPort: {{ rustdesk_webui_port_1 }}
+      env:
+        - name: TZ
+          value: "Europe/Berlin"
+      volumeMounts:
+        - mountPath: /root
+          name: rustdesk-root
+        - mountPath: /etc/localtime
+          name: etc-localtime
+  volumes:
+    - hostPath:
+        path: /etc/localtime
+        type: Directory
+      name: etc-localtime
+{% for mount_name, mount_config in k8s_nfs_mounts.items() %}
+{% if generate_k8n_volume is not defined or generate_k8n_volume %}
+    - hostPath:
+        path: {{ mount_config.nfs.client_mount_point }}
+        type: Directory
+      name: {{ mount_name }}
+{% endif %}
+{% endfor %}
+

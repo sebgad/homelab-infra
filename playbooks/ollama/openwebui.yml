@@ -1,0 +1,21 @@
+---
+- name: Generate SSL certificate and configure nginx for Openweb-UI
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Generate nginx site configuration for Openweb-UI
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "openweb-ui"
+        nginx_upstream_server: "{{ OLLAMA_FRONTEND_UPSTREAM_URL }}:{{ OLLAMA_FRONTEND_UPSTREAM_PORT }}"
+        nginx_domain: "{{ OLLAMA_FRONTEND_URL }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']

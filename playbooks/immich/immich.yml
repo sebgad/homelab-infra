@@ -1,0 +1,117 @@
+---
+- name: Create user and store uuid
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Setup podman user
+      import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ immich_user }}"
+      tags: ['podman-user-setup']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+  tasks:
+    - name: Set podman user facts from podman_servers
+      set_fact:
+        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets']
+
+- name: Create ZFS datasets on NFS servers
+  hosts: nfs_servers
+  become: yes
+  roles:
+    - role: storage/zfs-nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+    datasets: "{{ immich_datasets }}"
+  tags: ["create-zfs-datasets"]
+
+- name: Create NFS mounts on podman servers
+  hosts: podman_servers
+  become: yes
+  roles:
+    - role: storage/nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+
+    datasets: "{{ immich_datasets }}"
+  tags: ["create-nfs-mounts"]
+
+- name: Deploy Immich via Podman
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Deploy Immich via Podman
+      import_role:
+        name: podman/deploy-app
+        tasks_from: main
+      vars:
+        app_name: "{{ immich_app_name }}"
+        app_user: "{{ immich_user }}"
+        app_datasets: "{{ immich_datasets }}"
+        app_k8s_manifest_path: "{{ immich_k8s_manifest_path }}"
+        app_podman_secrets: "{{ immich_podman_secrets }}"
+      tags: ['deploy-app']
+
+- name: Generate SSL certificate and configure nginx for Immich
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # Configure nginx reverse proxy for Immich
+    # ============================================================================
+    - name: Generate nginx site configuration for Immich
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "{{ immich_app_name }}"
+        nginx_upstream_server: "{{ immich_upstream_server }}:{{ immich_upstream_server_port }}"
+        nginx_domain: "{{ immich_domain }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
+        client_max_body_size: "50000M"
+        client_body_buffer_size: "1024k"
+        referrer_policy: "strict-origin-when-cross-origin"
+        x_xss_protection: "1; mode=block"
+        x_frame_options: "SAMEORIGIN"
+        x_content_type_options: "nosniff"
+        extra_params:
+          - "proxy_read_timeout 600s"
+          - "proxy_send_timeout 600s"
+          - "send_timeout 600s"
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+- name: Run and verify Immich deployment
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+  # ============================================================================
+  # Start Immich kube service
+  # ============================================================================
+    - name: Start kube service as podman user
+      systemd:
+        name: "{{ immich_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become_user: "{{ immich_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['podman-kube-start']

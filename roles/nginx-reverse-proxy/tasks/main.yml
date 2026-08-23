@@ -1,0 +1,62 @@
+---
+- name: Ensure nginx certs directory exists
+  file:
+    path: "{{ default_cert_dir }}"
+    state: directory
+    mode: '0755'
+  when: app_name is defined
+
+- name: Ensure nginx sites-available directory exists
+  file:
+    path: "/etc/nginx/sites-available"
+    state: directory
+    mode: '0755'
+  when: app_name is defined
+
+- name: Ensure nginx sites-enabled directory exists
+  file:
+    path: "/etc/nginx/sites-enabled"
+    state: directory
+    mode: '0755'
+  when: app_name is defined
+
+- name: Generate nginx reverse proxy site configuration
+  template:
+    src: nginx-site.conf.j2
+    dest: "/etc/nginx/sites-available/{{ app_name }}.conf"
+    mode: '0644'
+  vars:
+    default_cert_path: "/etc/nginx/certs/{{ app_name }}.fullchain.pem"
+    default_cert_key_path: "/etc/nginx/certs/{{ app_name }}.key"
+
+    site_name: "{{ app_name }}"
+    domain: "{{ nginx_domain | default('localhost') }}"
+    ssl_enabled: "{{ nginx_ssl_enabled }}"
+    ssl_certificate_path: "{{ nginx_ssl_certificate_path | default(default_cert_path) }}"
+    ssl_certificate_key_path: "{{ nginx_ssl_certificate_key_path | default(default_cert_key_path) }}"
+    ssl_trusted_certificate_path: "{{ nginx_ssl_trusted_certificate_path | default(default_cert_path) }}"
+    upstream_ssl: "{{ nginx_upstream_ssl | default(false) }}"
+  when: app_name is defined
+
+- name: Enable nginx site
+  file:
+    src: "/etc/nginx/sites-available/{{ app_name }}.conf"
+    dest: "/etc/nginx/sites-enabled/{{ app_name }}.conf"
+    state: link
+  when: app_name is defined
+
+- name: Test nginx configuration
+  command: nginx -t
+  register: nginx_test_result
+  failed_when: "'successful' not in nginx_test_result.stderr"
+  changed_when: false
+  when: app_name is defined
+
+- name: Reload nginx to apply new configuration
+  systemd:
+    name: nginx
+    state: reloaded
+  when:
+    - app_name is defined
+    - nginx_test_result is defined and 'successful' in nginx_test_result.stderr
+

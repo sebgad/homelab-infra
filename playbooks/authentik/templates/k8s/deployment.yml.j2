@@ -1,0 +1,170 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    io.containers.autoupdate/database: registry
+    io.containers.autoupdate/server: registry
+    io.containers.autoupdate/worker: registry
+    io.containers.autoupdate/authentik_ldap: registry
+  labels:
+    app: {{ app_name }}
+  name: {{ app_name }}
+spec:
+  restartPolicy: always
+  containers:
+    - name: authentik_ldap
+      image: ghcr.io/goauthentik/ldap:{{ authentik_revision }}
+      ports:
+        - containerPort: 3389
+          hostPort: {{ authentik_upstream_ldap_port }}
+        - containerPort: 6636
+          hostPort: {{ authentik_upstream_ldap_port_ssl }}
+      env:
+        - name: AUTHENTIK_HOST
+          value: https://{{ authentik_domain }}
+        - name: AUTHENTIK_INSECURE
+          value: "true"
+        - name: AUTHENTIK_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: ldap_token
+    - name: database
+      image: docker.io/library/postgres:18-alpine
+      env:
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: postgres_password
+        - name: POSTGRES_USER
+          value: postgres
+        - name: POSTGRES_DB
+          value: {{ app_name }}
+      volumeMounts:
+        - mountPath: /var/lib/postgresql
+          name: authentik-database
+      healthcheck:
+        test: ["CMD", "pg_isready", "-U", "postgres"]
+        interval: 10s
+        timeout: 5s
+        retries: 5
+    - name: server
+      image: ghcr.io/goauthentik/server:{{ authentik_revision }}
+      command: ["ak", "server"]
+      env:
+        - name: AUTHENTIK_EMAIL__HOST
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: email_host
+        - name: AUTHENTIK_EMAIL__PORT
+          value: 465
+        - name: AUTHENTIK_EMAIL__USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: email_address
+        - name: AUTHENTIK_EMAIL__PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: email_password
+        - name: AUTHENTIK_EMAIL__USE_TLS
+          value: false
+        - name: AUTHENTIK_EMAIL__USE_SSL
+          value: true
+        - name: AUTHENTIK_EMAIL__FROM
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: email_address
+        - name: AUTHENTIK_EMAIL__TIMEOUT
+          value: 30
+        - name: AUTHENTIK_POSTGRESQL__HOST
+          value: localhost
+        - name: AUTHENTIK_POSTGRESQL__NAME
+          value: {{ app_name }}
+        - name: AUTHENTIK_POSTGRESQL__USER
+          value: postgres
+        - name: AUTHENTIK_POSTGRESQL__PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: postgres_password
+        - name: AUTHENTIK_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: secret_key
+      volumeMounts:
+        - mountPath: /data
+          name: authentik-data
+      ports:
+        - containerPort: 9443
+          hostPort: {{ authentik_upstream_server_port_ssl }}
+        - containerPort: 9000
+          hostPort: {{ authentik_upstream_server_port }}
+    - name: worker
+      image: ghcr.io/goauthentik/server:{{ authentik_revision }}
+      command: ["ak", "worker"]
+      env:
+        - name: AUTHENTIK_POSTGRESQL__HOST
+          value: localhost
+        - name: AUTHENTIK_POSTGRESQL__NAME
+          value: {{ app_name }}
+        - name: AUTHENTIK_POSTGRESQL__USER
+          value: postgres
+        - name: AUTHENTIK_POSTGRESQL__PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: postgres_password
+        - name: AUTHENTIK_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: secret_key
+        - name: AUTHENTIK_EMAIL__HOST
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: email_host
+        - name: AUTHENTIK_EMAIL__PORT
+          value: 465
+        - name: AUTHENTIK_EMAIL__USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: email_address
+        - name: AUTHENTIK_EMAIL__PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: email_password
+        - name: AUTHENTIK_EMAIL__USE_TLS
+          value: false
+        - name: AUTHENTIK_EMAIL__USE_SSL
+          value: true
+        - name: AUTHENTIK_EMAIL__FROM
+          valueFrom:
+            secretKeyRef:
+              name: {{ app_name }}
+              key: email_address
+        - name: AUTHENTIK_EMAIL__TIMEOUT
+          value: 30
+      volumeMounts:
+        - mountPath: /data
+          name: authentik-data
+        - mountPath: /certs
+          name: authentik_certs
+
+  volumes:
+{% for mount_name, mount_config in k8s_nfs_mounts.items() %}
+{% if generate_k8n_volume is not defined or generate_k8n_volume %}
+    - hostPath:
+        path: {{ mount_config.nfs.client_mount_point }}
+        type: Directory
+      name: {{ mount_name }}
+{% endif %}
+{% endfor %}

@@ -1,0 +1,14 @@
+---
+# Main playbook that orchestrates all Podman Reverse Proxy server configuration playbooks
+- import_playbook: setup-system.yml
+- import_playbook: setup-acme.yml
+- import_playbook: setup-network.yml
+- import_playbook: setup-services.yml
+
+# Storage configuration
+- name: Configure Storage
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  roles:
+    - ../../roles/storage/nfs

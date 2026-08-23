@@ -1,0 +1,290 @@
+# Workflow: Adding a New Service
+
+How a new containerised service is added to this repo. Every service follows the same
+shape: an inventory group, a `group_vars` directory, a k8s pod manifest template, and a
+playbook that stitches the shared roles together.
+
+Reference implementations:
+
+- **Stateless, internal domain** — [playbooks/bentopdf/bentopdf.yml](../playbooks/bentopdf/bentopdf.yml)
+- **Stateful + secrets + external domain** — [playbooks/vaultwarden/vaultwarden.yml](../playbooks/vaultwarden/vaultwarden.yml)
+- **Extra config files pushed into NFS mounts** — [playbooks/opencloud/opencloud.yml](../playbooks/opencloud/opencloud.yml)
+
+Naming: `<service>` is the inventory group / `group_vars` directory name and uses
+snake_case (`paperless_ngx`). `<app>` is the podman/systemd unit name and uses kebab-case
+(`paperless-ngx`). The variable prefix must match `<service>`'s directory name, otherwise
+Ansible will not auto-load the vars for hosts in that group.
+
+---
+
+## 0. Collect the inputs
+
+Before writing anything, know:
+
+| Input | Notes |
+|---|---|
+| Service + app name | see naming above |
+| Container image(s) | pin the registry, e.g. `docker.io/…` |
+| Container port | the port the app listens on inside the pod |
+| Host port | must be unique across all services — see step 1 |
+| Domain | internal (`DNS_ZONE.internal`) or external (`DNS_ZONE.external`) |
+| Persistent storage | if none, skip the ZFS/NFS plays entirely |
+| Secrets | anything sensitive goes into `vault.yml`, never `env.yml` |
+| Environment | `production`, `staging`, or both |
+
+## 1. Pick a free host port
+
+```bash
+grep -rhn "upstream_port\|upstream_server_port" inventories/*/group_vars/*/env.yml | sort
+```
+
+Take a port that is not in the list. Host ports are bound on `127.0.0.1` and only reached
+through the nginx reverse proxy.
+
+## 2. Add the DNS record (internal domains only)
+
+Internal names are served by BIND from `DNS_ZONE.internal.records` in
+[inventories/production/group_vars/all/env.yml](../inventories/production/group_vars/all/env.yml).
+Add an A record pointing at the podman server (its LAN address, `<podman-server-ip>`):
+
+```yaml
+      - { name: "<service>", type: "A", value: "<podman-server-ip>" }
+```
+
+Apply with [playbooks/dns_servers/setup-dns-zones.yml](../playbooks/dns_servers/setup-dns-zones.yml).
+
+External names live in the Netcup DNS zone and are managed outside this repo — the
+wildcard certificate for `*.{{ ROOT_DOMAIN }}` already covers new subdomains, so no ACME
+work is needed for a new external service.
+
+## 3. Register the inventory group
+
+In `inventories/production/hosts.ini` (and `inventories/staging/hosts.ini` if the service
+is deployed there), append:
+
+```ini
+[<service>:children]
+nfs_servers
+podman_servers
+```
+
+`nfs_servers` is required even for stateless services — the playbook's fact-propagation
+play targets that group.
+
+## 4. Create `group_vars/<service>/env.yml`
+
+`inventories/production/group_vars/<service>/env.yml`:
+
+```yaml
+---
+# Domain(s) for <Service>
+<service>_domain: <service>.{{ DNS_ZONE.internal.name }}
+<service>_upstream_server: "127.0.0.1"
+<service>_upstream_port: <host-port>
+
+<service>_app_name: <app>
+<service>_user: <app>
+<service>_user_home: "/home/{{ <service>_user }}"
+<service>_k8s_root_path: "{{ <service>_user_home }}/k8s"
+<service>_k8s_manifest_path: "{{ <service>_k8s_root_path }}/deployment/<app>.yml"
+<service>_storage_root: "{{ <service>_k8s_root_path }}/storage"
+
+# Only for services with persistent storage
+<service>_fast_dataset_root: kubernetes-fast/<app>
+<service>_dataset_root: kubernetes/<app>
+<service>_nfs_allowed_host: "podman-server.{{ DNS_ZONE.internal.name }}"
+
+<service>_datasets:
+  <volume-name>:
+    server: nfs-server.{{ DNS_ZONE.internal.name }}
+    zfs:
+      dataset: "{{ <service>_fast_dataset_root }}/<path>"
+      owner: 0
+      group: 0
+    nfs:
+      client_mount_point: "{{ <service>_storage_root }}/<volume-name>"
+      allowed_hosts: ["{{ <service>_nfs_allowed_host }}"]
+      options: rw,noatime
+      dump: '0'
+      pass: '0'
+```
+
+Dataset rules:
+
+- **Pool choice** — `kubernetes-fast/…` (SSD) for databases, indexes and app state;
+  `kubernetes/…` for bulk media and archives.
+- **`zfs.owner` / `zfs.group`** are the UID/GID *inside the container*. The
+  `storage/zfs-nfs` and `storage/nfs` roles translate them to host UIDs via
+  `podman_subuid_start + uid - 1`. `0` is a special case and maps to the podman user's own
+  UID. So a container running as `999` (mariadb) gets `owner: 999`.
+- **The dict key is the pod volume name.** It must match the `volumes:` entry name in the
+  k8s template, since the template loops over `k8s_nfs_mounts`.
+- **`generate_k8n_volume: false`** on a dataset that is mounted on the host but should not
+  become a pod volume (see the `netcup` group vars).
+- **`mode.directory`** overrides the default `0755` when needed.
+
+## 5. Create the vault (only if the service has secrets)
+
+In the **Homelab** sidebar the service's *Vault* row reads `＋ create` while no
+`vault.yml` exists — click it to run `ansible-vault create` (command palette:
+*Homelab: Create Vault*).
+
+The row only appears once the `group_vars` directory exists, so step 4 must come first. Define a single
+dict inside the vault:
+
+```yaml
+<service>_podman_secrets:
+  admin_token: "…"
+  database_root_pw: "…"
+```
+
+These keys become the `secretKeyRef` keys in the pod manifest. Never put secret values in
+`env.yml`, and never commit a decrypted vault.
+
+## 6. Create the k8s pod manifest
+
+`playbooks/<service>/templates/k8s/deployment.yml.j2` — the path is fixed, because
+`podman/deploy-app` templates `src: k8s/deployment.yml.j2` relative to the calling
+playbook.
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    io.containers.autoupdate/<container-name>: registry
+  labels:
+    app: {{ <service>_app_name }}
+  name: {{ <service>_app_name }}
+spec:
+  restartPolicy: always
+  containers:
+    - name: <container-name>
+      image: <registry>/<image>:<tag>
+      env:
+        - name: TZ
+          value: Europe/Berlin
+        - name: SOME_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ <service>_app_name }}
+              key: <vault-key>
+      ports:
+        - containerPort: <container-port>
+          hostPort: {{ <service>_upstream_port }}
+      volumeMounts:
+        - mountPath: /data
+          name: <volume-name>
+        - mountPath: /etc/localtime
+          name: etc-localtime
+          readOnly: true
+  volumes:
+    - hostPath:
+        path: /etc/localtime
+        type: File
+      name: etc-localtime
+{% for mount_name, mount_config in k8s_nfs_mounts.items() %}
+{% if generate_k8n_volume is not defined or generate_k8n_volume %}
+    - hostPath:
+        path: {{ mount_config.nfs.client_mount_point }}
+        type: Directory
+      name: {{ mount_name }}
+{% endif %}
+{% endfor %}
+```
+
+Notes:
+
+- `k8s_nfs_mounts` is set by `podman/deploy-app` from `app_datasets` — do not reference
+  `<service>_datasets` directly in the template.
+- The `secretKeyRef` `name:` is always the app name, matching the secret created by
+  `podman/secrets`.
+- `io.containers.autoupdate/<container>: registry` enables podman auto-update per
+  container; only add it for images with a stable tag you want tracked.
+- Drop the volumes loop entirely for stateless services.
+
+## 7. Create the playbook
+
+`playbooks/<service>/<app>.yml`. Plays in order — omit plays 3 and 4 for stateless
+services:
+
+1. **Create user and store uuid** (`podman_servers`) — `podman/user` with
+   `podman_user: "{{ <service>_user }}"`. Sets the `podman_user_uid` and
+   `podman_subuid_start` facts.
+2. **Propagate podman user facts to NFS servers** (`nfs_servers`, `gather_facts: no`) —
+   copies those two facts from `hostvars[groups['podman_servers'][0]]`. Required because
+   the storage roles run on a different host than the one that created the user.
+3. **Create ZFS datasets on NFS servers** (`nfs_servers`) — role `storage/zfs-nfs`,
+   `datasets: "{{ <service>_datasets }}"`.
+4. **Create NFS mounts on podman servers** (`podman_servers`) — role `storage/nfs`, same
+   `datasets`.
+5. **Deploy via Podman** (`podman_servers`) — role `podman/deploy-app` with `app_name`,
+   `app_user`, `app_k8s_manifest_path`, and optionally `app_datasets` /
+   `app_podman_secrets`. Renders the manifest, creates the podman secret, writes the
+   `.kube` quadlet unit, reloads the user daemon.
+6. **Configure nginx** (`podman_servers`) — role `nginx-reverse-proxy` with
+   `nginx_upstream_server: "{{ <service>_upstream_server }}:{{ <service>_upstream_port }}"`,
+   `nginx_domain`, and the three SSL paths from the matching `DNS_ZONE` entry.
+7. **Run and verify** (`podman_servers`) — restart the systemd *user* unit as the app user
+   with `XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"`.
+
+Tag every task so partial runs work. The established tags:
+
+| Tag | Covers |
+|---|---|
+| `podman-user-setup` | user creation, subuid mapping, fact propagation |
+| `create-zfs-datasets` | ZFS datasets + NFS exports on the NFS server |
+| `create-nfs-mounts` | fstab entries + mounts on the podman server |
+| `deploy-app` | manifest, secrets, quadlet unit |
+| `nginx-reverse-proxy` | vhost generation and nginx reload |
+| `podman-kube-start` | (re)start of the systemd user unit |
+
+The fact-propagation play must carry the union of tags of every play that needs
+`podman_user_uid` downstream — otherwise a tagged run skips it and the storage roles fail
+their asserts.
+
+### nginx extras
+
+`roles/nginx-reverse-proxy` accepts optional vars set on the role import:
+`client_max_body_size`, `proxy_headers` (overrides the default block),
+`extra_definitions` (raw nginx config emitted above the server block, e.g. a
+`map $http_upgrade …` for websockets), `extra_params`, `custom_headers`,
+`nginx_upstream_ssl`, and the security headers listed in
+[roles/nginx-reverse-proxy/defaults/main.yml](../roles/nginx-reverse-proxy/defaults/main.yml).
+
+## 8. Deploy and verify
+
+Run the service's playbook against `production` from the **Homelab** sidebar — ▶ on the
+playbook row, which asks for confirmation because production rows are guarded
+(`homelab.confirmProduction`).
+
+The vault password is asked for interactively unless a password file is configured via
+`homelab.vaultPasswordFiles` / `homelab.vaultPasswordFilePattern`; staging typically
+points at `~/.ansible-vault/staging.pass`.
+
+Iterate on a subset with ⚙ (*Homelab: Run Playbook with Options…*), which prompts for
+tags, `--limit`, verbosity, `--check` and `--diff` — e.g. tags
+`deploy-app,podman-kube-start`.
+
+Verify on the podman server:
+
+```bash
+sudo -u <app> XDG_RUNTIME_DIR=/run/user/$(id -u <app>) systemctl --user status <app>
+sudo -u <app> XDG_RUNTIME_DIR=/run/user/$(id -u <app>) journalctl --user -u <app> -f
+sudo -u <app> XDG_RUNTIME_DIR=/run/user/$(id -u <app>) podman ps
+curl -I https://<service>.<zone>
+```
+
+## Checklist
+
+- [ ] Free host port chosen
+- [ ] DNS A record added (internal only) and zone applied
+- [ ] `[<service>:children]` group in the relevant `hosts.ini`
+- [ ] `group_vars/<service>/env.yml` with `<service>_`-prefixed vars
+- [ ] `group_vars/<service>/vault.yml` with `<service>_podman_secrets` (if needed)
+- [ ] `playbooks/<service>/templates/k8s/deployment.yml.j2`
+- [ ] `playbooks/<service>/<app>.yml` with tagged plays
+- [ ] Dataset keys match pod volume names
+- [ ] `zfs.owner`/`zfs.group` match the container's runtime UID
+- [ ] Deployed and reachable through nginx
+

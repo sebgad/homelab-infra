@@ -1,0 +1,92 @@
+---
+# Telegraf runs per rootless Podman user, not centrally as root. It is part of
+# the monitoring stack (InfluxDB is its write target), hence it lives here and
+# not under playbooks/podman_servers.
+# This play installs the shared binary/helper, tears down the old root-level
+# instance, and then rolls the per-user agent out to every podman_monitor_users
+# entry via the podman/telegraf role. New service users additionally get the
+# agent automatically through podman/deploy-app.
+- name: Install Telegraf and roll out per-user agents on podman servers
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    # ============================================================================
+    # Installation (system-wide binary, shared by all per-user agents)
+    # ============================================================================
+    - name: Download InfluxData archive key
+      ansible.builtin.get_url:
+        url: https://repos.influxdata.com/influxdata-archive.key
+        dest: /tmp/influxdata-archive.key
+        mode: '0644'
+
+    - name: Verify GPG fingerprint and install dearmored key
+      ansible.builtin.shell: |
+        gpg --show-keys --with-fingerprint --with-colons /tmp/influxdata-archive.key 2>&1 \
+          | grep -q '^fpr:\+24C975CBA61A024EE1B631787C3D57159FC2F927:$' \
+        && cat /tmp/influxdata-archive.key \
+          | gpg --dearmor \
+          | tee /etc/apt/trusted.gpg.d/influxdata-archive.gpg > /dev/null
+      args:
+        creates: /etc/apt/trusted.gpg.d/influxdata-archive.gpg
+
+    - name: Add InfluxData apt repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/influxdata.list
+        content: |
+          deb [signed-by=/etc/apt/trusted.gpg.d/influxdata-archive.gpg] https://repos.influxdata.com/debian stable main
+        mode: '0644'
+
+    - name: Install Telegraf
+      ansible.builtin.apt:
+        name: telegraf
+        state: present
+        update_cache: yes
+
+    - name: Deploy Podman stats normalizer script
+      ansible.builtin.copy:
+        src: podman-stats-normalize.py
+        dest: /usr/local/bin/podman-stats-normalize
+        owner: root
+        group: root
+        mode: '0755'
+
+    # Read by each per-user agent; it only ever touches processes owned by the
+    # user running it, so no sudoers rule is needed.
+    - name: Deploy Podman pod network metrics collector
+      ansible.builtin.copy:
+        src: podman-pod-network-metrics.py
+        dest: /usr/local/bin/podman-pod-network-metrics
+        owner: root
+        group: root
+        mode: '0755'
+
+    # ============================================================================
+    # Roll out per-user agents
+    # ============================================================================
+    - name: Read passwd database
+      ansible.builtin.getent:
+        database: passwd
+
+    - name: Ensure systemd user instance is running for podman users
+      ansible.builtin.systemd:
+        name: "user@{{ ansible_facts.getent_passwd[item][1] }}.service"
+        state: started
+      loop: "{{ podman_monitor_users }}"
+
+    - name: Deploy per-user Telegraf agent
+      ansible.builtin.include_role:
+        name: podman/telegraf
+        apply:
+          become: yes
+          become_user: "{{ item }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[item][1] }}"
+      vars:
+        telegraf_user: "{{ item }}"
+      loop: "{{ podman_monitor_users }}"
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: yes

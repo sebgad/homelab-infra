@@ -1,0 +1,140 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    io.containers.autoupdate/grafana: registry
+    io.containers.autoupdate/influxdb: registry
+  labels:
+    app: {{ monitoring_app_name }}
+  name: {{ monitoring_app_name }}
+spec:
+  restartPolicy: always
+  containers:
+  - name: grafana
+    image: docker.io/grafana/grafana:latest
+    env:
+      - name: TZ
+        value: Europe/Berlin
+      - name: GF_SERVER_ROOT_URL
+        value: https://{{ monitoring_grafana_url }}
+      - name: GF_SECURITY_ADMIN_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: {{ monitoring_app_name }}
+            key: grafana_admin_pw
+{% if monitoring_grafana_sso_enabled %}
+      - name: GF_AUTH_GENERIC_OAUTH_ENABLED
+        value: "true"
+      - name: GF_AUTH_GENERIC_OAUTH_NAME
+        value: "authentik"
+      - name: GF_AUTH_GENERIC_OAUTH_CLIENT_ID
+        valueFrom:
+          secretKeyRef:
+            name: {{ monitoring_app_name }}
+            key: grafana_sso_client_id
+      - name: GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: {{ monitoring_app_name }}
+            key: grafana_sso_client_secret
+      - name: GF_AUTH_GENERIC_OAUTH_SCOPES
+        value: "openid profile email entitlements"
+      - name: GF_AUTH_GENERIC_OAUTH_AUTH_URL
+        value: https://authentik.{{ DNS_ZONE.external.name }}/application/o/authorize/
+      - name: GF_AUTH_GENERIC_OAUTH_TOKEN_URL
+        value: https://authentik.{{ DNS_ZONE.external.name }}/application/o/token/
+      - name: GF_AUTH_GENERIC_OAUTH_API_URL
+        value: https://authentik.{{ DNS_ZONE.external.name }}/application/o/userinfo/
+      - name: GF_AUTH_SIGNOUT_REDIRECT_URL
+        value: https://authentik.{{ DNS_ZONE.external.name }}/application/o/{{ monitoring_grafana_app_name }}/end-session/
+      - name: GF_AUTH_OAUTH_AUTO_LOGIN
+        value: "true"
+      - name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH
+        value: "contains(entitlements[*], 'Grafana Admins') && 'Admin' || contains(entitlements[*], 'Grafana Editors') && 'Editor' || 'Viewer'"
+{% endif %}
+{% if monitoring_grafana_smtp_host | default('') | length > 0 %}
+      # Delivery for the provisioned alert contact point. Switched on by
+      # monitoring_grafana_smtp_host being set - which also makes the two
+      # secret keys below mandatory, so an unset SMTP config leaves Grafana
+      # startable rather than crash-looping on a missing secret.
+      - name: GF_SMTP_ENABLED
+        value: "true"
+      - name: GF_SMTP_HOST
+        value: "{{ monitoring_grafana_smtp_host }}"
+      - name: GF_SMTP_USER
+        valueFrom:
+          secretKeyRef:
+            name: {{ monitoring_app_name }}
+            key: grafana_smtp_user
+      - name: GF_SMTP_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: {{ monitoring_app_name }}
+            key: grafana_smtp_password
+      - name: GF_SMTP_FROM_ADDRESS
+        value: "{{ monitoring_grafana_smtp_from_address }}"
+      - name: GF_SMTP_FROM_NAME
+        value: "{{ monitoring_grafana_smtp_from_name }}"
+      - name: GF_SMTP_STARTTLS_POLICY
+        value: "{{ monitoring_grafana_smtp_starttls_policy }}"
+{% endif %}
+    ports:
+      - containerPort: 3000
+        hostPort: {{ monitoring_grafana_upstream_port }}
+    volumeMounts:
+    - mountPath: /var/lib/grafana
+      name: grafana
+    # Replaces the image's own provisioning tree, so every standard
+    # subdirectory has to exist here - the playbook creates them.
+    - mountPath: /etc/grafana/provisioning
+      name: grafana-provisioning
+    - mountPath: /etc/localtime
+      name: etc-localtime
+      readOnly: true
+  - name: influxdb
+    image: docker.io/library/influxdb:2
+    env:
+      - name: TZ
+        value: Europe/Berlin
+      - name: DOCKER_INFLUXDB_INIT_MODE
+        value: setup
+      - name: DOCKER_INFLUXDB_INIT_USERNAME
+        value: {{ monitoring_influxdb_init_username }}
+      - name: DOCKER_INFLUXDB_INIT_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: {{ monitoring_app_name }}
+            key: influxdb_user_pw
+      - name: DOCKER_INFLUXDB_INIT_ADMIN_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: {{ monitoring_app_name }}
+            key: influxdb_admin_token
+      - name: DOCKER_INFLUXDB_INIT_ORG
+        value: {{ monitoring_influxdb_init_org }}
+      - name: DOCKER_INFLUXDB_INIT_BUCKET
+        value: {{ monitoring_influxdb_init_bucket }}
+    ports:
+      - containerPort: 8086
+        hostPort: {{ monitoring_influxdb_upstream_port }}
+    volumeMounts:
+    - mountPath: /var/lib/influxdb2
+      name: influxdb-data
+    - mountPath: /etc/influxdb2
+      name: influxdb-config
+    - mountPath: /etc/localtime
+      name: etc-localtime
+      readOnly: true
+  volumes:
+    - hostPath:
+        path: /etc/localtime
+        type: File
+      name: etc-localtime
+{% for mount_name, mount_config in k8s_nfs_mounts.items() %}
+{% if generate_k8n_volume is not defined or generate_k8n_volume %}
+    - hostPath:
+        path: {{ mount_config.nfs.client_mount_point }}
+        type: Directory
+      name: {{ mount_name }}
+{% endif %}
+{% endfor %}

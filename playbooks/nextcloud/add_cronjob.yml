@@ -1,0 +1,12 @@
+  - name: Add cronjob for Nextcloud background jobs
+    hosts: podman_servers
+    become: yes
+    gather_facts: yes
+
+    tasks:
+    - name: Add cronjob for Nextcloud background jobs
+      cron:
+        name: "Nextcloud background jobs"
+        user: "{{ NEXTCLOUD_USER }}"
+        minute: "*/5"
+        job: "podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend php -f cron.php"

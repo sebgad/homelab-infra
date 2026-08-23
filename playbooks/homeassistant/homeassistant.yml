@@ -1,0 +1,234 @@
+---
+- name: Create user and store uuid
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Setup podman user
+      import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ homeassistant_user }}"
+      tags: ['podman-user-setup']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+  tasks:
+    - name: Set podman user facts from podman_servers
+      set_fact:
+        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets']
+
+- name: Create ZFS datasets on NFS servers
+  hosts: nfs_servers
+  become: yes
+  roles:
+    - role: storage/zfs-nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+    datasets: "{{ homeassistant_datasets }}"
+  tags: ["create-zfs-datasets"]
+
+- name: Create NFS mounts on podman servers
+  hosts: podman_servers
+  become: yes
+  roles:
+    - role: storage/nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+
+    datasets: "{{ homeassistant_datasets }}"
+  tags: ["create-nfs-mounts"]
+
+- name: Deploy Homeassistant via Podman
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Deploy Homeassistant via Podman
+      import_role:
+        name: podman/deploy-app
+        tasks_from: main
+      vars:
+        app_name: "{{ homeassistant_app_name }}"
+        app_user: "{{ homeassistant_user }}"
+        app_datasets: "{{ homeassistant_datasets }}"
+        app_k8s_manifest_path: "{{ homeassistant_k8s_manifest_path }}"
+        app_podman_secrets: "{{ homeassistant_podman_secrets }}"
+      tags: ['deploy-app']
+
+    # ========================================================================
+    # Grafana provisioning tree
+    # ========================================================================
+    # The mount replaces the image's own /etc/grafana/provisioning, so the
+    # subdirectories Grafana looks for have to exist even while empty.
+    #
+    # No owner/group here on purpose: the export is all_squash with
+    # anonuid/anongid set to the dataset's owner (roles/storage/zfs-nfs), so
+    # everything written lands as Grafana's container uid already - and an
+    # explicit chown from a squashed client is refused.
+    - name: Ensure the Grafana provisioning subdirectories exist
+      ansible.builtin.file:
+        path: "{{ homeassistant_datasets['grafana-provisioning'].nfs.client_mount_point }}/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - access-control
+        - alerting
+        - dashboards
+        - datasources
+        - plugins
+      tags: ['copy-config-to-nfs', 'grafana-provisioning']
+
+    # Alert rules and their contact point. Provisioned objects are read-only
+    # in the UI - the template is the source of truth.
+    - name: Render Grafana alert provisioning
+      ansible.builtin.template:
+        src: grafana/alerting/period-alerts.yaml.j2
+        dest: "{{ homeassistant_datasets['grafana-provisioning'].nfs.client_mount_point }}/alerting/period-alerts.yaml"
+        mode: '0640'
+      when: homeassistant_grafana_influxdb_datasource_uid | length > 0
+      tags: ['copy-config-to-nfs', 'grafana-provisioning']
+
+    # Rules without a data source UID would fail evaluation rather than stay
+    # silent, so the file is left out and the reason said out loud.
+    - name: Report the skipped alert provisioning
+      ansible.builtin.debug:
+        msg: >-
+          homeassistant_grafana_influxdb_datasource_uid is empty - no Grafana
+          alert rules provisioned. Read the UID with
+          "select name, uid from data_source;" against
+          /var/lib/grafana/grafana.db in the pod and set it in
+          inventories/production/group_vars/homeassistant/env.yml.
+      when: homeassistant_grafana_influxdb_datasource_uid | length == 0
+      tags: ['copy-config-to-nfs', 'grafana-provisioning']
+
+- name: Generate SSL certificate and configure nginx for Homeassistant
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # Configure nginx reverse proxy for Homeassistant
+    # ============================================================================
+    - name: Generate nginx site configuration for Homeassistant
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "{{ homeassistant_app_name }}"
+        nginx_upstream_server: "{{ homeassistant_upstream_server }}:{{ homeassistant_upstream_server_port }}"
+        nginx_domain: "{{ homeassistant_domain }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
+        content_security_policy: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss://{{ homeassistant_domain }}/ https://brands.home-assistant.io/ https://github.com/ https://demo.home-assistant.io/ https://raw.githubusercontent.com/ https://{{ homeassistant_domain }}/; font-src 'self'; img-src 'self' https://basemaps.cartocdn.com/ https://brands.home-assistant.io/ https://github.com/ https://demo.home-assistant.io/ https://raw.githubusercontent.com/ https://{{ homeassistant_domain }}/; script-src-elem 'self' 'unsafe-inline'; object-src 'none'"
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+    - name: Generate nginx site configuration for influxdb
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "homeassistant-influxdb"
+        nginx_upstream_server: "{{ homeassistant_upstream_server }}:{{ homeassistant_influxdb_upstream_port }}"
+        nginx_domain: "{{ homeassistant_influxdb_url }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+    - name: Generate nginx site configuration for grafana
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "homeassistant-grafana"
+        nginx_upstream_server: "{{ homeassistant_upstream_server }}:{{ homeassistant_grafana_upstream_port }}"
+        nginx_domain: "{{ homeassistant_grafana_url }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
+        extra_definitions: |
+          # Needed to support websocket connections
+          # See: https://nginx.org/en/docs/http/websocket.html
+          # Instead of "close" as stated in the above link we send an empty value.
+          # Else all keepalive connections will not work.
+          map $http_upgrade $connection_upgrade {
+              default upgrade;
+              ''      "";
+          }
+
+        proxy_headers: |
+          proxy_http_version 1.1;
+          proxy_set_header Upgrade $http_upgrade;
+          proxy_set_header Connection $connection_upgrade;
+
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+    - name: Generate nginx site configuration for zigbee2mqtt
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "homeassistant-zigbee2mqtt"
+        nginx_upstream_server: "{{ homeassistant_upstream_server }}:{{ homeassistant_zigbee2mqtt_upstream_port }}"
+        nginx_domain: "{{ homeassistant_zigbee2mqtt_url }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+    - name: Generate nginx site configuration for emqx
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "homeassistant-emqx"
+        nginx_upstream_server: "{{ homeassistant_upstream_server }}:{{ homeassistant_emqx_upstream_port }}"
+        nginx_domain: "{{ homeassistant_emqx_url }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+- name: Run and verify Homeassistant deployment
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+  # ============================================================================
+  # Start Homeassistant kube service
+  # ============================================================================
+    - name: Start kube service as podman user
+      systemd:
+        name: "{{ homeassistant_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become_user: "{{ homeassistant_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['podman-kube-start']

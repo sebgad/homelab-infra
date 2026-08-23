@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    io.containers.autoupdate/dns-update: registry
+  labels:
+    app: netcup
+  name: netcup
+spec:
+  restartPolicy: always
+  containers:
+  - name: dns-update
+    image: docker.io/stecklars/dynamic-dns-netcup-api:latest
+    volumeMounts:
+    - mountPath: /app/config.php
+      name: config
+      readOnly: true
+    - mountPath: /app/data
+      name: dyndns-data
+  volumes:
+    - hostPath:
+        path: /etc/localtime
+        type: Directory
+      name: etc-localtime
+    - hostPath:
+        path: {{ NETCUP_DATASETS.config.nfs.client_mount_point }}/config.php
+        type: File
+      name: config
+{% for mount_name, mount_config in k8s_nfs_mounts.items() %}
+{% if mount_config.generate_k8n_volume is not defined or mount_config.generate_k8n_volume %}
+    - hostPath:
+        path: {{ mount_config.nfs.client_mount_point }}
+        type: Directory
+      name: {{ mount_name }}
+{% endif %}
+{% endfor %}

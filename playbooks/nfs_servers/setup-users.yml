@@ -1,0 +1,61 @@
+---
+- name: Configure NFS Server Users and Groups
+  hosts: nfs_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # User and Group Management
+    # ============================================================================
+    - name: Create network-share-homelab group
+      group:
+        name: network-share-homelab
+        gid: "101000"
+        state: present
+
+    - name: Create nfs-server user
+      user:
+        name: nfs-server
+        shell: /bin/bash
+        state: present
+        createhome: yes
+        password: "{{ NFS_SERVER_USER.nfs_server.password_hash }}"
+        update_password: on_create
+
+    - name: Add nfs-server user to sudoers
+      lineinfile:
+        path: /etc/sudoers
+        line: "nfs-server ALL=(ALL) NOPASSWD:ALL"
+        state: present
+        validate: visudo -cf %s
+
+    # ============================================================================
+    # SSH Key Management for nfs-server user
+    # ============================================================================
+    - name: Generate SSH key for nfs-server user
+      user:
+        name: root
+        generate_ssh_key: yes
+        ssh_key_type: ed25519
+        ssh_key_bits: 256
+        ssh_key_file: /root/.ssh/id_ed25519
+        ssh_key_passphrase: ""
+        ssh_key_comment: "root@{{ NFS_SERVER_HOSTNAME }}"
+
+    - name: Ensure .ssh directory permissions
+      file:
+        path: /root/.ssh
+        owner: root
+        group: root
+        mode: '0700'
+        state: directory
+
+    - name: Retrieve nfs_servers SSH public key
+      slurp:
+        src: /root/.ssh/id_ed25519.pub
+      register: root_ssh_pubkey
+
+    - name: Display root SSH public key for copying to remote hosts
+      debug:
+        msg: "{{ root_ssh_pubkey['content'] | b64decode }}"

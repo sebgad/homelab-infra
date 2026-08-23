@@ -1,0 +1,87 @@
+---
+# Configure NFS Mounts
+# ===========================================================================
+# Ensure that podman_user_uid and podman_subuid_start facts are available
+# These should be set in the playbook before including this role, e.g. by running
+# the podman/user role to create the podman user and retrieve its UID and subuid range.
+
+- name: Ensure podman_user_uid and podman_subuid_start facts are defined
+  assert:
+    that:
+      - podman_user_uid is defined
+      - podman_subuid_start is defined
+      - datasets is defined
+    fail_msg: |-
+      The 'podman_user_uid', 'podman_subuid_start', and 'datasets' variables must
+      be defined for the nfs role. Ensure the podman/user role has been run to
+      set these facts and that datasets are provided.
+    success_msg: "Required facts for NFS mount ownership and datasets are defined."
+
+# ============================================================================
+# Install NFS client packages
+# ============================================================================
+- name: Install NFS client packages
+  package:
+    name:
+      - nfs-common
+    state: present
+
+# ============================================================================
+# Create NFS mount points
+# ============================================================================
+- name: Create NFS mount directories
+  file:
+    path: "{{ item.value.nfs.client_mount_point }}"
+    state: directory
+    owner: "{{ podman_user_uid if (item.value.zfs.owner | default(0) | int) == 0 else (podman_subuid_start | int + item.value.zfs.owner | int - 1) }}"
+    group: "{{ podman_user_uid if (item.value.zfs.group | default(0) | int) == 0 else (podman_subuid_start | int + item.value.zfs.group | int - 1) }}"
+    mode: "{{ item.value.zfs.mode.directory | default('0755') }}"
+  loop: "{{ datasets | dict2items }}"
+  when: datasets is defined
+  ignore_errors: yes
+
+# ============================================================================
+# Add NFS entries to fstab
+# ============================================================================
+- name: Add NFS mount entries to fstab
+  mount:
+    name: "{{ item.value.nfs.client_mount_point }}"
+    src: "{{ item.value.server }}:/{{ item.value.zfs.dataset }}"
+    fstype: nfs
+    opts: "{{ item.value.nfs.options | default('nfsvers=4.1,rw,async,hard,intr') }}"
+    state: present
+    dump: "{{ item.value.nfs.dump | default('0') | int }}"
+    passno: "{{ item.value.nfs.pass | default('0') | int }}"
+  loop: "{{ datasets | dict2items }}"
+  when: datasets is defined
+  register: fstab_result
+
+# ============================================================================
+# Mount NFS shares
+# ============================================================================
+- name: Mount NFS shares
+  mount:
+    name: "{{ item.value.nfs.client_mount_point }}"
+    src: "{{ item.value.server }}:/{{ item.value.zfs.dataset }}"
+    fstype: nfs
+    opts: "{{ item.value.nfs.options | default('nfsvers=4.1,rw,async,hard,intr') }}"
+    state: mounted
+  loop: "{{ datasets | dict2items }}"
+  when:
+    - datasets is defined
+    - fstab_result is changed
+  ignore_errors: yes
+
+# ============================================================================
+# Verify NFS mounts
+# ============================================================================
+- name: Verify NFS mounts
+  command: "mount | grep nfs"
+  register: datasets_status
+  failed_when: false
+  changed_when: false
+
+- name: Display NFS mount status
+  debug:
+    msg: "{{ datasets_status.stdout_lines }}"
+  when: datasets_status.stdout_lines | length > 0

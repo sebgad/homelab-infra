@@ -1,0 +1,10 @@
+# Service to prune podman containers and images
+# This service will be triggered by the podman-prune.timer
+[Unit]
+Description=Podman Prune Service
+After=network.target
+Wants=podman-prune.timer
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/podman system prune -a -f

@@ -1,0 +1,9 @@
+---
+acme_user: root
+acme_home: /root/.acme.sh
+use_letsencrypt_staging: false
+cert_root_directory: /srv/certs
+cert_owner: root
+cert_group: ssl-cert
+acme_cert_remove: false
+cert_post_install_hook: "{{ cert_root_directory }}/{{ acme_domain }}/post_install.sh"

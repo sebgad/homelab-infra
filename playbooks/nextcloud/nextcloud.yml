@@ -1,0 +1,210 @@
+---
+- name: Create user and setup NFS mounts for Nextcloud
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # Setup podman user with UUID mapping and linger login
+    # ============================================================================
+    - name: Setup podman user for nextcloud
+      import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ NEXTCLOUD_USER }}"
+        podman_user_password: "{{ NEXTCLOUD_USER_PASSWORD }}"
+
+      tags: ['podman-user-setup']
+
+    - name: Store podman UID mapping as reusable facts
+      set_fact:
+        podman_user_id: "{{ podman_user_uid_final }}"
+        podman_start_subid: "{{ podman_subuid_start_final }}"
+      tags: ['podman-user-setup']
+
+    # ================================================================
+    # Create k8s manifest directrory and set permissions for podman user
+    # ================================================================
+    - name: Ensure k8s manifest directory exists
+      file:
+        path: "{{ NEXTCLOUD_K8S_MANIFEST_PATH | dirname }}"
+        state: directory
+        mode: '0755'
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+      tags: ['k8s-manifest']
+
+    - name: Create storage directory for NFS mounts
+      file:
+        path: "{{ NEXTCLOUD_STORAGE_ROOT_PATH }}"
+        state: directory
+        mode: '0755'
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+      tags: ['k8s-manifest']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+  tasks:
+    - name: Set podman user facts from podman_servers
+      set_fact:
+        podman_user_id: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid_final }}"
+        podman_start_subid: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start_final }}"
+
+- name: Create ZFS datasets for Nextcloud
+  hosts: nfs_servers  # Target the NFS server hosts
+  become: yes
+  roles:
+    - role: storage/zfs-nfs
+  vars:
+    datasets: "{{ NEXTCLOUD_DATASETS }}"
+    set_permissions: false
+  tags: ["create-zfs-datasets"]
+
+- name: Create NFS shares for Nextcloud
+  hosts: podman_servers  # Target the NFS server hosts
+  become: yes
+  roles:
+    - role: storage/nfs
+  vars:
+    datasets: "{{ NEXTCLOUD_DATASETS }}"
+  tags: ["create-nfs-mounts"]
+
+- name: Place nginx configuration and deploy Nextcloud via Podman
+  hosts: nfs_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: "Copy nginx.conf file to webserver mount point"
+      copy:
+        src: templates/webserver/nginx.conf
+        dest: "/{{ NEXTCLOUD_DATASETS.webserver.zfs.dataset }}/nginx.conf"
+        owner: "{{ podman_start_subid + 82 }}"
+        group: "{{ podman_start_subid + 82 }}"
+        mode: '0644'
+      become: yes
+
+- name: Deploy Nextcloud via Podman
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # store k8s manifest with generated volumes
+    # ============================================================================
+    - name: Ensure k8s manifest directory exists
+      file:
+        path: "{{ NEXTCLOUD_K8S_MANIFEST_PATH | dirname }}"
+        state: directory
+        mode: '0744'
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+      tags: ['k8s-manifest']
+
+    - name: Generate Kubernetes deployment manifest from template
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+      template:
+        src: templates/k8s/deployment.yml.j2
+        dest: "{{ NEXTCLOUD_K8S_MANIFEST_PATH }}"
+        mode: '0644'
+      vars:
+        k8s_nfs_mounts: "{{ NEXTCLOUD_DATASETS }}"
+        webserver_mountpoint_root: "{{ NEXTCLOUD_WEBSERVER_MOUNTPOINT }}"
+        domain: "{{ NEXTCLOUD_DOMAIN }}"
+      tags: ['k8s-manifest']
+
+    # ============================================================================
+    # Create podman secrets vault
+    # ============================================================================
+    - name: Create podman secrets vault for nextcloud
+      import_role:
+        name: podman/secrets
+        tasks_from: main
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+      vars:
+        podman_secret_name: "{{ NEXTCLOUD_APP_NAME }}"
+        podman_secret_data: "{{ NEXTCLOUD_PODMAN_SECRETS }}"
+
+      tags: ['podman-secrets']
+
+    # ============================================================================
+    # Create systemd kube unit file
+    # ============================================================================
+
+    - name: Generate systemd kube unit file
+      import_role:
+        name: podman/kube-unit
+        tasks_from: main
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+      vars:
+        kube_manifest_file: "{{ NEXTCLOUD_K8S_MANIFEST_PATH }}"
+        kube_unit_path: "{{ NEXTCLOUD_USER_HOME }}/.config/containers/systemd/{{ NEXTCLOUD_APP_NAME }}.kube"
+
+      tags: ['podman-kube-unit']
+
+    - name: Reload user systemd daemon
+      systemd:
+        daemon_reload: yes
+        scope: user
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+      tags: ['podman-kube-unit']
+
+
+- name: Generate SSL certificate and configure nginx for Nextcloud
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # Configure nginx reverse proxy for Nextcloud
+    # ============================================================================
+    - name: Generate nginx site configuration for nextcloud
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "{{ NEXTCLOUD_APP_NAME }}"
+        nginx_upstream_server: "{{ NEXTCLOUD_UPSTREAM_SERVER }}:{{ NEXTCLOUD_UPSTREAM_PORT }}"
+        nginx_domain: "{{ NEXTCLOUD_DOMAIN }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.ssl_trusted_certificate }}"
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+- name: Run and verify Nextcloud deployment
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+  # ============================================================================
+  # Start Nextcloud kube service
+  # ============================================================================
+    - name: Start kube service as podman user
+      systemd:
+        name: "{{ NEXTCLOUD_APP_NAME }}"
+        state: started
+        enabled: yes
+        scope: user
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+      tags: ['podman-kube-start']

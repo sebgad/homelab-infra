@@ -1,0 +1,123 @@
+---
+- name: Configure DNS Server Services
+  hosts: dns_servers
+  become: yes
+  gather_facts: yes
+
+  vars:
+    # Default forwarders for upstream DNS
+    dns_forwarders:
+      - 1.1.1.1      # Cloudflare
+      - 8.8.8.8      # Google
+
+  tasks:
+    # ============================================================================
+    # BIND9 Configuration
+    # ============================================================================
+    - name: Create BIND configuration directory structure
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: bind
+        mode: '0755'
+      loop:
+        - /etc/bind/zones
+        - /etc/bind/zones/master
+        - /etc/bind/zones/slave
+
+    - name: Configure BIND options
+      copy:
+        dest: /etc/bind/named.conf.options
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          acl internals {
+            127.0.0.1;
+            ::1;
+            {{ LAN_SUBNET }};
+          };
+
+          options {
+            directory "/var/cache/bind";
+
+            listen-on {
+              127.0.0.1;
+              any;
+            };
+
+            listen-on-v6 {
+              ::1;
+              any;
+            };
+
+            allow-query { internals; any; };
+            allow-recursion { internals; };
+            recursion yes;
+
+            forwarders {
+              1.1.1.1;
+              8.8.8.8;
+            };
+
+            dnssec-validation auto;
+            auth-nxdomain no;
+            querylog yes;
+          };
+      notify: validate and restart bind9
+
+    - name: Configure BIND logging
+      copy:
+        dest: /etc/bind/named.conf.local
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          // Local zone definitions will be added here
+      notify: validate and restart bind9
+
+    - name: Ensure BIND log directory exists with proper permissions
+      file:
+        path: /var/log/bind
+        state: directory
+        owner: bind
+        group: bind
+        mode: '0755'
+
+    - name: Verify BIND9 configuration before restart
+      command: named-checkconf -z /etc/bind/named.conf
+      register: bind_config_check
+      changed_when: false
+      ignore_errors: yes
+
+    - name: Display configuration errors if any
+      debug:
+        msg: "{{ bind_config_check.stderr }}"
+      when: bind_config_check.rc != 0
+
+    - name: Enable and start BIND9 service
+      systemd:
+        name: bind9
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+    - name: Verify BIND9 is running
+      command: systemctl is-active bind9
+      register: bind9_status
+      changed_when: false
+      failed_when: false
+
+  handlers:
+    - name: validate and restart bind9
+      command: named-checkconf -z /etc/bind/named.conf
+      register: config_check
+      ignore_errors: yes
+
+    - name: restart bind9 after validation
+      systemd:
+        name: bind9
+        state: restarted
+        daemon_reload: yes
+      when: config_check is not defined or config_check.rc == 0

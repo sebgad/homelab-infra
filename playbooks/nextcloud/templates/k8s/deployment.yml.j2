@@ -1,0 +1,163 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    io.containers.autoupdate/backend: registry
+    io.containers.autoupdate/database: registry
+    io.containers.autoupdate/image-previewer: registry
+    io.containers.autoupdate/redis: registry
+    io.containers.autoupdate/antivirus: registry
+    io.containers.autoupdate/office: registry
+    io.containers.autoupdate/webserver: registry
+  labels:
+    app: nextcloud
+  name: {{ NEXTCLOUD_APP_NAME }}
+spec:
+  restartPolicy: always
+  podManagementPolicy: OrderedReady
+  containers:
+    - name: webserver
+      image: docker.io/sebgad/nginx-stable-alpine-updated
+      env:
+        - name: TZ
+          value: Europe/Berlin
+      ports:
+        - containerPort: 80
+          hostPort: {{ NEXTCLOUD_UPSTREAM_PORT }}
+      volumeMounts:
+        - mountPath: /etc/nginx/nginx.conf
+          name: webserver-conf
+        - mountPath: /var/www/html
+          name: backend-html
+        - mountPath: /var/www/html/data
+          name: backend-data
+    - name: office
+      image: docker.io/collabora/code
+      env:
+        - name: aliasgroup1
+          value: '{{ domain }}:443'
+        - name: extra_params
+          value: "--o:ssl.enable=false --o:ssl.termination=true"
+        - name: username
+          value: cooladmin
+        - name: password
+          valueFrom:
+            secretKeyRef:
+              name: {{ NEXTCLOUD_APP_NAME }}
+              key: cool_pw
+        - name: TZ
+          value: Europe/Berlin
+      ports:
+        - containerPort: 9980
+          hostPort: 9980
+    - name: database
+      image: docker.io/library/mariadb:11.4
+      args:
+        - mariadbd
+      env:
+        - name: MARIADB_USER
+          value: nextadmin
+        - name: MARIADB_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ NEXTCLOUD_APP_NAME }}
+              key: database_root_pw
+        - name: MARIADB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ NEXTCLOUD_APP_NAME }}
+              key: database_user_pw
+        - name: MARIADB_DATABASE
+          value: nextcloud
+        - name: TZ
+          value: Europe/Berlin
+      startupProbe:
+        exec:
+          command:
+            - bash
+            - -c
+            - mariadb -u ${MARIADB_USER} -p${MARIADB_PASSWORD} -e "SELECT 1"
+        periodSeconds: 10
+        failureThreshold: 60 # total 60x10s = 600s = 10min to initialize
+      volumeMounts:
+        - mountPath: /docker-entrypoint-initdb.d
+          name: database-entrypoint
+        - mountPath: /var/lib/mysql
+          name: database-lib
+    - name: antivirus
+      image: docker.io/clamav/clamav
+      env:
+        - name: TZ
+          value: Europe/Berlin
+      resources:
+        limits:
+          memory: 1Gi
+          cpu: 250m
+    - name: redis
+      image: docker.io/library/redis:latest
+      env:
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ NEXTCLOUD_APP_NAME }}
+              key: redis_pw
+        - name: TZ
+          value: Europe/Berlin
+      command: ["redis-server"]
+      args: ["--requirepass", "$(REDIS_PASSWORD)"]
+      volumeMounts:
+        - mountPath: /data
+          name: redis-persistance
+    - name: image-previewer
+      image: docker.io/h2non/imaginary:latest
+      args:
+        - "-enable-url-source"
+        - "-concurrency"
+        - "50"
+      env:
+        - name: PORT
+          value: 8000
+        - name: TZ
+          value: Europe/Berlin
+      securityContext: {}
+    - name: backend
+      image: docker.io/sebgad/nextcloud-fpm-alpine-updated
+      env:
+        - name: PHP_UPLOAD_LIMIT
+          value: 12G
+        - name: PHP_MEMORY_LIMIT
+          value: 1024M
+        - name: TZ
+          value: Europe/Berlin
+      volumeMounts:
+        - mountPath: /var/www/html
+          name: backend-html
+        - mountPath: /var/www/html/config
+          name: backend-config
+        - mountPath: /var/www/html/data
+          name: backend-data
+        - mountPath: /var/www/html/data/images
+          name: backend-images
+        - mountPath: /docker-entrypoint-hooks.d/post-upgrade
+          name: backend-post-upgrade
+        - mountPath: /docker-entrypoint-hooks.d/before-starting
+          name: backend-before-starting
+        - mountPath: /etc/localtime
+          name: etc-localtime
+  volumes:
+    - hostPath:
+        path: /etc/localtime
+        type: Directory
+      name: etc-localtime
+    - hostPath:
+        path: {{ webserver_mountpoint_root }}/nginx.conf
+        type: File
+      name: webserver-conf
+{% for mount_name, mount_config in k8s_nfs_mounts.items() %}
+{% if generate_k8n_volume is not defined or generate_k8n_volume %}
+    - hostPath:
+        path: {{ mount_config.nfs.client_mount_point }}
+        type: Directory
+      name: {{ mount_name }}
+{% endif %}
+{% endfor %}

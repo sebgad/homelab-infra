@@ -1,0 +1,101 @@
+# Grafana alert provisioning - managed by Ansible
+# (playbooks/monitoring/monitoring.yml). Read-only in the Grafana UI: change
+# this template and re-run the playbook, editing in the browser is not
+# possible for provisioned objects.
+#
+# Documented in docs/zfs-backup-job-monitoring.md#alert-conditions, which also
+# carries the queries for the rules not provisioned here yet.
+---
+apiVersion: 1
+
+# ── Contact point ────────────────────────────────────────────────────────────
+# Delivery only works when GF_SMTP_* is configured on the pod, i.e. when
+# monitoring_grafana_smtp_host is set. Without it the rule still evaluates and
+# is visible under Alerting → Alert rules; it just notifies nobody.
+contactPoints:
+  - orgId: 1
+    name: zfs-backup-email
+    receivers:
+      - uid: zfs-backup-email
+        type: email
+        settings:
+          addresses: "{{ monitoring_grafana_alert_email }}"
+          # One mail listing every failing job, rather than one per job.
+          singleEmail: true
+
+# ── Rules ────────────────────────────────────────────────────────────────────
+groups:
+  - orgId: 1
+    name: zfs-backup
+    folder: Backups
+    interval: {{ monitoring_grafana_alert_interval }}
+    rules:
+      # Covers `failed` and `locked` alike - success is 0 for both, and a
+      # skipped run is as much a missing backup as a failed one.
+      #
+      # The query keeps one series per job rather than counting them, so
+      # Grafana raises one alert instance per job and the job name reaches the
+      # mail. Fixed -48h lookback for the same reason the panels use one: the
+      # offsite job runs once a day and its last result must stay visible
+      # after a missed run.
+      - uid: zfs-backup-job-not-succeeded
+        title: ZFS backup job did not succeed
+        condition: C
+        for: {{ monitoring_grafana_alert_pending_period }}
+        # A job that stops reporting entirely is the same outage as a failing
+        # one - the collector, Telegraf or the whole host is gone - so no-data
+        # alerts rather than going silent.
+        noDataState: Alerting
+        execErrState: Alerting
+        isPaused: false
+        labels:
+          severity: critical
+          component: zfs-backup
+        annotations:
+          summary: "Backup job {% raw %}{{ $labels.job }}{% endraw %} did not succeed on its last run"
+          description: >-
+            The last recorded run of {% raw %}{{ $labels.job }}{% endraw %} reported result=failed or
+            result=locked. On the NFS server:
+            cat {{ monitoring_zfs_backup_status_dir }}/{% raw %}{{ $labels.job }}{% endraw %}.status
+            and journalctl -u zfs-autobackup.service -u zfs-offsite-autobackup.service.
+            A `locked` result means the previous run was still going and this
+            one was skipped, not that it failed.
+        notification_settings:
+          receiver: zfs-backup-email
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 172800
+              to: 0
+            datasourceUid: {{ monitoring_grafana_influxdb_datasource_uid }}
+            model:
+              refId: A
+              query: |
+                from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+                  |> range(start: -48h)
+                  |> filter(fn: (r) => r._measurement == "zfs_backup_job" and r._field == "success")
+                  |> group(columns: ["job"])
+                  |> last()
+                  |> keep(columns: ["_time", "_value", "job"])
+          # last() in Flux already leaves one point per job; this turns that
+          # one-point series into the instant value the threshold needs.
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+              settings:
+                mode: dropNN
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1

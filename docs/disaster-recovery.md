@@ -1,0 +1,334 @@
+# Disaster Recovery
+
+How to rebuild this homelab from nothing, and what has to exist outside it for that to
+be possible at all.
+
+- Backup jobs: [playbooks/nfs_servers/setup-storage.yml](../playbooks/nfs_servers/setup-storage.yml)
+- Backup monitoring: [zfs-backup-job-monitoring.md](zfs-backup-job-monitoring.md),
+  [zfs-snapshot-monitoring.md](zfs-snapshot-monitoring.md)
+- VM provisioning: [scripts/create-cloudimage-proxmox-template.sh](../scripts/create-cloudimage-proxmox-template.sh),
+  [scripts/create-cloudimage-proxmox-vm.sh](../scripts/create-cloudimage-proxmox-vm.sh)
+- WireGuard tunnel to the offsite host: [playbooks/nfs_servers/setup-network.yml](../playbooks/nfs_servers/setup-network.yml)
+
+The backup side of this is in good shape: snapshots are taken, thinned, mirrored offsite
+over WireGuard and monitored end to end. The restore side has never been exercised, and
+depends on three secrets that live nowhere in this repository. That asymmetry is what
+this document exists to close.
+
+## The four tiers
+
+A restore is not one problem. These fail independently and are protected differently:
+
+| Tier | What | Where it lives | Replaceable? |
+| --- | --- | --- | --- |
+| **Code** | `playbooks/`, `roles/`, `docs/`, the VS Code extension | public GitHub | yes — could be rewritten |
+| **Configuration** | `inventories/` — `hosts.ini`, `env.yml`, 32 encrypted `vault.yml` | git-ignored; backup chain + emergency kit | **no** |
+| **Data** | ZFS datasets under `kubernetes` / `kubernetes-fast` | live → `backup/zfs-autobackup` → offsite mirror | no |
+| **Keys** | vault passphrase, ZFS encryption key, `wg0.conf`, control-node SSH keys | **outside every backup** | **no** |
+
+Tiers 1 and 3 are handled. Tiers 2 and 4 are where a real restore fails.
+
+## The three secrets that are not in this repository
+
+Everything else can be derived from these. Without them the backups are inert bytes.
+
+### 1. The Ansible vault passphrase
+
+Opens all 32 `vault.yml` files. Those hold every service credential *and* the WireGuard
+keys (`WG_PRIVATE_KEY`, `WG_PRESHARED_KEY`, `WG_PEER_PUBLIC_KEY`, `WG_ENDPOINT`) that
+[setup-network.yml](../playbooks/nfs_servers/setup-network.yml) renders into
+`/etc/wireguard/wg0.conf`. Lose the passphrase and you lose the tunnel to the offsite
+host along with everything else.
+
+### 2. The control-node SSH private keys
+
+`~/.ssh/id_ed25519_*`, one per host, named in `inventories/*/hosts.ini`. These exist only
+on the workstation. Ansible generates the *server-side* root key
+([setup-users.yml](../playbooks/nfs_servers/setup-users.yml)), but nothing regenerates the
+key that lets you reach the servers in the first place.
+
+They can be replaced — by re-running cloud-init with a new public key, or via the Proxmox
+console — so this is the least fatal of the three. It still turns a one-hour restore into
+a day.
+
+### 3. The ZFS encryption key — the one nothing manages
+
+`backup/zfs-autobackup` is encrypted: the local job receives with `--encrypt` and calls
+`load_backup_key` before it runs. The offsite job deliberately **does not** load it —
+zfs-autobackup sends an encrypted source as a raw stream, so the offsite host never sees
+the key.
+
+That is the right design, and it has a consequence worth stating plainly:
+
+> **The offsite backup cannot be read without the ZFS encryption key.** Not by an
+> attacker who steals the offsite host, and not by you.
+
+This key is set outside Ansible. Nothing in this repository creates the datasets, sets
+`keylocation`/`keyformat`, or records where the key material lives — `zfs load-key` just
+reads whatever was configured by hand when the pool was built. It is the single least
+documented and most load-bearing secret in the entire homelab.
+
+**Action:** find out what `zfs get keylocation,keyformat backup/zfs-autobackup` says on
+the NFS server, put the key in the emergency kit, and record the answer here.
+
+### The circular dependency
+
+**Vaultwarden runs inside the homelab it would be used to restore.** If the vault
+passphrase or the ZFS key live only in Vaultwarden, neither is reachable during the exact
+event they are needed for.
+
+The same applies to anything else stored only inside the homelab — Nextcloud notes,
+Paperless documents, the password manager's own export.
+
+### The emergency kit
+
+One sealed envelope or one encrypted USB stick, physically outside the homelab:
+
+- [ ] Ansible vault passphrase
+- [ ] ZFS encryption key for `backup/zfs-autobackup` (and its `keylocation`)
+- [ ] **`/etc/wireguard/wg0.conf`** — private key, peer public key, PSK, endpoint.
+      Without it the offsite host cannot be reached at all; see the deadlock below
+- [ ] **An encrypted bundle of `inventories/` itself** (see below) — a few hundred KB
+- [ ] Control-node SSH private keys, or the plan to replace them
+- [ ] Offsite host: address, root credentials, pool name
+- [ ] Proxmox root password and the host's IP
+
+The first four entries are what make a restore possible with no surviving
+infrastructure. The kit is not a convenience copy — it is the authoritative one.
+
+Re-verify it whenever the vault passphrase or the offsite host changes. An emergency kit
+that was correct two years ago is a document, not a backup.
+
+## Where the configuration lives
+
+`inventories/` is git-ignored so this repository can be public. That protects the domain,
+the DNS zone and the vaults from disclosure — and it removes the single most
+irreplaceable directory from the thing that was implicitly backing it up.
+
+It is kept **on the backup chain, not with a hosting provider**. No third party holds the
+vault ciphertext, so no OAuth app, access token or account compromise can reach it, and
+Ansible Vault's fixed PBKDF2 work factor of 10,000 iterations never has to hold the line
+alone.
+
+### The deadlock this creates
+
+Storing the inventory *only* on the backup does not work, and the reason is worth
+spelling out because it is invisible until the day it matters:
+
+```
+inventory   ->  contains vault.yml
+vault.yml   ->  contains WG_PRIVATE_KEY / WG_PRESHARED_KEY / WG_ENDPOINT
+those keys  ->  render /etc/wireguard/wg0.conf
+wg0.conf    ->  the only route to the offsite host
+offsite     ->  where the backup lives
+backup      ->  where the inventory is
+```
+
+[setup-storage.yml](../playbooks/nfs_servers/setup-storage.yml) brings `wg-quick@wg0` up,
+adds a route to the offsite host and tears both down again — that host is unreachable
+outside the backup window. So reading the backup needs the vault, and the vault is in the
+backup.
+
+The local hop does not rescue it either: `backup/zfs-autobackup` lives *on the NFS
+server*. If that is the machine being restored, the local copy went with it.
+
+**`wg0.conf` in the emergency kit is what breaks the cycle**, and it is required whether
+or not the inventory is stored here — without it the offsite host is already unreachable
+after a workstation loss.
+
+### The four copies
+
+| # | Copy | Purpose |
+| --- | --- | --- |
+| 1 | Workstation `inventories/` | live working copy |
+| 2 | Bare repo on a backed-up dataset | version history, day to day |
+| 3 | `backup/zfs-autobackup` | local snapshot chain, encrypted |
+| 4 | **Emergency kit bundle** | the only copy a restore may depend on |
+
+Four copies, two media, one offsite, zero third parties.
+
+### Setting up copy 2
+
+[setup-inventory-repo.yml](../playbooks/nfs_servers/setup-inventory-repo.yml) creates the
+dataset, sets `zfs_autobackup:backup-kubernetes=true` on it and initialises a bare
+repository. That property is the load-bearing part: zfs-autobackup selects its sources by
+it, so a dataset without it is skipped **silently** — no error, no snapshot, and nothing
+to notice until a restore needs it. The playbook reads the property back and fails if it
+did not take.
+
+```bash
+git -C inventories remote add backup ssh://<user>@<nfs-server>/kubernetes/inventory/inventory.git
+git -C inventories push -u backup main
+```
+
+Push whenever a vault changes. It is small, it is text, and its history is the only record
+of what a credential used to be.
+
+### Refreshing copy 4
+
+```bash
+git -C inventories bundle create /tmp/inv.bundle --all
+age -p -o /media/usb/inv.bundle.age /tmp/inv.bundle && shred -u /tmp/inv.bundle
+```
+
+Do this on the same occasions as a vault change. A kit holding last year's vault opens
+nothing.
+
+## Full restore runbook
+
+Order matters. Every phase depends on the one before it.
+
+### Phase 0 — establish what survived
+
+Before rebuilding anything, determine which tiers are actually gone. A lost podman server
+is a different job from a lost NFS server, which is a different job again from a lost
+site. Restoring more than necessary is how a recoverable incident becomes an unrecoverable
+one.
+
+### Phase 1 — recover the secrets
+
+Open the emergency kit. Without tier 4 nothing below is possible; stop here and solve that
+first rather than proceeding hopefully.
+
+### Phase 2 — rebuild a control node
+
+Any machine with `ansible`, `git` and `age`. The inventory comes from the kit, not from
+the backup — at this point nothing that could serve it is running yet:
+
+```bash
+git clone https://github.com/<user>/homelab-infra.git
+cd homelab-infra
+age -d /media/usb/inv.bundle.age > /tmp/inv.bundle
+git clone /tmp/inv.bundle inventories && shred -u /tmp/inv.bundle
+
+ansible-vault view inventories/production/group_vars/all/vault.yml   # proves the passphrase
+```
+
+If the kit is missing or stale, the fallback is the long way round: bring up WireGuard by
+hand from the `wg0.conf` in the kit, pull the raw stream off the offsite host (phase 5),
+load the ZFS key, and read the inventory out of the restored dataset. That path needs the
+ZFS key and `wg0.conf` regardless — which is why both are in the kit and why neither can
+be stored only in the vaults.
+
+### Phase 3 — rebuild the hosts
+
+Proxmox first, then the cloud-image template, then the VMs:
+
+```bash
+./scripts/create-cloudimage-proxmox-template.sh
+./scripts/create-cloudimage-proxmox-vm.sh
+```
+
+Give each VM the hostname and address its `hosts.ini` entry expects — the playbooks and
+the DNS zone both assume them. Bring up the **DNS server first**: almost everything else
+in `group_vars` is expressed as a name under `DNS_ZONE.internal.name`.
+
+### Phase 4 — configure, but do not start services
+
+Run the infrastructure playbooks from the Homelab sidebar, in dependency order:
+
+1. `dns_servers` → `setup-bind9.yml`, `setup-dns-zones.yml`
+2. `nfs_servers` → `setup-system.yml`, `setup-network.yml`, `setup-users.yml`, `setup-storage.yml`
+3. `podman_servers` → `setup-system.yml`, `acme.yml`, `reverse-proxy.yml`
+
+The ZFS pools must exist and be **encrypted with the original key** before
+`setup-storage.yml` is useful. Creating a fresh key here makes the offsite data
+permanently unreadable — this is the irreversible step in the whole procedure.
+
+Certificates need no restore — `acme.yml` re-issues them into
+`SHARED_CERT_DIRECTORY`. It needs the netcup DNS API credentials from the vault to answer
+the DNS-01 challenge, which is one more thing that fails silently if phase 1 was skipped.
+
+### Phase 5 — restore the data, before anything starts
+
+This is the step whose ordering people get wrong. A service started against an empty
+dataset initialises a fresh database, and then the restore is writing over live state.
+
+Pull the raw stream back from offsite into the local backup pool, then from there into the
+live pools:
+
+```bash
+# offsite -> local backup pool (raw; no key needed on either side)
+ssh root@<offsite-host> "zfs send -w -R <offsite-pool>/zfs-autobackup/kubernetes@<snapshot>" \
+  | zfs recv -F backup/zfs-autobackup/kubernetes
+
+# local backup -> live (key must be loaded)
+zfs load-key backup/zfs-autobackup
+zfs send -R backup/zfs-autobackup/kubernetes@<snapshot> | zfs recv -F kubernetes
+```
+
+Repeat for `kubernetes-fast`. Verify the NFS exports and mount points match what
+`group_vars/<service>/env.yml` declares before continuing.
+
+> These commands are a sketch of the right shape, not a verified procedure. Confirm them
+> in a drill (see below) rather than during an outage.
+
+### Phase 6 — start the services
+
+Run each service playbook, or use the `podman-kube-start` tag. Start one service and
+verify it fully before starting the rest — a systematic problem (wrong mount point, wrong
+UID, unloaded key) is far cheaper to find once than twenty times.
+
+### Phase 7 — verify
+
+- `monitoring` → `monitoring.yml`, then check the ZFS snapshot and backup-job dashboards
+- Confirm the backup timers are enabled and the **first new backup completes** — a restore
+  that leaves backups broken has traded one disaster for a later one
+- Walk the service list in [homepage's services template](../playbooks/homepage/templates/config/services.yaml.j2)
+
+## Partial failures
+
+Far more likely than total loss, and worth rehearsing separately:
+
+**One dataset corrupted** — roll back to a snapshot on the live pool; no offsite involved.
+`zfs rollback` is the whole procedure.
+
+**One service broken** — stop the pod, restore that dataset from `backup/zfs-autobackup`,
+start it. Do not run a full playbook to fix one service.
+
+**Offsite host lost** — data is safe; you are down to two copies. Rebuild the offsite pool
+and let the mirror re-establish. Watch for the "incompatible snapshot" failure mode the
+offsite script's comments describe.
+
+**NFS server lost, offsite intact** — the real test of this document. Phases 3 through 5.
+
+## Known gaps
+
+Ranked by how likely each is to hurt.
+
+1. **No application-consistent database dumps.** Eight services run a database —
+   authentik, homeassistant, homepage, immich, nextcloud, paperless_ngx, roundcube,
+   vaultwarden — and nothing in this repository runs `pg_dump`. ZFS snapshots of a running
+   Postgres datadir are crash-consistent; Postgres usually replays its WAL and comes up
+   clean. *Usually* is carrying real weight there, and the failure surfaces during a
+   restore. A pre-snapshot dump per service into its own dataset is cheap insurance.
+2. **The emergency kit does not exist yet.** Every path above routes through it — it is
+   now the only copy of the inventory that a restore may depend on, and the only home of
+   `wg0.conf` and the ZFS key. Until it is assembled and verified, a workstation loss and
+   an NFS server loss on the same day is unrecoverable.
+3. **The ZFS encryption key is unmanaged and undocumented** (see above).
+4. **Proxmox host configuration is not captured** — bridges, storage definitions,
+   `/etc/pve`. The VMs can be rebuilt from scripts; the hypervisor underneath them cannot.
+5. **The restore has never been tested.** Everything above is reasoning about the system,
+   not a transcript of a drill that worked.
+
+## Testing it
+
+There is a whole `staging` environment sitting there, which makes rehearsal cheap:
+restore a production dataset into staging, start the service against it, confirm the data
+is real. That exercises the offsite pull, the encryption key and the mount layout — the
+three things most likely to be wrong — without touching production.
+
+Two cheaper checks worth running first, because they fail more often than the ZFS side:
+
+```bash
+# the kit really does reconstruct the inventory
+age -d /media/usb/inv.bundle.age | git clone /dev/stdin /tmp/inv-check
+ansible-vault view /tmp/inv-check/production/group_vars/all/vault.yml
+
+# the dataset really is in the backup set
+ssh <nfs-server> zfs get -H -o value zfs_autobackup:backup-kubernetes kubernetes/inventory
+```
+
+Do the full drill once now, to convert this document from a plan into a procedure. Then
+once a year, and after any change to the pool layout or the backup jobs.

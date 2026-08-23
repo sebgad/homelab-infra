@@ -1,0 +1,129 @@
+# Grafana alert provisioning - managed by Ansible
+# (playbooks/homeassistant/homeassistant.yml). Read-only in the Grafana UI:
+# change this template and re-run the playbook, editing in the browser is not
+# possible for provisioned objects.
+---
+apiVersion: 1
+
+# ── Contact point ────────────────────────────────────────────────────────────
+# Delivery only works when GF_SMTP_* is configured on the pod, i.e. when
+# homeassistant_grafana_smtp_host is set. Without it the rule still evaluates
+# and is visible under Alerting → Alert rules; it just notifies nobody.
+contactPoints:
+  - orgId: 1
+    name: homeassistant-us
+    receivers:
+      - uid: homeassistant-us-email
+        type: email
+        settings:
+          addresses: "{{ homeassistant_grafana_alert_emails | join(';') }}"
+          # One mail for the whole alert, not one per recipient.
+          singleEmail: true
+
+# ── Rules ────────────────────────────────────────────────────────────────────
+groups:
+  - orgId: 1
+    name: period
+    folder: Homeassistant
+    interval: {{ homeassistant_grafana_alert_interval }}
+    rules:
+      # Predicts the next period start from the median length of the past
+      # off-periods of input_boolean.helper_yue_period and alerts once the
+      # prediction is less than a week out.
+      - uid: period-start-within-7-days
+        title: Period predicted to start within 7 days
+        condition: C
+        # The prediction moves at most once a day, so there is nothing to
+        # de-bounce - the first evaluation below the threshold is the alert.
+        for: 0s
+        # Missing data means the helper has not been toggled inside the
+        # lookback window, which is not something to wake anybody for.
+        noDataState: OK
+        # A broken query would otherwise leave the rule quietly useless.
+        execErrState: Error
+        isPaused: false
+        labels:
+          component: period
+        annotations:
+          summary: "Predicted period start is {% raw %}{{ $values.B }}{% endraw %} days away"
+          description: >-
+            The predicted start date is derived from the median gap between the
+            past off-periods of input_boolean.helper_yue_period. Once the
+            prediction passes, the value goes negative and the alert keeps
+            firing. Switching the helper on does not clear it - the prediction
+            is anchored to the last time the helper went off, so it only moves
+            back out when the helper is switched off again and a new
+            off-period starts.
+        notification_settings:
+          receiver: homeassistant-us
+          # What makes this a one-off notification: Grafana re-sends a firing
+          # alert every repeat_interval (4h by default), and this alert stays
+          # firing for days. A year effectively means "mail us once, then stay
+          # quiet until it resolves".
+          repeat_interval: 8760h
+        data:
+          # A year of history - the median needs several completed cycles, and
+          # the rule inherits this range as v.timeRangeStart/v.timeRangeStop.
+          - refId: A
+            relativeTimeRange:
+              from: 31536000
+              to: 0
+            datasourceUid: {{ homeassistant_grafana_influxdb_datasource_uid }}
+            model:
+              refId: A
+              intervalMs: 3600000
+              maxDataPoints: 43200
+              # Same query as the dashboard panel, with the days-until-start
+              # left in _value instead of a renamed column: alert queries are
+              # reduced on _value, and keep(columns: ["Days Until Period
+              # Start"]) would hand the reducer a frame without one.
+              query: |
+                import "date"
+
+                // Median duration of the completed off-periods
+                avgDuration = from(bucket: "homeassistant")
+                  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+                  |> filter(fn: (r) => r["_measurement"] == "input_boolean.helper_yue_period")
+                  |> filter(fn: (r) => r["_field"] == "value")
+                  |> elapsed(unit: 1d, columnName: "Off-Period-Duration")
+                  |> difference()
+                  |> filter(fn: (r) => r._value == 1)
+                  |> median(column: "Off-Period-Duration")
+                  |> findRecord(fn: (key) => true, idx: 0)
+
+                // Days between now and the predicted start of the next period
+                from(bucket: "homeassistant")
+                  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+                  |> filter(fn: (r) => r["_measurement"] == "input_boolean.helper_yue_period")
+                  |> filter(fn: (r) => r["_field"] == "value")
+                  |> filter(fn: (r) => r["_value"] == 0)
+                  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)
+                  |> map(fn: (r) => {
+                      predicted = date.add(d: duration(v: string(v: int(v: avgDuration["Off-Period-Duration"])) + "d"), to: r._time)
+                      return { r with _value: float(v: int(v: predicted) - int(v: now())) / float(v: int(v: 1d)) }
+                  })
+                  |> last()
+                  |> keep(columns: ["_time", "_value"])
+                  |> yield(name: "last")
+          # last() in Flux already leaves a single point; this turns that
+          # one-point series into the instant value the threshold needs.
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+              settings:
+                mode: dropNN
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 7

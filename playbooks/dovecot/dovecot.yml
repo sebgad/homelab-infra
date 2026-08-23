@@ -1,0 +1,152 @@
+---
+- name: Create user and store uuid
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Setup podman user
+      import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ dovecot_user }}"
+      tags: ['podman-user-setup', 'podman-kube-start', 'copy-config-to-nfs']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+  tasks:
+    - name: Set podman user facts from podman_servers
+      set_fact:
+        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets', 'podman-kube-start', 'copy-config-to-nfs']
+
+- name: Create ZFS datasets on NFS servers
+  hosts: nfs_servers
+  become: yes
+  roles:
+    - role: storage/zfs-nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+    datasets: "{{ dovecot_datasets }}"
+  tags: ["create-zfs-datasets"]
+
+- name: Create NFS mounts on podman servers
+  hosts: podman_servers
+  become: yes
+  roles:
+    - role: storage/nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+
+    datasets: "{{ dovecot_datasets }}"
+  tags: ["create-nfs-mounts"]
+
+- name: Deploy dovecot via Podman
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Deploy dovecot via Podman
+      import_role:
+        name: podman/deploy-app
+        tasks_from: main
+      vars:
+        app_name: "{{ dovecot_app_name }}"
+        app_user: "{{ dovecot_user }}"
+        app_k8s_manifest_path: "{{ dovecot_k8s_manifest_path }}"
+        app_datasets: "{{ dovecot_datasets }}"
+      tags: ['deploy-app']
+
+- name: Run and verify dovecot deployment
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: create ufw allow rules for dovecot ports from LAN
+      ufw:
+        rule: allow
+        from_ip: "{{ LAN_SUBNET }}"
+        port: "{{ item }}"
+        proto: tcp
+      loop:
+        - "{{ dovecot_imap_port }}"
+        - "{{ dovecot_imaps_port }}"
+      tags: ['ufw-setup']
+
+    - name: create ufw allow rules for dovecot ports from localhost
+      ufw:
+        rule: allow
+        from_ip: "127.0.0.1"
+        port: "{{ item }}"
+        proto: tcp
+      loop:
+        - "{{ dovecot_imap_port }}"
+        - "{{ dovecot_imaps_port }}"
+      tags: ['ufw-setup']
+
+    - name: Generate ACME.sh certificates
+      shell: |
+        {{ PODMAN_SERVER_ACME_HOME }}/acme.sh \
+          --issue \
+          --dns dns_netcup \
+          -d mail.{{ DNS_ZONE.internal.name }}
+      environment:
+        NC_Apikey: "{{ NETCUP_API_KEY }}"
+        NC_Apipw: "{{ NETCUP_API_PASSWORD }}"
+        NC_CID: "{{ NETCUP_CID }}"
+      register: acme_result
+      failed_when: acme_result.rc not in [0, 1, 2]
+      changed_when: acme_result.rc == 0
+      tags: ['generate-certificatesweer']
+
+    - name: Create certificate for mailserver service
+      import_role:
+        name: acme-certificate
+      vars:
+        cert_root_directory: "{{ SHARED_CERT_DIRECTORY }}"
+        acme_domain: "mail.{{ DNS_ZONE.internal.name }}"
+      tags: ['generate-certificates']
+
+    - name: Add block in post_install hook for mailserver service
+      blockinfile:
+        path: "{{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"
+        create: yes
+        block: |
+          cp {{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/fullchain.pem \
+            {{ dovecot_datasets['dovecot-certs'].nfs.client_mount_point }}/fullchain.pem
+          cp {{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/privkey.pem \
+            {{ dovecot_datasets['dovecot-certs'].nfs.client_mount_point }}/key.pem
+        marker: "# Install mailserver certificates"
+      tags: ['generate-certificates']
+
+    - name: Render and copy configuration files to Podman server with correct permissions
+      template:
+        src: "{{ item }}"
+        dest: "{{ dovecot_datasets['dovecot-conf_d'].nfs.client_mount_point }}/{{ item | basename | replace('.j2', '') }}"
+        owner: "{{ dovecot_user }}"
+        group: "{{ dovecot_user }}"
+      become: yes
+      with_fileglob:
+        - "./templates/conf.d/*.j2"
+      tags: ['copy-config-to-nfs']
+      ignore_errors: yes
+  # ============================================================================
+  # Start dovecot kube service
+  # ============================================================================
+    - name: Start kube service as podman user
+      systemd:
+        name: "{{ dovecot_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become_user: "{{ dovecot_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['podman-kube-start']
+
+

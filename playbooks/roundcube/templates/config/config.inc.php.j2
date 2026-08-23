@@ -1,0 +1,21 @@
+<?php
+// IMAP Configuration
+$config['imap_conn_options'] = array(
+  'ssl' => array(
+    'verify_peer'       => false,
+    'verify_peer_name'  => false,
+    'allow_self_signed' => true,
+  ),
+);
+
+$config['oauth_provider'] = 'generic';
+$config['oauth_provider_name'] = 'authentik';
+$config['oauth_client_id'] = '{{ oauth_client_id }}';
+$config['oauth_client_secret'] = '{{ oauth_client_secret }}';
+$config['oauth_auth_uri'] = 'https://authentik.{{ DNS_ZONE.external.name }}/application/o/authorize/';
+$config['oauth_token_uri'] = 'https://authentik.{{ DNS_ZONE.external.name }}/application/o/token/';
+$config['oauth_identity_uri'] = 'https://authentik.{{ DNS_ZONE.external.name }}/application/o/userinfo/';
+$config['oauth_scope'] = "email openid dovecotprofile offline_access";
+$config['oauth_auth_parameters'] = [];
+$config['oauth_identity_fields'] = ['email'];
+$config['oauth_login_redirect'] = 'true';

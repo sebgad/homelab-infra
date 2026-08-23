@@ -1,0 +1,157 @@
+---
+- name: Create user and store uuid
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Setup podman user
+      import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ opencloud_user }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets', 'acme-certificate', 'deploy-config', 'deploy-app']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+  tasks:
+    - name: Set podman user facts from podman_servers
+      set_fact:
+        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets', 'deploy-config', 'deploy-app']
+
+- name: Create ZFS datasets on NFS servers
+  hosts: nfs_servers
+  become: yes
+  roles:
+    - role: storage/zfs-nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+    datasets: "{{ opencloud_datasets }}"
+  tags: ["create-zfs-datasets"]
+
+- name: Create NFS mounts on podman servers
+  hosts: podman_servers
+  become: yes
+  roles:
+    - role: storage/nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+
+    datasets: "{{ opencloud_datasets }}"
+  tags: ["create-nfs-mounts"]
+
+- name: Deploy configuration files for Opencloud
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Deploy CSP configuration file for Opencloud
+      template:
+        src: csp.yaml.j2
+        dest: "{{ opencloud_datasets['opencloud-conf']['nfs']['client_mount_point'] }}/csp.yaml"
+        owner: "{{ podman_subuid_start + 1000 - 1 }}"
+        group: "{{ podman_subuid_start + 1000 - 1 }}"
+        mode: '0644'
+      tags: ['deploy-app', 'deploy-config']
+    - name: Deploy proxy configuration file for Opencloud
+      template:
+        src: proxy.yaml.j2
+        dest: "{{ opencloud_datasets['opencloud-conf']['nfs']['client_mount_point'] }}/proxy.yaml"
+        owner: "{{ podman_subuid_start + 1000 - 1 }}"
+        group: "{{ podman_subuid_start + 1000 - 1 }}"
+        mode: '0644'
+      tags: ['deploy-app', 'deploy-config']
+
+    - name: Ensure unzip package is installed
+      apt:
+        name: unzip
+        state: present
+        update_cache: yes
+      tags: ['deploy-app', 'deploy-config']
+
+    - name: Download and extract Opencloud apps to NFS mount
+      unarchive:
+        src: https://github.com/opencloud-eu/web-extensions/releases/download/unzip-v1.0.2/unzip-1.0.2.zip
+        dest: "{{ opencloud_datasets['opencloud-apps']['nfs']['client_mount_point'] }}"
+        remote_src: yes
+        owner: "{{ podman_subuid_start + 1000 - 1 }}"
+        group: "{{ podman_subuid_start + 1000 - 1 }}"
+        creates: "{{ opencloud_datasets['opencloud-apps']['nfs']['client_mount_point'] }}/unzip"
+      tags: ['deploy-app', 'deploy-config']
+
+    - name: Correct user and group ownership of Opencloud apps
+      file:
+        path: "{{ opencloud_datasets['opencloud-apps']['nfs']['client_mount_point'] }}"
+        state: directory
+        owner: "{{ podman_subuid_start + 1000 - 1 }}"
+        group: "{{ podman_subuid_start + 1000 - 1 }}"
+        recurse: yes
+      tags: ['deploy-app', 'deploy-config']
+
+- name: Deploy Opencloud via Podman
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Deploy Opencloud via Podman
+      import_role:
+        name: podman/deploy-app
+        tasks_from: main
+      vars:
+        app_name: "{{ opencloud_app_name }}"
+        app_user: "{{ opencloud_user }}"
+        app_datasets: "{{ opencloud_datasets }}"
+        app_k8s_manifest_path: "{{ opencloud_k8s_manifest_path }}"
+        app_podman_secrets: "{{ opencloud_podman_secrets }}"
+      tags: ['deploy-app']
+
+
+- name: Generate SSL certificate and configure nginx for Opencloud
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # Configure nginx reverse proxy for Opencloud
+    # ============================================================================
+    - name: Generate nginx site configuration for Opencloud
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "{{ opencloud_app_name }}"
+        nginx_upstream_server: "{{ opencloud_upstream_server }}:{{ opencloud_upstream_port }}"
+        nginx_domain: "{{ opencloud_domain }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+        nginx_upstream_ssl: true
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+- name: Run and verify Opencloud deployment
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+  # ============================================================================
+  # Start Opencloud kube service
+  # ============================================================================
+    - name: Start kube service as podman user
+      systemd:
+        name: "{{ opencloud_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become_user: "{{ opencloud_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['podman-kube-start']

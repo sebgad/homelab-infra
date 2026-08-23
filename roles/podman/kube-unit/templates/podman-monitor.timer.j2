@@ -1,0 +1,13 @@
+[Unit]
+Description=Run podman monitor publisher periodically
+After=network-online.target
+Wants=podman-monitor.service
+
+[Timer]
+Unit=podman-monitor.service
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

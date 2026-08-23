@@ -1,0 +1,113 @@
+---
+# Configure ZFS NFS Shares
+# ===========================================================================
+# Ensure datasets are defined
+# ===========================================================================
+
+- name: Ensure datasets variable is defined
+  assert:
+    that:
+      - datasets is defined
+      - podman_user_uid is defined
+      - podman_subuid_start is defined
+    fail_msg: |
+      The 'datasets', 'podman_user_uid', and 'podman_subuid_start'
+      variables must be defined for the zfs-nfs role.
+    success_msg: "Datasets variable is defined."
+
+# ============================================================================
+# Install ZFS and NFS server packages
+# ============================================================================
+- name: Install ZFS and NFS server packages
+  package:
+    name:
+      - zfsutils-linux
+      - nfs-kernel-server
+      - nfs-common
+    state: present
+
+# ============================================================================
+# Create ZFS datasets parent directories
+# ============================================================================
+- name: Create ZFS datasets and parent directories
+  shell: |
+    DATASET="{{ item.value.zfs.dataset | regex_replace('^/', '') }}"
+    if ! zfs list -H "$DATASET" >/dev/null 2>&1; then
+      zfs create -p "$DATASET"
+    fi
+  loop: "{{ datasets | dict2items }}"
+  when: datasets is defined
+
+# ============================================================================
+# Create ZFS datasets from datasets
+# ============================================================================
+- name: Create ZFS datasets with proper ownership
+  shell: |
+    DATASET="{{ item.value.zfs.dataset }}"
+    MOUNTPOINT="/{{ item.value.zfs.dataset }}"
+
+    echo "Creating ZFS dataset $DATASET with mountpoint $MOUNTPOINT"
+
+    # Build NFS share options for allowed hosts
+    ALLOWED_HOSTS="{{ item.value.nfs.allowed_hosts | default( nfs_allowed_hosts ) | join(' ') }}"
+
+    SHARENFS="sec=sys"
+    for host in $ALLOWED_HOSTS; do
+      SHARENFS="$SHARENFS,rw=@$host"
+    done
+
+    # Set ownership and permissions
+    OWNER="{{ podman_user_uid if (item.value.zfs.owner | default(0) | int) == 0 else (podman_subuid_start | int + item.value.zfs.owner | int - 1) }}"
+    GROUP="{{ podman_user_uid if (item.value.zfs.group | default(0) | int) == 0 else (podman_subuid_start | int + item.value.zfs.group | int - 1) }}"
+
+    SHARENFS=$SHARENFS,{{ nfs_share_options }},anonuid=$OWNER,anongid=$GROUP
+
+    echo "Setting NFS share options: $SHARENFS"
+
+    # Set properties
+    zfs set mountpoint="$MOUNTPOINT" "$DATASET"
+    zfs set atime=off "$DATASET"
+    zfs set xattr=sa "$DATASET"
+    zfs set dnodesize=auto "$DATASET"
+    zfs set sharenfs="$SHARENFS" "$DATASET"
+
+
+    {% if set_ownership | default(true) %}
+      echo "Setting owner $OWNER for $MOUNTPOINT"
+      chown -R "$OWNER:$GROUP" "$MOUNTPOINT"
+    {% endif %}
+
+    {% if set_permissions | default(true) %}
+      echo "Setting permissions for $MOUNTPOINT"
+    {% if item.value.zfs.mode is defined and item.value.zfs.mode.file is defined %}
+      MODE_FILE="{{ item.value.zfs.mode.file | default( zfs_mode_file ) }}"
+      find "$MOUNTPOINT" -type f -exec chmod "$MODE_FILE" {} \;
+    {% endif %}
+      MODE_DIR="{{ item.value.zfs.mode.directory | default( zfs_mode_directory ) }}"
+      find "$MOUNTPOINT" -type d -exec chmod "$MODE_DIR" {} \;
+    {% endif %}
+  loop: "{{ datasets | dict2items }}"
+  when: datasets is defined
+  ignore_errors: no
+  register: zfs_create_result
+
+- name: Display ZFS creation output
+  debug:
+    msg: "{{ zfs_create_result.results | map(attribute='stdout_lines') | list }}"
+  when: zfs_create_result.results is defined
+
+- name: Reload ZFS shares after creation
+  shell: |
+    echo "Reloading ZFS shares..."
+    zfs share -a
+  when: zfs_create_result is defined and zfs_create_result.results | length > 0
+
+# ============================================================================
+# Enable and start NFS server
+# ============================================================================
+- name: Enable NFS server service
+  systemd:
+    name: nfs-server
+    state: started
+    enabled: yes
+    daemon_reload: yes

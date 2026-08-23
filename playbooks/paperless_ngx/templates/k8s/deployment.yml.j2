@@ -1,0 +1,256 @@
+# Save the output of this file and use kubectl create -f to import
+# it into Kubernetes.
+#
+# Created with podman-4.9.3
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    io.containers.autoupdate/backend: registry
+    io.containers.autoupdate/database: registry
+    io.containers.autoupdate/tika: registry
+    io.containers.autoupdate/redis: registry
+    io.containers.autoupdate/gotenberg: registry
+  labels:
+    app: {{ paperless_app_name }}
+  name: {{ paperless_app_name }}
+spec:
+  restartPolicy: always
+  containers:
+    - name: backend
+      image: ghcr.io/paperless-ngx/paperless-ngx:latest
+      env:
+        - name: PAPERLESS_AI_ENABLED
+          value: {{ paperless_ai_enabled | default(true) }}
+        # llama.cpp on the desktop box serves the OpenAI API, not ollama's /api
+        # endpoints. Its tool calling (enabled there via --jinja) is what the
+        # openai-like backend uses to get structured classifier output back.
+        - name: PAPERLESS_AI_LLM_BACKEND
+          value: "{{ paperless_ai_llm_backend | default('openai-like') }}"
+        - name: PAPERLESS_AI_LLM_MODEL
+          value: "{{ paperless_ai_llm_model }}"
+        - name: PAPERLESS_AI_LLM_ENDPOINT
+          value: "{{ paperless_ai_llm_endpoint }}"
+        # llama.cpp ignores the key, but the OpenAI client refuses to send a
+        # request without one.
+        - name: PAPERLESS_AI_LLM_API_KEY
+          value: "{{ paperless_ai_llm_api_key | default('llamacpp') }}"
+        # The default of 120s is not enough: the RX 570 chews through a long
+        # document's prompt at ~110 tok/s, so a full page can take minutes.
+        - name: PAPERLESS_AI_LLM_REQUEST_TIMEOUT
+          value: {{ paperless_ai_llm_request_timeout | default(600) }}
+        - name: PAPERLESS_AI_LLM_OUTPUT_LANGUAGE
+          value: "de"
+        - name: "PAPERLESS_CSRF_TRUSTED_ORIGINS"
+          value: "https://{{ paperless_domain }}"
+        # Scheduled mail check. Set to "disable" to stop celery beat from
+        # scheduling it at all.
+        - name: PAPERLESS_EMAIL_TASK_CRON
+          value: "{{ paperless_email_task_cron | default('*/10 * * * *') }}"
+        - name: PAPERLESS_REDIS
+          valueFrom:
+            secretKeyRef:
+              name: {{ paperless_app_name }}
+              key: redis_url_pw
+        - name: PAPERLESS_DBHOST
+          value: "127.0.0.1"
+        - name: PAPERLESS_OCR_USER_ARGS
+          value: '{"continue_on_soft_render_error": true}'
+        - name: PAPERLESS_CONSUMER_POLLING
+          value: 60
+        - name: PAPERLESS_TIKA_ENABLED
+          value: 1
+        - name: PAPERLESS_TIKA_GOTENBERG_ENDPOINT
+          value: "http://localhost:3000"
+        - name: PAPERLESS_TIKA_ENDPOINT
+          value: "http://localhost:9998"
+        - name: POSTGRES_DB
+          value: paperless
+        - name: POSTGRES_USER
+          value: paperless
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ paperless_app_name }}
+              key: postgres_pw
+        - name: PAPERLESS_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ paperless_app_name }}
+              key: paperless_secret_key
+        - name: PAPERLESS_URL
+          value: "https://{{ paperless_domain }}"
+        - name: PAPERLESS_USE_X_FORWARDED_HOST
+          value: true
+        - name: PAPERLESS_USE_X_FORWARD_PORT
+          value: true
+        - name: PAPERLESS_PROXY_SSL_HEADER
+          value: '["HTTP_X_FORWARDED_PROTO", "https"]'
+        - name: PAPERLESS_CONSUMER_DELETE_DUPLICATES
+          value: true
+        - name: PAPERLESS_DATE_PARSER_LANGUAGES
+          value: "de+en"
+        - name: PAPERLESS_OCR_LANGUAGE
+          value: "deu+eng"
+        - name: TZ
+          value: {{ paperless_time_zone | default('Europe/Berlin') }}
+        # Django/Celery timezone. Without this Django stays on UTC even when TZ is
+        # set, so all beat crontabs (classifier, sanity check, scheduled workflows)
+        # fire in UTC and the UI shows UTC timestamps.
+        - name: PAPERLESS_TIME_ZONE
+          value: {{ paperless_time_zone | default('Europe/Berlin') }}
+        # Celery worker slots. Keep >1 so a long running OCR job cannot starve the
+        # scheduled tasks (mail checks expire ~9 min after being queued and are then
+        # discarded as revoked).
+        - name: PAPERLESS_TASK_WORKERS
+          value: {{ paperless_task_workers | default(2) }}
+{% if paperless_use_sso %}
+        - name: PAPERLESS_APPS
+          value: "allauth.socialaccount.providers.openid_connect"
+        - name: PAPERLESS_SOCIALACCOUNT_PROVIDERS
+          value: |-
+              {
+                "openid_connect": {
+                  "OAUTH_PKCE_ENABLED": true,
+                  "APPS": [
+                    {
+                      "provider_id": "authentik",
+                      "name": "authentik",
+                      "client_id": "{{ paperless_sso_client_id }}",
+                      "secret": "{{ paperless_sso_secret_key }}",
+                      "settings": {
+                        "server_url": "https://authentik.{{ DNS_ZONE.external.name }}/application/o/paperless/.well-known/openid-configuration",
+                        "fetch_userinfo": true
+                      }
+                    }
+                  ],
+                  "SCOPE": ["openid", "profile", "email"]
+                }
+              }
+        - name: PAPERLESS_LOGOUT_REDIRECT_URL
+          value: "https://authentik.{{ DNS_ZONE.external.name }}/application/o/paperless/end-session/"
+        - name: PAPERLESS_SOCIAL_AUTO_SIGNUP
+          value: true
+        - name: PAPERLESS_SOCIALACCOUNT_ALLOW_SIGNUPS
+          value: true
+        - name: PAPERLESS_REDIRECT_LOGIN_TO_SSO
+          value: true
+        - name: PAPERLESS_DISABLE_REGULAR_LOGIN
+          value: true
+{% endif %}
+      ports:
+        - containerPort: 8000
+          hostPort: {{ paperless_upstream_port }}
+      volumeMounts:
+        - mountPath: /usr/src/paperless/data
+          name: backend-data
+        - mountPath: /usr/src/paperless/media
+          name: backend-media
+        - mountPath: /usr/src/paperless/export
+          name: backend-export
+        - mountPath: /usr/src/paperless/consume
+          name: backend-consume
+    - name: redis
+      image: docker.io/library/redis
+      env:
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ paperless_app_name }}
+              key: redis_pw
+      command: ["redis-server"]
+      args: ["--requirepass", "$(REDIS_PASSWORD)"]
+      volumeMounts:
+        - mountPath: /data
+          name: redis-persistance
+    - name: database
+      image: docker.io/library/postgres:17
+      env:
+        - name: POSTGRES_DB
+          value: paperless
+        - name: POSTGRES_USER
+          value: paperless
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ paperless_app_name }}
+              key: postgres_pw
+        - name: TZ
+          value: {{ paperless_time_zone | default('Europe/Berlin') }}
+      volumeMounts:
+        - mountPath: /var/lib/postgresql/data
+          name: database
+    - name: tika
+      image: docker.io/apache/tika:latest
+    - name: gotenberg
+      image: docker.io/gotenberg/gotenberg:8.22
+      commands:
+        - "gotenberg"
+        - "--chromium-disable-javascript=true"
+        - "--chromium-allow-list=file:///tmp/.*"
+{% if paperless_ai_suggest_enabled | default(false) %}
+    # Pre-generates AI suggestions for documents carrying the trigger tag and
+    # drops the tag afterwards. In the pod on purpose: it reaches the API on
+    # localhost, so nginx and its proxy timeouts are out of the picture.
+    - name: ai-suggest
+      image: docker.io/library/python:3.13-alpine
+      command: ["python3", "-u", "/app/paperless_ai_suggest.py"]
+      env:
+        - name: PAPERLESS_BASE_URL
+          value: "http://localhost:8000"
+        - name: PAPERLESS_API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: {{ paperless_app_name }}
+              key: api_token
+        - name: TRIGGER_TAG
+          value: "{{ paperless_ai_suggest_tag | default('ai-suggest') }}"
+        # Same endpoint paperless itself uses; the sidecar derives /health from
+        # it and holds the queue while the LLM box is powered off.
+        - name: LLM_ENDPOINT
+          value: "{{ paperless_ai_llm_endpoint }}"
+        - name: LLM_HEALTH_TIMEOUT
+          value: "{{ paperless_ai_suggest_health_timeout | default(10) }}"
+        - name: POLL_INTERVAL
+          value: "{{ paperless_ai_suggest_poll_interval | default(60) }}"
+        - name: MAX_ATTEMPTS
+          value: "{{ paperless_ai_suggest_max_attempts | default(3) }}"
+        - name: TAG_SETTLE_DELAY
+          value: "{{ paperless_ai_suggest_tag_settle_delay | default(5) }}"
+        # Post-generation check that the result is actually cached; a slow
+        # answer means it was invalidated and this call refilled it.
+        - name: VERIFY_CACHE
+          value: "{{ paperless_ai_suggest_verify_cache | default(true) }}"
+        - name: VERIFY_THRESHOLD
+          value: "{{ paperless_ai_suggest_verify_threshold | default(5) }}"
+        - name: VERIFY_ATTEMPTS
+          value: "{{ paperless_ai_suggest_verify_attempts | default(2) }}"
+        - name: DRY_RUN
+          value: "{{ paperless_ai_suggest_dry_run | default(false) }}"
+        - name: TZ
+          value: {{ paperless_time_zone | default('Europe/Berlin') }}
+      volumeMounts:
+        - mountPath: /app
+          name: ai-suggest-script
+{% endif %}
+  volumes:
+{% if paperless_ai_suggest_enabled | default(false) %}
+    - hostPath:
+        path: {{ paperless_ai_suggest_script_dir }}
+        type: Directory
+      name: ai-suggest-script
+{% endif %}
+{% for mount_name, mount_config in k8s_nfs_mounts.items() %}
+{% if generate_k8n_volume is not defined or generate_k8n_volume %}
+    - hostPath:
+        path: {{ mount_config.nfs.client_mount_point }}
+        type: Directory
+      name: {{ mount_name }}
+{% endif %}
+{% endfor %}
+# NOTE: do not bind mount the host /etc/localtime in here. The images symlink
+# /etc/localtime -> /usr/share/zoneinfo/Etc/UTC, so podman resolves the symlink and
+# mounts the host zone file over the *UTC* zone definition. ZoneInfo("UTC") then
+# reports +02:00, celery's app.now() runs 2h behind, and every scheduled task is
+# discarded as expired/revoked the moment the worker receives it. The TZ env var
+# above is enough to give the containers local time.

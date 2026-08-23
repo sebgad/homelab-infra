@@ -1,0 +1,40 @@
+---
+- name: Configure Install Server Services
+  hosts: install_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # UFW Firewall Configuration
+    # ============================================================================
+    - name: Set UFW default incoming policy to deny
+      ufw:
+        direction: incoming
+        policy: deny
+
+    - name: Set UFW default outgoing policy to allow
+      ufw:
+        direction: outgoing
+        policy: allow
+
+    - name: Configure UFW firewall rules
+      ufw:
+        rule: allow
+        from_ip: "{{ INSTALL_SERVER_SUBNET }}"
+        to_port: "{{ item }}"
+        proto: tcp
+      loop:
+        - "22"    # SSH
+        - "9090"  # Cockpit
+
+    - name: Enable UFW
+      ufw:
+        state: enabled
+
+    - name: Enable and start Cockpit
+      systemd:
+        name: cockpit
+        state: started
+        enabled: yes
+        daemon_reload: yes

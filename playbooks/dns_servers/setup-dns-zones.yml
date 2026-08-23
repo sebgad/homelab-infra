@@ -1,0 +1,86 @@
+---
+- name: Configure DNS Server Zones
+  hosts: dns_servers
+  become: yes
+  gather_facts: yes
+  vars:
+    dns_zones: "{{ ([DNS_ZONE.internal] if DNS_ZONE.internal is defined and DNS_ZONE.internal else []) }}"
+
+  tasks:
+    # ============================================================================
+    # Zone Files Management
+    # ============================================================================
+    - name: Create zone files from templates
+      template:
+        src: "db.zone.j2"
+        dest: "/etc/bind/zones/master/db.{{ item.name }}"
+        owner: root
+        group: bind
+        mode: '0644'
+      vars:
+        zone_name: "{{ item.name }}"
+        zone_serial: "{{ item.serial | default(ansible_facts['date_time']['iso8601_basic_short'][:8]) }}"
+        zone_soa_primary: "{{ item.soa_primary | default('ns1.' + item.name) }}"
+        zone_soa_email: "{{ item.soa_email | default('admin.' + item.name) }}"
+        zone_records: "{{ item.records | default([]) }}"
+        # Both are read by db.zone.j2 and were previously missing here, so the
+        # template fell through to its own defaults instead of the zone's
+        # declared values.
+        zone_ttl: "{{ item.zone_ttl | default(3600) }}"
+        zone_nameservers: "{{ item.nameservers | default([]) }}"
+      loop: "{{ dns_zones }}"
+      notify: reload bind9
+
+    # ============================================================================
+    # Register Zones in BIND Configuration
+    # ============================================================================
+    - name: Configure zone definitions in named.conf.local
+      blockinfile:
+        path: /etc/bind/named.conf.local
+        block: |
+          // Zone definitions
+          zone "{{ item.name }}" {
+              type master;
+          {% if DNS_SERVER_TSIG_SECRET is defined %}
+              allow-update { key "{{ item.name }}";};
+          {% endif %}
+              file "/etc/bind/zones/master/db.{{ item.name }}";
+              allow-transfer { {% for ns in item.allow_transfer | default(['127.0.0.1']) %}{{ ns }}; {% endfor %} };
+          };
+        marker: "# {mark} ANSIBLE MANAGED BLOCK {{ item.name }} - ZONE DEFINITIONS"
+        state: present
+        create: yes
+      loop: "{{ dns_zones }}"
+      notify: reload bind9
+
+    # ============================================================================
+    # Verify Zone Configuration
+    # ============================================================================
+    - name: Check BIND9 configuration syntax
+      command: named-checkconf
+      register: bind_check
+      changed_when: false
+      failed_when: bind_check.rc != 0
+
+    - name: Check individual zone files
+      command: "named-checkzone {{ item.name }} /etc/bind/zones/master/db.{{ item.name }}"
+      register: zone_check
+      changed_when: false
+      loop: "{{ dns_zones }}"
+
+    - name: Display zone validation results
+      debug:
+        msg: "Zone files validated successfully"
+      when: dns_zones | length > 0
+
+    - name: Restart BIND9 service
+      systemd:
+        name: bind9
+        state: restarted
+
+  handlers:
+    - name: reload bind9
+      systemd:
+        name: bind9
+        state: reloaded
+        daemon_reload: yes

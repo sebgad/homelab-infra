@@ -1,0 +1,193 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    io.containers.autoupdate/mosquitto: registry
+    io.containers.autoupdate/grafana: registry
+    io.containers.autoupdate/influxdb: registry
+    io.containers.autoupdate/backend: registry
+    io.containers.autoupdate/zigbee2mqtt: registry
+  labels:
+    app: homeassistant
+  name: homeassistant
+spec:
+  restartPolicy: always
+  containers:
+  - name: mosquitto
+    image: docker.io/emqx/emqx:latest
+    ports:
+    - containerPort: 1883 #MQTT
+      hostPort: 1883
+    - containerPort: 18083
+      hostPort: {{ homeassistant_emqx_upstream_port }}
+    volumeMounts:
+      - mountPath: /opt/emqx/data
+        name: mosquitto-data
+      - mountPath: /opt/emqx/log
+        name: mosquitto-log
+    env:
+      - name: TZ
+        value: Europe/Berlin
+      - name: EMQX_NODE_NAME
+        value: emqx@127.0.0.1^
+  - name: grafana
+    image: docker.io/grafana/grafana:main
+    ports:
+      - containerPort: 3000
+        hostPort:  {{ homeassistant_grafana_upstream_port }}
+    env:
+      - name: GF_SERVER_ROOT_URL
+        value: https://{{ homeassistant_grafana_url }}
+{% if homeassistant_grafana_sso_enabled %}
+      - name: GF_AUTH_GENERIC_OAUTH_ENABLED
+        value: "true"
+      - name: GF_AUTH_GENERIC_OAUTH_NAME
+        value: "authentik"
+      - name: GF_AUTH_GENERIC_OAUTH_CLIENT_ID
+        valueFrom:
+          secretKeyRef:
+            name: {{ homeassistant_app_name }}
+            key: grafana_sso_client_id
+      - name: GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: {{ homeassistant_app_name }}
+            key: grafana_sso_client_secret
+      - name: GF_AUTH_GENERIC_OAUTH_SCOPES
+        value: "openid profile email"
+      - name: GF_AUTH_GENERIC_OAUTH_AUTH_URL
+        value: https://authentik.{{ DNS_ZONE.external.name }}/application/o/authorize/
+      - name: GF_AUTH_GENERIC_OAUTH_TOKEN_URL
+        value: https://authentik.{{ DNS_ZONE.external.name }}/application/o/token/
+      - name: GF_AUTH_GENERIC_OAUTH_API_URL
+        value: https://authentik.{{ DNS_ZONE.external.name }}/application/o/userinfo
+      - name: GF_AUTH_SIGNOUT_REDIRECT_URL
+        value: https://authentik.{{ DNS_ZONE.external.name }}/application/o/homeassistant-grafana/end-session/
+      - name: GF_AUTH_OAUTH_AUTO_LOGIN
+        value: "true"
+      - name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH
+        value: "contains(groups[*], 'Grafana Admins') && 'Admin' || contains(groups[*], 'Grafana Editors') && 'Editor' || 'Viewer'"
+{% endif %}
+{% if homeassistant_grafana_smtp_host | default('') | length > 0 %}
+      # Mail delivery for Grafana alert notifications. Switched on by
+      # homeassistant_grafana_smtp_host being set - which also makes the two
+      # secret keys below mandatory, so an unset SMTP config leaves Grafana
+      # startable rather than crash-looping on a missing secret.
+      - name: GF_SMTP_ENABLED
+        value: "true"
+      - name: GF_SMTP_HOST
+        value: "{{ homeassistant_grafana_smtp_host }}"
+      - name: GF_SMTP_USER
+        valueFrom:
+          secretKeyRef:
+            name: {{ homeassistant_app_name }}
+            key: grafana_smtp_user
+      - name: GF_SMTP_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: {{ homeassistant_app_name }}
+            key: grafana_smtp_password
+      - name: GF_SMTP_FROM_ADDRESS
+        value: "{{ homeassistant_grafana_smtp_from_address }}"
+      - name: GF_SMTP_FROM_NAME
+        value: "{{ homeassistant_grafana_smtp_from_name }}"
+      - name: GF_SMTP_STARTTLS_POLICY
+        value: "{{ homeassistant_grafana_smtp_starttls_policy }}"
+{% endif %}
+    volumeMounts:
+    - mountPath: /var/lib/grafana
+      name: grafana
+    # Replaces the image's own provisioning tree, so every standard
+    # subdirectory has to exist here - the playbook creates them.
+    - mountPath: /etc/grafana/provisioning
+      name: grafana-provisioning
+  - name: influxdb
+    image: docker.io/library/influxdb
+    env:
+      - name: DOCKER_INFLUXDB_INIT_MODE
+        value: setup
+      - name: DOCKER_INFLUXDB_INIT_USERNAME
+        value: homeassistant
+      - name: DOCKER_INFLUXDB_INIT_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: homeassistant
+            key: influxdb_user_pw
+      - name: DOCKER_INFLUXDB_INIT_ORG
+        value: {{ homeassistant_influxdb_init_org }}
+      - name: DOCKER_INFLUXDB_INIT_BUCKET
+        value: homeassistant
+    volumeMounts:
+    - mountPath: /var/lib/influxdb2
+      name: influxdb-data
+    - mountPath: /etc/influxdb2
+      name: influxdb-config
+    ports:
+      - containerPort: 8086
+        hostPort: {{ homeassistant_influxdb_upstream_port }}
+  - name: backend
+    image: ghcr.io/home-assistant/home-assistant:stable
+    volumeMounts:
+    - mountPath: /config
+      name: homeassistant-config
+    - mountPath: /etc/localtime
+      name: etc-localtime
+    ports:
+      - containerPort: 8123
+        hostPort: {{ homeassistant_upstream_server_port }}
+  - name: database
+    image: docker.io/library/postgres:17
+    env:
+      - name: POSTGRES_DB
+        value: homeassistant-emqx
+      - name: POSTGRES_USER
+        value: homeassistant-emqx
+      - name: POSTGRES_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: homeassistant
+            key: postgres_pw
+      - name: TZ
+        value: Europe/Berlin
+    volumeMounts:
+      - mountPath: /var/lib/postgresql/data
+        name: mosquitto-database
+      - mountPath: /etc/localtime
+        name: etc-localtime
+        readOnly: true
+  - name: zigbee2mqtt
+    image: docker.io/koenkk/zigbee2mqtt
+    command: ["/bin/sh", "-c"]
+    args: ["sleep 15 && exec /sbin/tini -- node index.js"]
+    env:
+      - name: TZ
+        value: Europe/Berlin
+    volumeMounts:
+    - mountPath: /app/data
+      name: zigbee2mqtt-data
+{% if homeassistant_zigbee_dongle_name is defined %}
+    - mountPath: /dev/ttyACM0
+      name: zigbee-dongle
+{% endif %}
+    ports:
+    - containerPort: 8080
+      hostPort: {{ homeassistant_zigbee2mqtt_upstream_port }}
+  volumes:
+    - hostPath:
+        path: /etc/localtime
+        type: Directory
+      name: etc-localtime
+{% if homeassistant_zigbee_dongle_name is defined %}
+    - hostPath:
+        path: /dev/ttyACM0
+        type: CharDevice
+      name: zigbee-dongle
+{% endif %}
+{% for mount_name, mount_config in k8s_nfs_mounts.items() %}
+{% if generate_k8n_volume is not defined or generate_k8n_volume %}
+    - hostPath:
+        path: {{ mount_config.nfs.client_mount_point }}
+        type: Directory
+      name: {{ mount_name }}
+{% endif %}
+{% endfor %}

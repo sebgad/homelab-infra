@@ -1,0 +1,51 @@
+---
+- name: Configure NFS Server Network
+  hosts: nfs_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # WireGuard Installation
+    # ============================================================================
+    - name: Ensure WireGuard is installed
+      apt:
+        name: wireguard
+        state: present
+        update_cache: yes
+
+    # ============================================================================
+    # WireGuard Configuration
+    # ============================================================================
+    - name: Create WireGuard configuration directory
+      file:
+        path: /etc/wireguard
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Create WireGuard configuration file
+      copy:
+        content: |
+          [Interface]
+          PrivateKey = {{ WG_PRIVATE_KEY }}
+          Address = {{ NFS_SERVER_WIREGUARD_CONFIG.wg_address_ipv4 }},{{ NFS_SERVER_WIREGUARD_CONFIG.wg_address_ipv6 }}
+          DNS = {{ NFS_SERVER_WIREGUARD_CONFIG.wg_dns_server[0] }},{{ NFS_SERVER_WIREGUARD_CONFIG.wg_dns_server[1] }}
+          DNS = {{ NFS_SERVER_WIREGUARD_CONFIG.wg_dns }}
+
+          [Peer]
+          PublicKey = {{ WG_PEER_PUBLIC_KEY }}
+          PresharedKey = {{ WG_PRESHARED_KEY }}
+          AllowedIPs = {{ NFS_SERVER_WIREGUARD_CONFIG.wg_allowed_ips }}
+          Endpoint = {{ WG_ENDPOINT }}
+          PersistentKeepalive = {{ NFS_SERVER_WIREGUARD_CONFIG.wg_persistent_keepalive }}
+        dest: /etc/wireguard/wg0.conf
+        owner: root
+        group: root
+        mode: '0600'
+
+  handlers:
+    - name: Apply netplan configuration
+      shell: netplan apply
+      changed_when: true

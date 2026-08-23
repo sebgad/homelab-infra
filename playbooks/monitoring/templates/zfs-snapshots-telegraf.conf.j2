@@ -1,0 +1,39 @@
+# Managed by Ansible - playbooks/monitoring/setup-zfs-snapshot-monitoring.yml
+#
+# Dedicated Telegraf instance for ZFS snapshot metrics. The packaged
+# telegraf.service is disabled on this host and this file is loaded explicitly
+# by {{ zfs_snapshot_telegraf_unit }}.service, so the only thing ever written to
+# InfluxDB is what the collector below emits - no accidental host metrics from
+# the distribution's default telegraf.conf.
+
+[agent]
+  interval = "{{ zfs_snapshot_interval }}"
+  flush_interval = "{{ zfs_snapshot_interval }}"
+  hostname = "{{ inventory_hostname }}"
+
+# ── Input ─────────────────────────────────────────────────────────────────────
+
+# The agent runs as the unprivileged telegraf user; reading ZFS state needs
+# root, hence the single sudoers rule for exactly this script (see the
+# playbook). Errors are not swallowed - a collector that stops working should
+# be visible in `journalctl -u {{ zfs_snapshot_telegraf_unit }}`.
+[[inputs.exec]]
+  commands = ["/usr/bin/sudo -n {{ zfs_snapshot_collector_path }}{% for pattern in zfs_snapshot_exclude_patterns %} --exclude '{{ pattern }}'{% endfor %}{% for pattern in zfs_snapshot_include_patterns %} --include '{{ pattern }}'{% endfor %}"]
+  timeout = "{{ zfs_snapshot_timeout }}"
+  data_format = "influx"
+
+# Outcome of the backup jobs themselves - exit codes and unit/timer state, not
+# just the snapshots they leave behind. Needs no sudo: the status files are
+# world-readable and `systemctl show` is a read-only query.
+[[inputs.exec]]
+  commands = ["{{ zfs_backup_job_collector_path }} --status-dir {{ zfs_backup_status_dir }}{% for unit in zfs_backup_units %} --unit {{ unit }}{% endfor %}"]
+  timeout = "{{ zfs_snapshot_timeout }}"
+  data_format = "influx"
+
+# ── Output ────────────────────────────────────────────────────────────────────
+
+[[outputs.influxdb_v2]]
+  urls = ["{{ zfs_snapshot_influxdb_url }}"]
+  token = "{{ zfs_snapshot_influxdb_token }}"
+  organization = "{{ zfs_snapshot_influxdb_org }}"
+  bucket = "{{ zfs_snapshot_influxdb_bucket }}"

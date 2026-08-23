@@ -1,0 +1,48 @@
+---
+- name: Create user and setup NFS mounts for Homepage
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # Stop Homepage kube service
+    # ============================================================================
+    - name: Stop kube service as podman user
+      systemd:
+        name: "{{ homepage_app_name }}"
+        state: stopped
+        enabled: yes
+        scope: user
+      become_user: "{{ homepage_user }}"
+      tags: ['podman-kube-start']
+
+    # ============================================================================
+    # iterate over every file in templates/config and render it to the NFS server
+    # with correct permissions. `template` rather than `copy`: services.yaml.j2
+    # refers to the domain through DNS_ZONE / ROOT_DOMAIN so that no deployment's
+    # own hostnames are baked into this repository. The other four config files
+    # hold no Jinja, so rendering them is a no-op.
+    # ============================================================================
+    - name: Render configuration files to Podman server with correct permissions
+      template:
+        src: "{{ item }}"
+        dest: "{{ homepage_datasets['homepage-config'].nfs.client_mount_point }}/{{ item | basename | replace('.j2', '') }}"
+        owner: "{{ homepage_user }}"
+        group: "{{ homepage_user }}"
+        mode: '0644'
+      with_fileglob:
+        - "./templates/config/*.j2"
+      tags: ['copy-config-to-nfs']
+
+    # ============================================================================
+    # Start Homepage kube service
+    # ============================================================================
+    - name: Start kube service as podman user
+      systemd:
+        name: "{{ homepage_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become_user: "{{ homepage_user }}"
+      tags: ['podman-kube-start']

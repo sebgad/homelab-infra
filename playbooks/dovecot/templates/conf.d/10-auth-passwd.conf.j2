@@ -1,0 +1,13 @@
+passdb passwd-file {
+  default_password_scheme = SHA512-CRYPT
+  passwd_file_path = /etc/dovecot/conf.d/passwd
+}
+
+userdb passwd-file {
+  passwd_file_path = /etc/dovecot/conf.d/passwd
+  fields {
+    uid:default = vmail
+    gid:default = vmail
+    home:default = /srv/vmail/%{user}
+  }
+}
