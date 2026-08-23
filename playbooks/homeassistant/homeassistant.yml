@@ -81,6 +81,10 @@
         - access-control
         - alerting
         - dashboards
+        # Dashboard JSON lives one level down: Grafana reads every *.yaml in
+        # dashboards/ as a provider config, so the two cannot share a
+        # directory.
+        - dashboards/json
         - datasources
         - plugins
       tags: ['copy-config-to-nfs', 'grafana-provisioning']
@@ -95,13 +99,34 @@
       when: homeassistant_grafana_influxdb_datasource_uid | length > 0
       tags: ['copy-config-to-nfs', 'grafana-provisioning']
 
+    # Dashboards. The provider file points Grafana at dashboards/json; the
+    # dashboards themselves are one template per file in that directory, so
+    # adding one is dropping a .json.j2 next to the existing ones.
+    - name: Render the Grafana dashboard provider
+      ansible.builtin.template:
+        src: grafana/dashboards/provider.yaml.j2
+        dest: "{{ homeassistant_datasets['grafana-provisioning'].nfs.client_mount_point }}/dashboards/provider.yaml"
+        mode: '0640'
+      when: homeassistant_grafana_influxdb_datasource_uid | length > 0
+      tags: ['copy-config-to-nfs', 'grafana-provisioning']
+
+    - name: Render the Grafana dashboards
+      ansible.builtin.template:
+        src: "{{ item }}"
+        dest: "{{ homeassistant_datasets['grafana-provisioning'].nfs.client_mount_point }}/dashboards/json/{{ item | basename | regex_replace('\\.j2$', '') }}"
+        mode: '0640'
+      with_fileglob:
+        - "{{ playbook_dir }}/templates/grafana/dashboards/json/*.json.j2"
+      when: homeassistant_grafana_influxdb_datasource_uid | length > 0
+      tags: ['copy-config-to-nfs', 'grafana-provisioning']
+
     # Rules without a data source UID would fail evaluation rather than stay
     # silent, so the file is left out and the reason said out loud.
     - name: Report the skipped alert provisioning
       ansible.builtin.debug:
         msg: >-
           homeassistant_grafana_influxdb_datasource_uid is empty - no Grafana
-          alert rules provisioned. Read the UID with
+          alert rules or dashboards provisioned. Read the UID with
           "select name, uid from data_source;" against
           /var/lib/grafana/grafana.db in the pod and set it in
           inventories/production/group_vars/homeassistant/env.yml.

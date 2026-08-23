@@ -1,0 +1,510 @@
+{#
+  Grafana dashboard provisioning - managed by Ansible
+  (playbooks/homeassistant/homeassistant.yml). Provisioned dashboards are
+  read-only in the Grafana UI: change this template and re-run the playbook,
+  editing in the browser is not possible.
+
+  The uid is the one the dashboard already had while it lived only in
+  grafana.db, so existing links and bookmarks keep working.
+
+  The "Period Cycle Duration" panel is the dashboard side of the
+  period-start-within-7-days alert rule in ../../alerting/period-alerts.yaml.j2
+  - both read the elapsed off-periods of input_boolean.helper_yue_period, so a
+  change to one usually wants the same change in the other.
+-#}
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "{{ homeassistant_grafana_influxdb_datasource_uid }}"
+      },
+      "description": "Anchored to the last off-event plus the median off-period. Once the predicted date passes it stays put until the helper is switched off again, which is the same behaviour as the alert rule.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": 0
+              }
+            ]
+          },
+          "unit": "dateTimeAsLocal"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "{{ homeassistant_grafana_influxdb_datasource_uid }}"
+          },
+          "query": "import \"date\"\n\n// Median completed off-period. Measured in seconds rather than days because\n// elapsed() truncates to whole units, and duration() below only accepts an\n// integer - rounding the median down to 18d costs about two and a half hours\n// of accuracy on the prediction.\nmedianOff = from(bucket: \"homeassistant\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"input_boolean.helper_yue_period\")\n  |> filter(fn: (r) => r[\"_field\"] == \"value\")\n  |> elapsed(unit: 1s, columnName: \"Off-Period-Duration\")\n  // difference() on the 0/1 value isolates the off -> on transitions, whose\n  // Off-Period-Duration is the length of the off-period that just ended.\n  |> difference()\n  |> filter(fn: (r) => r._value == 1)\n  |> median(column: \"Off-Period-Duration\")\n  |> findRecord(fn: (key) => true, idx: 0)\n\n// Anchored to the last time the helper went off, so the estimate does not move\n// when the period starts - it only advances once a new off-period begins. Same\n// anchoring as the period-start-within-7-days alert rule.\nfrom(bucket: \"homeassistant\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"input_boolean.helper_yue_period\")\n  |> filter(fn: (r) => r[\"_field\"] == \"value\")\n  |> filter(fn: (r) => r._value == 0)\n  |> last()\n  |> map(fn: (r) => {\n      predicted = date.add(d: duration(v: string(v: int(v: medianOff[\"Off-Period-Duration\"])) + \"s\"), to: r._time)\n      // Grafana's dateTimeAsLocal unit reads a number as epoch milliseconds;\n      // Flux time ints are nanoseconds.\n      return { _time: r._time, _value: float(v: int(v: predicted) / 1000000) }\n  })\n  |> keep(columns: [\"_time\", \"_value\"])\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Predicted Next Period Start",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "{{ homeassistant_grafana_influxdb_datasource_uid }}"
+      },
+      "description": "Days until the predicted start. Green above 3 days, orange from 1 to 3, red at 1 day or less - including negative, which means the predicted date has already passed.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 1,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "green",
+                "value": 3
+              }
+            ]
+          },
+          "unit": "d"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "id": 6,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "{{ homeassistant_grafana_influxdb_datasource_uid }}"
+          },
+          "query": "import \"date\"\n\n// Median completed off-period, in seconds - see the \"Predicted Next Period\n// Start\" panel for why this is not measured in days.\nmedianOff = from(bucket: \"homeassistant\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"input_boolean.helper_yue_period\")\n  |> filter(fn: (r) => r[\"_field\"] == \"value\")\n  |> elapsed(unit: 1s, columnName: \"Off-Period-Duration\")\n  |> difference()\n  |> filter(fn: (r) => r._value == 1)\n  |> median(column: \"Off-Period-Duration\")\n  |> findRecord(fn: (key) => true, idx: 0)\n\n// Days between now and the predicted start. Goes negative once the prediction\n// has passed and stays there until the helper is switched off again, which is\n// why the red band is open-ended downwards rather than starting at 0.\nfrom(bucket: \"homeassistant\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"input_boolean.helper_yue_period\")\n  |> filter(fn: (r) => r[\"_field\"] == \"value\")\n  |> filter(fn: (r) => r._value == 0)\n  |> last()\n  |> map(fn: (r) => {\n      predicted = date.add(d: duration(v: string(v: int(v: medianOff[\"Off-Period-Duration\"])) + \"s\"), to: r._time)\n      return { _time: r._time, _value: float(v: int(v: predicted) - int(v: now())) / 86400000000000.0 }\n  })\n  |> keep(columns: [\"_time\", \"_value\"])\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Days Until Predicted Start",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "{{ homeassistant_grafana_influxdb_datasource_uid }}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "stepAfter",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 4,
+            "pointSize": 14,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "index": 0,
+                  "text": "No Period"
+                },
+                "1": {
+                  "index": 1,
+                  "text": "Period"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "id": 2,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "timezone": [
+          "Europe/Berlin"
+        ],
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "query": "from(bucket: \"homeassistant\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"input_boolean.helper_yue_period\")\n  |> filter(fn: (r) => r[\"_field\"] == \"value\")\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n  |> yield(name: \"last\")",
+          "refId": "A"
+        }
+      ],
+      "title": "Periods Timeline",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "{{ homeassistant_grafana_influxdb_datasource_uid }}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.5,
+            "drawStyle": "bars",
+            "fillOpacity": 100,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 0,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 0,
+          "mappings": [],
+          "max": 30,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 11
+      },
+      "id": 4,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "query": "from(bucket: \"homeassistant\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"input_boolean.helper_yue_period\")\n  |> filter(fn: (r) => r[\"_field\"] == \"value\")\n  |> elapsed(unit: 1d, columnName: \"On-Period-Duration\")\n  |> difference()\n  |> filter(fn: (r) => r._value == -1)\n  |> keep(columns:[\"_time\", \"On-Period-Duration\"])",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "{{ homeassistant_grafana_influxdb_datasource_uid }}"
+          },
+          "hide": false,
+          "query": "from(bucket: \"homeassistant\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"input_boolean.helper_yue_period\")\n  |> filter(fn: (r) => r[\"_field\"] == \"value\")\n  |> elapsed(unit: 1d, columnName: \"Off-Period-Duration\")\n  |> difference()\n  |> filter(fn: (r) => r._value == 1)\n  |> keep(columns:[\"_time\", \"Off-Period-Duration\"])",
+          "refId": "B"
+        }
+      ],
+      "title": "Period Duration",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "{{ homeassistant_grafana_influxdb_datasource_uid }}"
+      },
+      "description": "This diagram shows the duration for the hole cycle. It is displayed as time duration from Period start to Period start and Period stop to Period stop",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.3,
+            "drawStyle": "bars",
+            "fillOpacity": 100,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 0,
+            "pointSize": 7,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "max": 30,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 20
+      },
+      "id": 3,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "query": "from(bucket: \"homeassistant\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"input_boolean.helper_yue_period\")\n  |> filter(fn: (r) => r[\"_field\"] == \"value\")\n  |> filter(fn: (r) => r._value == 1)\n  // Seconds, not days: elapsed() returns a truncated integer, so unit: 1d\n  // reported a 24.4-day and a 25.0-day cycle both as a flat \"24\". Dividing\n  // seconds by 86400 keeps the fraction.\n  |> elapsed(unit: 1s, columnName: \"Period-Duration-Start\")\n  |> map(fn: (r) => ({ r with \"Period-Duration-Start\": float(v: r[\"Period-Duration-Start\"]) / 86400.0 }))\n  |> keep(columns: [\"_time\", \"Period-Duration-Start\"])\n",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "{{ homeassistant_grafana_influxdb_datasource_uid }}"
+          },
+          "hide": false,
+          "query": "from(bucket: \"homeassistant\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"input_boolean.helper_yue_period\")\n  |> filter(fn: (r) => r[\"_field\"] == \"value\")\n  |> filter(fn: (r) => r._value == 0)\n  // Seconds, not days: elapsed() returns a truncated integer, so unit: 1d\n  // reported a 24.4-day and a 25.0-day cycle both as a flat \"24\". Dividing\n  // seconds by 86400 keeps the fraction.\n  |> elapsed(unit: 1s, columnName: \"Period-Duration-Stop\")\n  |> map(fn: (r) => ({ r with \"Period-Duration-Stop\": float(v: r[\"Period-Duration-Stop\"]) / 86400.0 }))\n  |> keep(columns: [\"_time\", \"Period-Duration-Stop\"])\n",
+          "refId": "B"
+        }
+      ],
+      "title": "Period Cycle Duration",
+      "type": "timeseries"
+    }
+  ],
+  "preload": false,
+  "refresh": "1m",
+  "schemaVersion": 42,
+  "tags": [],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-90d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Yue's Period",
+  "uid": "60533bbb-d740-4e75-90cc-20603dd3dfe5",
+  "weekStart": ""
+}

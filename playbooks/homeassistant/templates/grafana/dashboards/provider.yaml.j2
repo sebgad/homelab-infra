@@ -1,0 +1,29 @@
+# Grafana dashboard provisioning - managed by Ansible
+# (playbooks/homeassistant/homeassistant.yml). Read-only in the Grafana UI:
+# change the templates under templates/grafana/dashboards/json/ and re-run the
+# playbook, editing in the browser is not possible for provisioned objects.
+---
+apiVersion: 1
+
+providers:
+  - orgId: 1
+    name: homeassistant
+    type: file
+    # Same folder the provisioned alert rules land in.
+    folder: Homeassistant
+    # Deleting a dashboard file removes the dashboard rather than leaving an
+    # orphan behind that nothing in the repo describes any more.
+    disableDeletion: false
+    # The file is the source of truth. With this on, UI edits would survive
+    # until the next template change silently overwrote them.
+    allowUiUpdates: false
+    # Grafana re-reads the JSON on this interval, so a re-run of the playbook
+    # takes effect without restarting the pod. Adding or changing THIS file
+    # still needs a restart - providers are only read at startup.
+    updateIntervalSeconds: 30
+    options:
+      # Inside the grafana-provisioning dataset, which is mounted at
+      # /etc/grafana/provisioning. Kept in a subdirectory because Grafana
+      # reads every *.yaml in dashboards/ as a provider config.
+      path: /etc/grafana/provisioning/dashboards/json
+      foldersFromFilesStructure: false
