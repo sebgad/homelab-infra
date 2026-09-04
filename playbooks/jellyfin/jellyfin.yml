@@ -50,6 +50,39 @@
   become: yes
   gather_facts: yes
   tasks:
+    # ========================================================================
+    # Pin transcoding to software
+    # ========================================================================
+    # Jellyfin owns encoding.xml at runtime, so this rewrites the two elements
+    # that decide software vs hardware and leaves the rest of the file alone -
+    # templating it whole would fight with anything set in the web UI.
+    #
+    # Ordered before deploy-app because that role restarts the pod, and
+    # encoding.xml is only read at startup. On a first deploy the file does not
+    # exist yet; Jellyfin writes it with hardware acceleration off by default,
+    # so skipping is the correct outcome rather than something to create here.
+    - name: Check whether Jellyfin has written its encoding config yet
+      ansible.builtin.stat:
+        path: "{{ jellyfin_encoding_config_path }}"
+      register: jellyfin_encoding_xml
+      tags: ['deploy-app', 'encoding']
+
+    - name: Pin hardware acceleration type
+      ansible.builtin.replace:
+        path: "{{ jellyfin_encoding_config_path }}"
+        regexp: '<HardwareAccelerationType>[^<]*</HardwareAccelerationType>'
+        replace: '<HardwareAccelerationType>{{ jellyfin_hardware_acceleration }}</HardwareAccelerationType>'
+      when: jellyfin_encoding_xml.stat.exists
+      tags: ['deploy-app', 'encoding']
+
+    - name: Disable hardware encoding
+      ansible.builtin.replace:
+        path: "{{ jellyfin_encoding_config_path }}"
+        regexp: '<EnableHardwareEncoding>[^<]*</EnableHardwareEncoding>'
+        replace: '<EnableHardwareEncoding>{{ (jellyfin_hardware_acceleration != "none") | lower }}</EnableHardwareEncoding>'
+      when: jellyfin_encoding_xml.stat.exists
+      tags: ['deploy-app', 'encoding']
+
     - name: Deploy Jellyfin via Podman
       import_role:
         name: podman/deploy-app

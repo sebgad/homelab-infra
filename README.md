@@ -130,6 +130,7 @@ it is stored only inside the homelab it describes — is
 | [zfs-snapshot-monitoring.md](docs/zfs-snapshot-monitoring.md) | snapshot age as a metric |
 | [zfs-backup-job-monitoring.md](docs/zfs-backup-job-monitoring.md) | whether the backup jobs actually ran |
 | [podman-pod-network-monitoring.md](docs/podman-pod-network-monitoring.md) | per-pod network counters |
+| [dvd-ripping.md](docs/dvd-ripping.md) | ripping TV DVDs into the Jellyfin library, and checking a disc against it |
 
 ## Requirements
 
