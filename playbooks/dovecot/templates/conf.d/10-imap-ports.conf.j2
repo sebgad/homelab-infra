@@ -1,0 +1,11 @@
+# Dovecot listens on unprivileged ports inside the container, which the pod
+# maps to the standard IMAP ports on the host.
+service imap-login {
+  inet_listener imap {
+    port = {{ dovecot_imap_container_port }}
+  }
+  inet_listener imaps {
+    port = {{ dovecot_imaps_container_port }}
+    ssl = yes
+  }
+}

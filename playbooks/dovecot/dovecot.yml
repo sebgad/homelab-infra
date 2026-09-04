@@ -89,21 +89,6 @@
         - "{{ dovecot_imaps_port }}"
       tags: ['ufw-setup']
 
-    - name: Generate ACME.sh certificates
-      shell: |
-        {{ PODMAN_SERVER_ACME_HOME }}/acme.sh \
-          --issue \
-          --dns dns_netcup \
-          -d mail.{{ DNS_ZONE.internal.name }}
-      environment:
-        NC_Apikey: "{{ NETCUP_API_KEY }}"
-        NC_Apipw: "{{ NETCUP_API_PASSWORD }}"
-        NC_CID: "{{ NETCUP_CID }}"
-      register: acme_result
-      failed_when: acme_result.rc not in [0, 1, 2]
-      changed_when: acme_result.rc == 0
-      tags: ['generate-certificatesweer']
-
     - name: Create certificate for mailserver service
       import_role:
         name: acme-certificate
@@ -112,29 +97,59 @@
         acme_domain: "mail.{{ DNS_ZONE.internal.name }}"
       tags: ['generate-certificates']
 
+    # The hook used to be written with a marker that had no {mark}, so both
+    # the begin and end line were identical. Drop that legacy block once.
+    - name: Remove the legacy mailserver certificate block from the post_install hook
+      blockinfile:
+        path: "{{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"
+        marker: "# Install mailserver certificates"
+        state: absent
+      tags: ['generate-certificates']
+
     - name: Add block in post_install hook for mailserver service
       blockinfile:
         path: "{{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"
         create: yes
         block: |
-          cp {{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/fullchain.pem \
-            {{ dovecot_datasets['dovecot-certs'].nfs.client_mount_point }}/fullchain.pem
-          cp {{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/privkey.pem \
-            {{ dovecot_datasets['dovecot-certs'].nfs.client_mount_point }}/key.pem
-        marker: "# Install mailserver certificates"
+          CERT_SRC="{{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}"
+          CERT_DST="{{ dovecot_datasets['dovecot-certs'].nfs.client_mount_point }}"
+
+          # The certs dataset is exported all_squash with anonuid/anongid of the
+          # dovecot podman user, so the copies are owned by that user -- root
+          # inside the container -- whoever runs this. Only the mode is ours to set.
+          install -m 0644 "$CERT_SRC/fullchain.pem" "$CERT_DST/fullchain.pem"
+          install -m 0600 "$CERT_SRC/privkey.pem" "$CERT_DST/key.pem"
+
+          # Let dovecot pick up the renewed certificate. The uid is resolved
+          # here rather than templated in, so the hook stays correct whichever
+          # tags this playbook was last run with.
+          DOVECOT_UID="$(id -u {{ dovecot_user }})"
+          runuser -u {{ dovecot_user }} -- \
+            env XDG_RUNTIME_DIR="/run/user/$DOVECOT_UID" \
+            systemctl --user restart {{ dovecot_app_name }}
+        marker: "# {mark} Install mailserver certificates"
+      register: dovecot_cert_hook
       tags: ['generate-certificates']
 
-    - name: Render and copy configuration files to Podman server with correct permissions
+    # acme.sh runs the hook itself on renewal, but the hook is only written
+    # after --install-cert has already run, so install the current cert once.
+    - name: Install the freshly issued certificate into the dovecot certs mount
+      command: "sh {{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"
+      when: dovecot_cert_hook is changed
+      tags: ['generate-certificates']
+
+    # No owner/group here: the conf_d dataset is exported all_squash with
+    # anonuid/anongid of the podman user, so the server decides ownership and
+    # rejects a chown from this side. The files land as the uid dovecot in the
+    # container expects either way.
+    - name: Render and copy configuration files to Podman server
       template:
         src: "{{ item }}"
         dest: "{{ dovecot_datasets['dovecot-conf_d'].nfs.client_mount_point }}/{{ item | basename | replace('.j2', '') }}"
-        owner: "{{ dovecot_user }}"
-        group: "{{ dovecot_user }}"
-      become: yes
+        mode: '0644'
       with_fileglob:
         - "./templates/conf.d/*.j2"
       tags: ['copy-config-to-nfs']
-      ignore_errors: yes
   # ============================================================================
   # Start dovecot kube service
   # ============================================================================

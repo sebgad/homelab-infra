@@ -16,9 +16,9 @@ spec:
         - name: TZ
           value: Europe/Berlin
       ports:
-        - containerPort: 31143
+        - containerPort: {{ dovecot_imap_container_port }}
           hostPort: {{ dovecot_imap_port }}
-        - containerPort: 31993
+        - containerPort: {{ dovecot_imaps_container_port }}
           hostPort: {{ dovecot_imaps_port }}
       volumeMounts:
         - mountPath: /etc/localtime
@@ -30,3 +30,16 @@ spec:
           name: dovecot-vmail
         - mountPath: /etc/dovecot/certs
           name: dovecot-certs
+  volumes:
+    - hostPath:
+        path: /etc/localtime
+        type: File
+      name: etc-localtime
+{% for mount_name, mount_config in k8s_nfs_mounts.items() %}
+{% if mount_config.generate_k8n_volume is not defined or mount_config.generate_k8n_volume %}
+    - hostPath:
+        path: {{ mount_config.nfs.client_mount_point }}
+        type: Directory
+      name: {{ mount_name }}
+{% endif %}
+{% endfor %}
