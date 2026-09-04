@@ -1,0 +1,64 @@
+# {{ ansible_managed }}
+# /etc/raspotify/conf -- environment file for librespot, read by raspotify.service.
+#
+# Managed by roles/audio/librespot. Edits here are overwritten on the next run;
+# change the librespot_* variables in group_vars instead.
+#
+# librespot option `foo-bar` is LIBRESPOT_FOO_BAR. Boolean options are flags:
+# present (even empty) is true, absent is false. `off` counts as TRUE, so a
+# flag that should be off must not appear at all.
+# Full list: https://github.com/librespot-org/librespot/wiki/Options
+
+LIBRESPOT_NAME="{{ librespot_device_name }}"
+LIBRESPOT_DEVICE_TYPE={{ librespot_device_type }}
+LIBRESPOT_BITRATE={{ librespot_bitrate }}
+LIBRESPOT_BACKEND={{ librespot_backend }}
+{% if librespot_alsa_device | length > 0 %}
+LIBRESPOT_DEVICE="{{ librespot_alsa_device }}"
+{% endif %}
+{% if librespot_format | length > 0 %}
+LIBRESPOT_FORMAT={{ librespot_format }}
+{% endif %}
+
+# Volume
+LIBRESPOT_MIXER_TYPE={{ librespot_mixer_type }}
+{% if librespot_mixer_type == 'alsa' %}
+LIBRESPOT_ALSA_MIXER_CONTROL={{ librespot_alsa_mixer_control }}
+{% if librespot_alsa_mixer_device | length > 0 %}
+LIBRESPOT_ALSA_MIXER_DEVICE="{{ librespot_alsa_mixer_device }}"
+{% endif %}
+LIBRESPOT_ALSA_MIXER_INDEX={{ librespot_alsa_mixer_index }}
+{% endif %}
+LIBRESPOT_INITIAL_VOLUME={{ librespot_initial_volume }}
+{% if librespot_volume_normalisation | bool %}
+LIBRESPOT_ENABLE_VOLUME_NORMALISATION=
+LIBRESPOT_NORMALISATION_PREGAIN={{ librespot_normalisation_pregain }}
+{% endif %}
+
+# Playback
+{% if librespot_autoplay | bool %}
+LIBRESPOT_AUTOPLAY=
+{% endif %}
+{% if librespot_disable_gapless | bool %}
+LIBRESPOT_DISABLE_GAPLESS=
+{% endif %}
+
+# Discovery
+{% if librespot_zeroconf_port | string | length > 0 %}
+LIBRESPOT_ZEROCONF_PORT={{ librespot_zeroconf_port }}
+{% endif %}
+
+# Caching
+{% if librespot_disable_audio_cache | bool %}
+LIBRESPOT_DISABLE_AUDIO_CACHE=
+{% endif %}
+{% if librespot_disable_credential_cache | bool %}
+LIBRESPOT_DISABLE_CREDENTIAL_CACHE=
+{% endif %}
+{% if librespot_extra_env | length > 0 %}
+
+# librespot_extra_env
+{% for key, value in librespot_extra_env.items() %}
+{{ key }}={{ value }}
+{% endfor %}
+{% endif %}

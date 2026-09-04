@@ -1,0 +1,24 @@
+---
+# Ordered deliberately: a boot-configuration change means the sound card the
+# service is about to bind to does not exist yet, so the reboot comes first and
+# the restart below is then a no-op on an already-fresh service.
+- name: reboot for the boot configuration
+  ansible.builtin.reboot:
+    msg: "Rebooting to apply config.txt (Ansible)"
+    connect_timeout: 5
+    reboot_timeout: 300
+    post_reboot_delay: 10
+  when: librespot_allow_reboot | bool
+
+- name: report the pending reboot
+  ansible.builtin.debug:
+    msg: >-
+      {{ librespot_boot_config_path }} changed. The overlay only takes effect
+      after a reboot, and until then librespot is playing to the old card
+      layout - reboot this host when convenient.
+  when: not (librespot_allow_reboot | bool)
+
+- name: restart raspotify
+  ansible.builtin.systemd:
+    name: raspotify
+    state: restarted

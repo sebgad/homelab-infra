@@ -1,0 +1,93 @@
+---
+# Spotify Connect endpoint (librespot, packaged as raspotify).
+#
+# Variable names follow librespot's own options: option `foo-bar` is the
+# environment variable LIBRESPOT_FOO_BAR in /etc/raspotify/conf, and is
+# librespot_foo_bar here. Anything not covered can be passed through
+# librespot_extra_env without touching the template.
+
+# ============================================================================
+# Identity
+# ============================================================================
+# What the endpoint is called in everyone's Spotify app.
+librespot_device_name: "{{ inventory_hostname }}"
+# computer, tablet, smartphone, speaker, tv, avr, stb, audiodongle, …
+librespot_device_type: speaker
+
+# ============================================================================
+# Audio
+# ============================================================================
+librespot_bitrate: 320
+librespot_backend: alsa
+
+# Output device, as printed by `librespot -d ?` or `aplay -L`, e.g.
+# "hw:CARD=sndrpihifiberry,DEV=0". Empty uses the ALSA default, which is only
+# right when there is exactly one card.
+librespot_alsa_device: ""
+
+# S16 (librespot's default) is what a PCM5102-class DAC wants. S32 only pays
+# off on a DAC that actually accepts 32-bit frames.
+librespot_format: ""
+
+# softvol scales in librespot and keeps full range on a DAC with no hardware
+# mixer - which is what an I2S board is. alsa hands volume to the card's mixer.
+librespot_mixer_type: softvol
+librespot_alsa_mixer_control: PCM
+librespot_alsa_mixer_device: ""
+librespot_alsa_mixer_index: 0
+
+librespot_initial_volume: 50
+librespot_volume_normalisation: true
+librespot_normalisation_pregain: 0
+
+librespot_autoplay: false
+librespot_disable_gapless: false
+
+# Pin the zeroconf port when a firewall is in front of it; empty is a random
+# high port, which is fine on a flat LAN.
+librespot_zeroconf_port: ""
+
+# Audio caching on an SD card is a wear problem for no benefit on a wired LAN.
+# Credential caching is unnecessary while zeroconf discovery is enabled.
+librespot_disable_audio_cache: true
+librespot_disable_credential_cache: true
+
+# Free-form passthrough: { LIBRESPOT_SAMPLE_RATE: "48kHz" }
+librespot_extra_env: {}
+
+# ============================================================================
+# Raspberry Pi boot configuration
+# ============================================================================
+# Only touched when one of these asks for it. Any change here needs a reboot,
+# because config.txt is read by the firmware.
+#
+# config.txt moved to /boot/firmware in bookworm; empty means "find it".
+librespot_boot_config_path: ""
+
+# librespot_dtoverlay: the device-tree overlay for an I2S DAC HAT -
+# "hifiberry-dac" for a PCM5102 board, "hifiberry-dacplus" for a DAC+.
+librespot_dtoverlay: ""
+
+# The 3.5 mm jack is PWM-driven and noisy; turning it off also stops it from
+# claiming card 0 and confusing device names.
+librespot_disable_onboard_audio: false
+
+# Trim what an appliance does not need. Bluetooth on a Pi 3B also shares the
+# UART with the console.
+librespot_disable_bluetooth: false
+librespot_disable_wifi: false
+
+# Reboot automatically when the boot configuration changed. Set false to be
+# told about it instead and reboot by hand.
+librespot_allow_reboot: true
+
+# ============================================================================
+# Packaging
+# ============================================================================
+librespot_apt_key_url: https://dtcooper.github.io/raspotify/key.asc
+librespot_apt_keyring: /usr/share/keyrings/raspotify_key.asc
+librespot_apt_repo: "deb [signed-by=/usr/share/keyrings/raspotify_key.asc] https://dtcooper.github.io/raspotify raspotify main"
+
+# Spotify Connect is announced over mDNS. Pi OS ships avahi-daemon; make sure
+# it is actually running, or the endpoint never appears in the app.
+librespot_manage_avahi: true

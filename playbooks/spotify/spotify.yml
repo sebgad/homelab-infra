@@ -1,0 +1,170 @@
+---
+# Spotify Connect endpoint on a Raspberry Pi.
+#
+# The one bare-metal service in this repo. It does not follow the podman
+# pipeline the other playbooks share, and deliberately so: Connect discovery is
+# mDNS on the host network and playback needs /dev/snd, so a container buys
+# isolation from nothing and costs the two things the service is made of. There
+# are no ZFS datasets either - the endpoint is stateless, it streams.
+#
+# The host it runs on is written by scripts/rpi-install-lite.sh, which leaves a
+# headless Pi OS Lite reachable over SSH. This playbook takes it from there.
+#
+# See docs/spotify-relay.md for the group_vars, the DAC wiring and how to
+# verify it.
+- name: Configure the Spotify Connect relay
+  hosts: spotify
+  become: yes
+  gather_facts: yes
+
+  pre_tasks:
+    # raspotify dropped ARMv6 (Pi 1, Pi Zero v1), and this repo's Pi OS install
+    # script writes the 64-bit image, so anything else here is a surprise worth
+    # stopping for.
+    - name: Check the architecture is one raspotify ships for
+      ansible.builtin.assert:
+        that: ansible_architecture in ['aarch64', 'armv7l', 'x86_64', 'riscv64']
+        fail_msg: >-
+          raspotify has no build for {{ ansible_architecture }}. On a Pi this
+          means a 32-bit ARMv6 image on old hardware; reinstall with
+          scripts/rpi-install-lite.sh.
+      tags: ['always']
+
+  roles:
+    # Same treatment as every other host: security updates apply themselves,
+    # and the timezone is set.
+    - role: unattended-upgrades
+      tags: ['base']
+
+    # Tags come from the role itself - boot-config for config.txt and the DAC
+    # overlay, librespot for the package and its configuration.
+    - role: audio/librespot
+      vars:
+        librespot_device_name: "{{ spotify_device_name | default(inventory_hostname) }}"
+        librespot_alsa_device: "{{ spotify_alsa_device | default('') }}"
+        librespot_bitrate: "{{ spotify_bitrate | default(320) }}"
+        librespot_format: "{{ spotify_format | default('') }}"
+        librespot_mixer_type: "{{ spotify_mixer_type | default('softvol') }}"
+        librespot_initial_volume: "{{ spotify_initial_volume | default(50) }}"
+        librespot_volume_normalisation: "{{ spotify_volume_normalisation | default(true) }}"
+        librespot_autoplay: "{{ spotify_autoplay | default(false) }}"
+        librespot_zeroconf_port: "{{ spotify_zeroconf_port | default('') }}"
+        librespot_extra_env: "{{ spotify_extra_env | default({}) }}"
+
+        # Audio hardware. An I2S DAC needs its overlay and the onboard chip out
+        # of the way; a USB DAC needs neither, but turning the jack off still
+        # keeps the card numbering stable.
+        librespot_dtoverlay: "{{ spotify_dtoverlay | default('') }}"
+        librespot_disable_onboard_audio: "{{ spotify_disable_onboard_audio | default(false) }}"
+        librespot_disable_bluetooth: "{{ spotify_disable_bluetooth | default(false) }}"
+        librespot_disable_wifi: "{{ spotify_disable_wifi | default(false) }}"
+        librespot_allow_reboot: "{{ spotify_allow_reboot | default(true) }}"
+
+  post_tasks:
+    - name: Check that the service is running
+      ansible.builtin.systemd:
+        name: raspotify
+      register: spotify_service_state
+      changed_when: false
+      tags: ['verify']
+
+    - name: Report the endpoint
+      ansible.builtin.debug:
+        msg: >-
+          raspotify is
+          {{ spotify_service_state.status.ActiveState | default('unknown') }}.
+          It should now appear in Spotify as
+          "{{ spotify_device_name | default(inventory_hostname) }}" - Connect
+          devices are only offered to accounts with Premium, and only on the
+          same LAN segment, since discovery is mDNS.
+      tags: ['verify']
+
+# ============================================================================
+# Home Assistant control over MQTT
+# ============================================================================
+# A shutdown button for the relay, created in Home Assistant by MQTT discovery
+# rather than by hand in configuration.yaml. It talks to the EMQX broker that
+# already runs in the homeassistant pod, the same one podman-monitor publishes
+# to.
+#
+# Run this part alone with --tags mqtt.
+- name: Expose the relay to Home Assistant over MQTT
+  hosts: spotify
+  become: yes
+  gather_facts: no
+  tags: ['mqtt']
+
+  tasks:
+    - name: Check that the broker password is available
+      ansible.builtin.assert:
+        that: spotify_mqtt_password is defined and spotify_mqtt_password | length > 0
+        fail_msg: >-
+          spotify_mqtt_password is not set. It belongs in
+          inventories/<env>/group_vars/spotify/vault.yml, never in env.yml -
+          see docs/spotify-relay.md.
+
+    - name: Install the MQTT client library
+      ansible.builtin.apt:
+        name: python3-paho-mqtt
+        state: present
+        update_cache: yes
+        cache_valid_time: 3600
+
+    # 0700: the broker password is rendered into the file, so only root reads
+    # it. The service runs as root because poweroff is its whole purpose.
+    - name: Deploy the MQTT control service
+      ansible.builtin.template:
+        src: spotify-mqtt-control.py.j2
+        dest: /usr/local/bin/spotify-mqtt-control.py
+        owner: root
+        group: root
+        mode: '0700'
+      notify: restart spotify-mqtt-control
+
+    - name: Install the MQTT control systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/spotify-mqtt-control.service
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Home Assistant MQTT control for the Spotify relay
+          Documentation=file:///usr/local/bin/spotify-mqtt-control.py
+          Wants=network-online.target
+          After=network-online.target
+
+          [Service]
+          Type=simple
+          ExecStart=/usr/local/bin/spotify-mqtt-control.py
+          Restart=always
+          RestartSec=5
+
+          # Root, because the action it exists to run is poweroff. Everything
+          # it does not need is closed off instead.
+          NoNewPrivileges=yes
+          ProtectSystem=full
+          ProtectHome=yes
+          PrivateTmp=yes
+          ProtectKernelTunables=yes
+          ProtectKernelModules=yes
+          ProtectControlGroups=yes
+          RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: restart spotify-mqtt-control
+
+    - name: Enable and start the MQTT control service
+      ansible.builtin.systemd:
+        name: spotify-mqtt-control
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+  handlers:
+    - name: restart spotify-mqtt-control
+      ansible.builtin.systemd:
+        name: spotify-mqtt-control
+        state: restarted
+        daemon_reload: yes

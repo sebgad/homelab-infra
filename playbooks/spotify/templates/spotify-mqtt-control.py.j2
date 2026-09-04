@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Run allow-listed host commands for Home Assistant, over MQTT.
+
+Home Assistant gets a button through MQTT discovery, so nothing has to be
+written into its configuration.yaml. Pressing it publishes a payload on a
+command topic; this service matches that payload against a table defined
+*here* and runs the command it names.
+
+The command never comes from the message. A press only selects a row in the
+table below, so a broker that has been talked into publishing anything it
+likes can still only trigger what is listed in ACTIONS.
+
+Availability is published as a retained birth message and an MQTT last will,
+which is what makes the button grey out in Home Assistant once the machine it
+would shut down is actually off.
+
+Managed by Ansible - playbooks/spotify/spotify.yml. Edits here are overwritten.
+"""
+
+import json
+import subprocess
+import sys
+
+import paho.mqtt.client as mqtt_client
+
+
+class MqttHostControl:
+    """Subscribe to command topics and run the allow-listed action for each."""
+
+    def __init__(
+        self,
+        broker,
+        port,
+        username,
+        password,
+        base_topic,
+        discovery_prefix,
+        device,
+        actions,
+        client_id,
+    ):
+        """Initialise the control service.
+
+        Args:
+            broker: MQTT broker hostname or IP address.
+            port: MQTT broker port.
+            username: MQTT authentication username.
+            password: MQTT authentication password.
+            base_topic: Base MQTT topic for commands and availability.
+            discovery_prefix: Home Assistant MQTT discovery prefix.
+            device: Home Assistant device block shared by every entity.
+            actions: Mapping of action id to its discovery and command details.
+            client_id: MQTT client id.
+        """
+        self.broker = broker
+        self.port = port
+        self.username = username
+        self.password = password
+        self.base_topic = base_topic
+        self.discovery_prefix = discovery_prefix
+        self.device = device
+        self.actions = actions
+        self.client_id = client_id
+        self.client = None
+
+    @property
+    def availability_topic(self):
+        """Topic carrying online/offline for every entity of this device."""
+        return f"{self.base_topic}/availability"
+
+    def command_topic(self, action_id):
+        """Topic Home Assistant publishes to when the button is pressed."""
+        return f"{self.base_topic}/{action_id}"
+
+    def connect(self):
+        """Connect to the broker and register the callbacks."""
+        self.client = mqtt_client.Client(
+            client_id=self.client_id,
+            callback_api_version=mqtt_client.CallbackAPIVersion.VERSION2,
+        )
+        self.client.username_pw_set(self.username, self.password)
+        self.client.on_connect = self._on_connect
+        self.client.on_message = self._on_message
+
+        # Published by the broker if this service dies or the machine goes
+        # away without saying goodbye - including the shutdown it just ran.
+        self.client.will_set(
+            self.availability_topic, "offline", qos=1, retain=True
+        )
+        self.client.reconnect_delay_set(min_delay=1, max_delay=60)
+        self.client.connect(self.broker, self.port, keepalive=60)
+
+    def _on_connect(self, client, userdata, flags, reason_code, properties=None):
+        """Announce the entities and subscribe to their command topics."""
+        if reason_code != 0:
+            print(f"Failed to connect: {reason_code}", file=sys.stderr)
+            return
+
+        print(f"Connected to {self.broker}:{self.port}")
+        for action_id in self.actions:
+            self._publish_discovery(action_id)
+            client.subscribe(self.command_topic(action_id), qos=1)
+            print(f"Subscribed to {self.command_topic(action_id)}")
+
+        client.publish(self.availability_topic, "online", qos=1, retain=True)
+
+    def _publish_discovery(self, action_id):
+        """Publish the discovery config that creates the button in HA."""
+        action = self.actions[action_id]
+        config_topic = (
+            f"{self.discovery_prefix}/button/"
+            f"{self.device['identifiers'][0]}/{action_id}/config"
+        )
+        config = {
+            "name": action["name"],
+            "unique_id": f"{self.device['identifiers'][0]}_{action_id}_button",
+            "command_topic": self.command_topic(action_id),
+            "payload_press": action["payload"],
+            "availability_topic": self.availability_topic,
+            "device": self.device,
+        }
+        if action.get("icon"):
+            config["icon"] = action["icon"]
+        if action.get("entity_category"):
+            config["entity_category"] = action["entity_category"]
+
+        self.client.publish(config_topic, json.dumps(config), qos=1, retain=True)
+
+    def _on_message(self, client, userdata, message):
+        """Match an incoming message against the action table and run it."""
+        payload = message.payload.decode(errors="replace").strip()
+
+        # A retained command would fire on every single connect - so on every
+        # boot, which for a shutdown button is a machine that never stays up.
+        # Home Assistant does not retain button presses; anything retained on
+        # a command topic is a mistake and is ignored on purpose.
+        if message.retain:
+            print(
+                f"Ignoring retained message on {message.topic}: {payload!r}",
+                file=sys.stderr,
+            )
+            return
+
+        for action_id, action in self.actions.items():
+            if message.topic == self.command_topic(action_id):
+                if payload == action["payload"]:
+                    self._run(action_id, action)
+                else:
+                    print(
+                        f"Ignoring unknown payload on {message.topic}: {payload!r}",
+                        file=sys.stderr,
+                    )
+                return
+
+        print(f"Ignoring message on unhandled topic {message.topic}", file=sys.stderr)
+
+    def _run(self, action_id, action):
+        """Mark the device offline, then run the action's command."""
+        print(f"Running action {action_id}: {' '.join(action['command'])}")
+
+        # Say goodbye before the command lands, so Home Assistant shows the
+        # button as unavailable rather than waiting for the will to time out.
+        info = self.client.publish(
+            self.availability_topic, "offline", qos=1, retain=True
+        )
+        try:
+            info.wait_for_publish(timeout=5)
+        except (ValueError, RuntimeError):
+            pass
+
+        try:
+            subprocess.run(action["command"], check=True, timeout=30)
+        except (subprocess.SubprocessError, OSError) as err:
+            print(f"Action {action_id} failed: {err}", file=sys.stderr)
+            # It did not happen after all - put the entity back.
+            self.client.publish(
+                self.availability_topic, "online", qos=1, retain=True
+            )
+
+    def run(self):
+        """Connect and stay connected, reconnecting on its own."""
+        self.connect()
+        self.client.loop_forever(retry_first_connection=True)
+
+
+# Every value below is emitted through to_json, so a password carrying a quote
+# or a backslash stays data instead of becoming Python.
+if __name__ == "__main__":
+    control = MqttHostControl(
+        broker={{ spotify_mqtt_broker | to_json }},
+        port={{ spotify_mqtt_port | int }},
+        username={{ spotify_mqtt_username | to_json }},
+        password={{ spotify_mqtt_password | to_json }},
+        base_topic={{ spotify_mqtt_base_topic | to_json }},
+        discovery_prefix={{ spotify_mqtt_discovery_prefix | to_json }},
+        device={
+            "identifiers": [{{ spotify_mqtt_device_id | to_json }}],
+            "manufacturer": {{ spotify_mqtt_device_manufacturer | to_json }},
+            "model": {{ spotify_mqtt_device_model | to_json }},
+            "name": {{ spotify_mqtt_device_name | to_json }},
+        },
+        actions={{ spotify_mqtt_actions | to_json }},
+        client_id={{ (spotify_mqtt_device_id ~ "_control") | to_json }},
+    )
+    control.run()

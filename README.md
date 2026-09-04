@@ -16,7 +16,7 @@ playbooks/<service>/     one directory per service: playbook, templates, files
 roles/                   the shared building blocks the playbooks compose
 inventories/<env>/       git-ignored: hosts.ini + group_vars per environment
 docs/                    how the non-obvious subsystems work
-scripts/                 Proxmox VM provisioning, and the VS Code extension
+scripts/                 Proxmox VM and Raspberry Pi provisioning, and the VS Code extension
 ansible.cfg              roles_path, editor for `ansible-vault edit`
 ```
 
@@ -32,6 +32,7 @@ playbook — `playbooks/nextcloud/nextcloud.yml` — against an environment.
 | `dns_servers` | BIND, serving the internal zone |
 | `install_servers` | PXE/install tooling |
 | `authentik_servers` | Authentik, where it runs on its own host |
+| `spotify` | a Raspberry Pi as a Spotify Connect endpoint, on bare metal |
 
 Services are inventory groups too — `[nextcloud:children]` pulls in both
 `nfs_servers` and `podman_servers`, because deploying one touches both.
@@ -131,18 +132,21 @@ it is stored only inside the homelab it describes — is
 | [zfs-backup-job-monitoring.md](docs/zfs-backup-job-monitoring.md) | whether the backup jobs actually ran |
 | [podman-pod-network-monitoring.md](docs/podman-pod-network-monitoring.md) | per-pod network counters |
 | [dvd-ripping.md](docs/dvd-ripping.md) | ripping TV DVDs into the Jellyfin library, and checking a disc against it |
+| [spotify-relay.md](docs/spotify-relay.md) | the Spotify Connect endpoint on a Raspberry Pi, from flashing the card |
 
 ## Requirements
 
 Debian/Ubuntu hosts, ZFS on the storage server, Podman ≥ 4 with `podman kube play`
 and systemd user units, and `ansible-core` on the control node. VMs are provisioned
-from cloud images with the scripts in [scripts/](scripts/) against Proxmox.
+from cloud images with the scripts in [scripts/](scripts/) against Proxmox, and
+Raspberry Pis are written headless with
+[scripts/rpi-install-lite.sh](scripts/rpi-install-lite.sh).
 
 ## Services
 
 authentik · bentopdf · dovecot · homeassistant · homepage · immich · jellyfin ·
 monitoring · netcup · nextcloud · ollama · opencloud · paperless-ngx · roundcube ·
-rustdesk · vaultwarden
+rustdesk · spotify · vaultwarden
 
 ## License
 

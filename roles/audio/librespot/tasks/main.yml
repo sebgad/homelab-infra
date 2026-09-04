@@ -1,0 +1,184 @@
+---
+# ============================================================================
+# Raspberry Pi boot configuration
+# ============================================================================
+# config.txt is read by the firmware before Linux exists, so everything here
+# costs a reboot. It moved from /boot to /boot/firmware in bookworm.
+- name: Locate config.txt
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /boot/firmware/config.txt
+    - /boot/config.txt
+  register: librespot_config_txt_candidates
+  when: librespot_boot_config_path | length == 0
+  tags: ['boot-config']
+
+# librespot_boot_config_path may be set explicitly; this only fills it in.
+- name: Set the boot configuration path
+  ansible.builtin.set_fact:
+    librespot_boot_config_path: >-
+      {{ (librespot_config_txt_candidates.results
+          | selectattr('stat.exists')
+          | map(attribute='stat.path')
+          | list
+          | first) | default('') }}
+  when: librespot_boot_config_path | length == 0
+  tags: ['boot-config']
+
+- name: Fail when this is not a Raspberry Pi
+  ansible.builtin.assert:
+    that: librespot_boot_config_path | length > 0
+    fail_msg: >-
+      No config.txt in /boot/firmware or /boot - this role configures the audio
+      hardware of a Raspberry Pi. Set the boot options to their defaults to
+      skip that part.
+  when: >-
+    librespot_dtoverlay | length > 0
+    or librespot_disable_onboard_audio | bool
+    or librespot_disable_bluetooth | bool
+    or librespot_disable_wifi | bool
+  tags: ['boot-config']
+
+# Appended after the stock settings, under its own [all] filter section:
+# config.txt is read top to bottom and the last setting wins, so
+# dtparam=audio=off here overrides the audio=on that ships above it.
+- name: Configure the audio hardware in config.txt
+  ansible.builtin.blockinfile:
+    path: "{{ librespot_boot_config_path }}"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK: librespot"
+    block: |
+      [all]
+      {% if librespot_disable_onboard_audio | bool %}
+      dtparam=audio=off
+      {% endif %}
+      {% if librespot_dtoverlay | length > 0 %}
+      dtoverlay={{ librespot_dtoverlay }}
+      {% endif %}
+      {% if librespot_disable_bluetooth | bool %}
+      dtoverlay=disable-bt
+      {% endif %}
+      {% if librespot_disable_wifi | bool %}
+      dtoverlay=disable-wifi
+      {% endif %}
+    state: >-
+      {{ 'present'
+         if (librespot_dtoverlay | length > 0
+             or librespot_disable_onboard_audio | bool
+             or librespot_disable_bluetooth | bool
+             or librespot_disable_wifi | bool)
+         else 'absent' }}
+    create: no
+  when: librespot_boot_config_path | length > 0
+  notify:
+    - reboot for the boot configuration
+    - report the pending reboot
+  tags: ['boot-config']
+
+# The console lives on the UART that Bluetooth shares on a Pi 3B; without this
+# the overlay above leaves an orphaned service waiting for hardware.
+- name: Disable the Bluetooth UART service
+  ansible.builtin.systemd:
+    name: hciuart
+    state: stopped
+    enabled: no
+  failed_when: false
+  when: librespot_disable_bluetooth | bool
+  tags: ['boot-config']
+
+# ============================================================================
+# Raspotify (librespot)
+# ============================================================================
+- name: Install the raspotify signing key
+  ansible.builtin.get_url:
+    url: "{{ librespot_apt_key_url }}"
+    dest: "{{ librespot_apt_keyring }}"
+    owner: root
+    group: root
+    mode: '0644'
+  tags: ['librespot']
+
+- name: Add the raspotify apt repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/raspotify.list
+    content: |
+      {{ librespot_apt_repo }}
+    owner: root
+    group: root
+    mode: '0644'
+  register: librespot_repo
+  tags: ['librespot']
+
+- name: Install raspotify and the ALSA tools
+  ansible.builtin.apt:
+    name:
+      - raspotify
+      - alsa-utils
+    state: present
+    update_cache: yes
+    cache_valid_time: "{{ 0 if librespot_repo.changed else 3600 }}"
+  tags: ['librespot']
+
+# librespot announces itself over mDNS; without avahi the endpoint plays fine
+# once selected but never shows up to be selected.
+- name: Ensure avahi-daemon is installed and running
+  block:
+    - name: Install avahi-daemon
+      ansible.builtin.apt:
+        name: avahi-daemon
+        state: present
+
+    - name: Enable avahi-daemon
+      ansible.builtin.systemd:
+        name: avahi-daemon
+        state: started
+        enabled: yes
+  when: librespot_manage_avahi | bool
+  tags: ['librespot']
+
+# Replaces the package's own conffile. dpkg keeps a locally modified conffile
+# on upgrade (unattended-upgrades runs with --force-confold), and this role
+# rewrites it on the next run either way.
+- name: Configure librespot
+  ansible.builtin.template:
+    src: raspotify.conf.j2
+    dest: /etc/raspotify/conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: restart raspotify
+  tags: ['librespot']
+
+- name: Enable and start raspotify
+  ansible.builtin.systemd:
+    name: raspotify
+    state: started
+    enabled: yes
+    daemon_reload: yes
+  tags: ['librespot']
+
+# ============================================================================
+# Help pick the output device
+# ============================================================================
+# The one value that cannot be guessed from here. With no device set librespot
+# takes the ALSA default, which is right only while there is exactly one card.
+- name: List the ALSA playback devices
+  ansible.builtin.command: aplay -L
+  register: librespot_alsa_devices
+  changed_when: false
+  failed_when: false
+  when: librespot_alsa_device | length == 0
+  tags: ['librespot']
+
+- name: Show the ALSA playback devices
+  ansible.builtin.debug:
+    msg: >-
+      librespot_alsa_device is unset, so the ALSA default is in use. The
+      devices this host offers are:
+      {{ librespot_alsa_devices.stdout_lines
+         | select('match', '^(hw|plughw|sysdefault):')
+         | list | default([], true) }}
+  when:
+    - librespot_alsa_device | length == 0
+    - librespot_alsa_devices.stdout is defined
+  tags: ['librespot']
