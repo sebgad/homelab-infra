@@ -1,0 +1,147 @@
+---
+# FMD (FindMyDevice) server -- the endpoint the FMD Android app reports its
+# location to, and the web UI that locates or wipes a device.
+#
+# It lives on the external zone on purpose: a phone that is lost is by
+# definition not on the home wifi, so an internal-only name could only ever be
+# reached from the LAN or through a VPN. That exposure is what
+# fmd_registration_token pays for -- without it a reachable instance takes
+# registrations from anyone who finds it.
+#
+# The web UI uses the Web Crypto API, which browsers only expose over HTTPS
+# (or on localhost), so the nginx vhost below is not optional the way it is
+# for a purely internal service.
+#
+# See docs/new-service-workflow.md for the shape every service here follows.
+- name: Create user and store uuid
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Setup podman user
+      import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ fmd_user }}"
+      tags: ['podman-user-setup']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+  tasks:
+    - name: Set podman user facts from podman_servers
+      set_fact:
+        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets']
+
+- name: Create ZFS datasets on NFS servers
+  hosts: nfs_servers
+  become: yes
+  roles:
+    - role: storage/zfs-nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+    datasets: "{{ fmd_datasets }}"
+  tags: ["create-zfs-datasets"]
+
+- name: Create NFS mounts on podman servers
+  hosts: podman_servers
+  become: yes
+  roles:
+    - role: storage/nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+
+    datasets: "{{ fmd_datasets }}"
+  tags: ["create-nfs-mounts"]
+
+- name: Deploy FMD via Podman
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    # A missing vault would otherwise surface as an undefined-variable error
+    # three roles deep, and an empty token would deploy an instance that is
+    # both internet-reachable and open to registration by anyone.
+    - name: Check the registration token is set
+      ansible.builtin.assert:
+        that:
+          - fmd_podman_secrets is defined
+          - fmd_podman_secrets.registration_token | default('') | length > 0
+        fail_msg: >-
+          fmd_podman_secrets.registration_token is not set. Create
+          inventories/<env>/group_vars/fmd/vault.yml with a long random string
+          under that key -- see docs/new-service-workflow.md step 5.
+      tags: ['deploy-app']
+
+    - name: Deploy FMD via Podman
+      import_role:
+        name: podman/deploy-app
+        tasks_from: main
+      vars:
+        app_name: "{{ fmd_app_name }}"
+        app_user: "{{ fmd_user }}"
+        app_datasets: "{{ fmd_datasets }}"
+        app_k8s_manifest_path: "{{ fmd_k8s_manifest_path }}"
+        app_podman_secrets: "{{ fmd_podman_secrets }}"
+      tags: ['deploy-app']
+
+- name: Configure nginx for FMD
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # Configure nginx reverse proxy for FMD
+    # ============================================================================
+    - name: Generate nginx site configuration for FMD
+      become: yes
+      import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "{{ fmd_app_name }}"
+        nginx_upstream_server: "{{ fmd_upstream_server }}:{{ fmd_upstream_port }}"
+        nginx_domain: "{{ fmd_domain }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
+        # Pictures taken by the app are uploaded through here. The Go backend
+        # caps a request body at 15 MB itself, so anything smaller here turns
+        # a working upload into a 413.
+        client_max_body_size: "15M"
+        # X-Real-IP is the header FMD_REMOTEIPHEADER names in the manifest.
+        # It has to be set here and not passed through from the client.
+        proxy_headers: |
+          proxy_http_version 1.1;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+      ignore_errors: yes
+      tags: ['nginx-reverse-proxy']
+
+- name: Run and verify FMD deployment
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+  # ============================================================================
+  # Start FMD kube service
+  # ============================================================================
+    - name: Start kube service as podman user
+      systemd:
+        name: "{{ fmd_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become_user: "{{ fmd_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['podman-kube-start']

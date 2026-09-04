@@ -144,9 +144,9 @@ Raspberry Pis are written headless with
 
 ## Services
 
-authentik · bentopdf · dovecot · homeassistant · homepage · immich · jellyfin ·
-monitoring · netcup · nextcloud · ollama · opencloud · paperless-ngx · roundcube ·
-rustdesk · spotify · vaultwarden
+authentik · bentopdf · dovecot · fmd · homeassistant · homepage · immich ·
+jellyfin · monitoring · netcup · nextcloud · ollama · opencloud · paperless-ngx ·
+roundcube · rustdesk · spotify · vaultwarden
 
 ## License
 
