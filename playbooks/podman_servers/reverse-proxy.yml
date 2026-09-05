@@ -142,7 +142,9 @@
 
             ssl_dhparam /etc/nginx/certs/dhparam.pem;
           }
-      notify: validate and restart nginx
+      notify:
+        - validate and restart nginx
+        - restart nginx after validation
 
 
     - name: make log directory for nginx
@@ -181,8 +183,44 @@
         ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
         ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
         ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
-      notify: validate and restart nginx
+      notify:
+        - validate and restart nginx
+        - restart nginx after validation
       tags: ['impressum']
+
+    # ============================================================================
+    # Catch-all vhosts for hostnames no service claims
+    # ============================================================================
+    - name: Apply nginx site configuration for the catch-all default server
+      template:
+        src: default-server.conf.j2
+        dest: "/etc/nginx/sites-available/default-server.conf"
+        mode: '0644'
+      notify:
+        - validate and restart nginx
+        - restart nginx after validation
+      tags: ['default-server']
+
+    - name: Make symlink for the catch-all default server in sites-enabled
+      file:
+        src: /etc/nginx/sites-available/default-server.conf
+        dest: /etc/nginx/sites-enabled/default-server.conf
+        state: link
+      notify:
+        - validate and restart nginx
+        - restart nginx after validation
+      tags: ['default-server']
+
+    # Debian ships this one with `listen 80 default_server`, which nginx rejects
+    # as a duplicate default server once ours is enabled.
+    - name: Disable the distribution default site
+      file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify:
+        - validate and restart nginx
+        - restart nginx after validation
+      tags: ['default-server']
 
     - name: Enable and start nginx
       systemd:
@@ -192,6 +230,9 @@
         daemon_reload: yes
 
   handlers:
+    # Notify both of these, in this order: the first only validates, the second
+    # is guarded by its result. A handler cannot notify another handler, so
+    # "restart nginx after validation" has to be named by the task itself.
     - name: validate and restart nginx
       command: nginx -t
       register: nginx_test

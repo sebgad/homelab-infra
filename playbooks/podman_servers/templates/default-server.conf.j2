@@ -1,0 +1,81 @@
+# Catch-all vhosts for hostnames that no service claims.
+#
+# Without these, nginx uses the first server block it happens to load as the
+# default for an unmatched Host header -- sites-enabled/* is included in
+# alphabetical order, so every typo, every stale DNS record and every scan of
+# the public IP landed on authentik.conf and its login page.
+#
+# nginx matches a request to a server block by exact server_name first, then by
+# the longest wildcard, and only falls back to default_server when nothing
+# matches at all. A real service vhost therefore always wins over the blocks
+# below, whatever order they are loaded in.
+
+# Unknown names under the internal zone. This gets its own block rather than
+# leaning on the default_server below so the TLS handshake completes with the
+# matching wildcard certificate -- otherwise the client sees a certificate
+# error and never reads the 404.
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+
+    server_name {{ DNS_ZONE.internal.name }} *.{{ DNS_ZONE.internal.name }};
+
+    ssl_certificate {{ DNS_ZONE.internal.ssl_certificate }};
+    ssl_certificate_key {{ DNS_ZONE.internal.ssl_certificate_key }};
+    ssl_trusted_certificate {{ DNS_ZONE.internal.ssl_trusted_certificate }};
+
+    access_log /var/log/nginx/unknown-host.access.log;
+    error_log /var/log/nginx/unknown-host.error.log warn;
+
+    return 404;
+}
+
+# Unknown names under the external zone. The apex itself belongs to
+# impressum.conf, and its exact server_name outranks this wildcard.
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+
+    server_name *.{{ DNS_ZONE.external.name }};
+
+    ssl_certificate {{ DNS_ZONE.external.ssl_certificate }};
+    ssl_certificate_key {{ DNS_ZONE.external.ssl_certificate_key }};
+    ssl_trusted_certificate {{ DNS_ZONE.external.ssl_trusted_certificate }};
+
+    access_log /var/log/nginx/unknown-host.access.log;
+    error_log /var/log/nginx/unknown-host.error.log warn;
+
+    return 404;
+}
+
+# Plain HTTP needs no certificate, so one block covers every unmatched name.
+# Service vhosts keep their own `listen 80` redirect to HTTPS.
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+
+    server_name _;
+
+    access_log /var/log/nginx/unknown-host.access.log;
+    error_log /var/log/nginx/unknown-host.error.log warn;
+
+    return 404;
+}
+
+# Everything else on 443: a request to the bare IP, or a foreign domain someone
+# has pointed at this host. Unknown *subdomains* never reach this block -- they
+# match one of the two wildcards above and get a proper 404.
+server {
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    http2 on;
+
+    server_name _;
+
+    # No certificate we own would be valid for these names, so end the
+    # connection at the TLS layer instead of handing our wildcard certificate
+    # to whoever is scanning. Requires nginx >= 1.19.4.
+    ssl_reject_handshake on;
+}
