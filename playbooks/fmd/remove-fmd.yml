@@ -1,0 +1,338 @@
+---
+# Remove FMD (FindMyDevice) from the homelab -- the inverse of
+# playbooks/fmd/fmd.yml, in the reverse order that playbook builds things up.
+#
+# It reads the same inventories/<env>/group_vars/fmd/env.yml the deploy uses, so
+# run this BEFORE deleting the group_vars directory or the [fmd:children] group
+# from hosts.ini -- without them the fmd_* variables are simply not loaded and
+# every play here fails on an undefined variable.
+#
+# Order is load-bearing: the NFS share is mounted inside the podman user's home
+# ({{ fmd_storage_root }}), so it has to be unmounted before the user is deleted
+# with `userdel -r`, or the recursive delete walks into the NFS export and wipes
+# the data on the NFS server instead of the local mount point.
+#
+# DATA: fmd_remove_data defaults to true and destroys the ZFS dataset holding
+# the FMD SQLite database, its locations and pictures, snapshots included. Pass
+# `-e fmd_remove_data=false` to keep the dataset (it is only unshared then).
+# The replicated copies under backup/kubernetes-fast/fmd and on the offsite
+# target are not touched here -- they expire with the retention configured in
+# playbooks/nfs_servers/setup-storage.yml.
+#
+# Every play is idempotent: a second run over a host that has nothing left finds
+# nothing to do rather than failing.
+
+- name: Stop FMD and remove its podman objects
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # A lookup, not an assertion: the user may already be gone from an earlier
+    # partial run, and every task below is then simply skipped.
+    - name: Look up the FMD podman user
+      ansible.builtin.command: "id -u {{ fmd_user }}"
+      register: fmd_id
+      changed_when: false
+      failed_when: false
+      tags: ['stop-app', 'remove-app']
+
+    - name: Record whether the FMD podman user still exists
+      ansible.builtin.set_fact:
+        fmd_user_exists: "{{ fmd_id.rc == 0 }}"
+        podman_user_uid: "{{ fmd_id.stdout | trim }}"
+      tags: ['stop-app', 'remove-app']
+
+    # A quadlet-generated unit cannot be `systemctl disable`d -- it is enabled by
+    # the [Install] section of the .kube file, so removing that file below is the
+    # disable. Stopping it is enough here.
+    - name: Stop the FMD kube unit
+      ansible.builtin.systemd:
+        name: "{{ fmd_app_name }}"
+        state: stopped
+        scope: user
+      become_user: "{{ fmd_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid | default('') }}"
+      when: fmd_user_exists
+      failed_when: false
+      tags: ['stop-app', 'remove-app']
+
+    - name: Stop the per-user Telegraf agent
+      ansible.builtin.systemd:
+        name: telegraf.service
+        state: stopped
+        enabled: no
+        scope: user
+      become_user: "{{ fmd_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid | default('') }}"
+      when: fmd_user_exists
+      failed_when: false
+      tags: ['stop-app', 'remove-app']
+
+    - name: Remove the FMD quadlet unit and k8s manifest
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ fmd_user_home }}/.config/containers/systemd/{{ fmd_app_name }}.kube"
+        - "{{ fmd_k8s_manifest_path }}"
+      when: fmd_user_exists
+      tags: ['remove-app']
+
+    - name: Reload the FMD user systemd daemon
+      ansible.builtin.systemd:
+        daemon_reload: yes
+        scope: user
+      become_user: "{{ fmd_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid | default('') }}"
+      when: fmd_user_exists
+      failed_when: false
+      tags: ['remove-app']
+
+    # `podman kube down` already ran when the unit stopped; this clears what it
+    # leaves behind -- the secret is created out of band by podman/secrets and
+    # outlives the pod. Each step is tolerated failing: on a host where the pod
+    # or secret never existed there is simply nothing to remove.
+    - name: Remove the FMD pod, secret and image
+      ansible.builtin.shell: |
+        podman pod rm -f {{ fmd_app_name }} 2>/dev/null && echo "removed pod {{ fmd_app_name }}"
+        podman secret rm {{ fmd_app_name }} 2>/dev/null && echo "removed secret {{ fmd_app_name }}"
+        podman rmi {{ fmd_image }} 2>/dev/null && echo "removed image {{ fmd_image }}"
+        exit 0
+      become_user: "{{ fmd_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid | default('') }}"
+      register: fmd_podman_cleanup
+      changed_when: fmd_podman_cleanup.stdout | trim | length > 0
+      when: fmd_user_exists
+      tags: ['remove-app']
+
+    - name: Show what was removed from podman
+      ansible.builtin.debug:
+        msg: "{{ fmd_podman_cleanup.stdout_lines if fmd_podman_cleanup.stdout | trim | length > 0
+                 else ['nothing left in podman'] }}"
+      when: fmd_user_exists
+      tags: ['remove-app']
+
+- name: Remove the FMD nginx vhost
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Remove the FMD nginx site
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/etc/nginx/sites-enabled/{{ fmd_app_name }}.conf"
+        - "/etc/nginx/sites-available/{{ fmd_app_name }}.conf"
+      register: fmd_nginx_removed
+      tags: ['nginx-reverse-proxy']
+
+    - name: Test nginx configuration
+      ansible.builtin.command: nginx -t
+      register: fmd_nginx_test
+      failed_when: "'successful' not in fmd_nginx_test.stderr"
+      changed_when: false
+      when: fmd_nginx_removed is changed
+      tags: ['nginx-reverse-proxy']
+
+    - name: Reload nginx
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+      when:
+        - fmd_nginx_removed is changed
+        - fmd_nginx_test is defined and 'successful' in fmd_nginx_test.stderr | default('')
+      tags: ['nginx-reverse-proxy']
+
+- name: Unmount the FMD NFS shares on the podman servers
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # state: absent unmounts and drops the fstab entry in one go.
+    - name: Unmount the FMD NFS mounts and remove their fstab entries
+      mount:
+        path: "{{ item.value.nfs.client_mount_point }}"
+        state: absent
+      loop: "{{ fmd_datasets | dict2items }}"
+      loop_control:
+        label: "{{ item.value.nfs.client_mount_point }}"
+      tags: ['remove-nfs-mounts']
+
+- name: Unshare and destroy the FMD ZFS datasets
+  hosts: nfs_servers
+  become: yes
+  gather_facts: no
+
+  vars:
+    # Destroying the dataset is the point of this playbook; override with
+    # `-e fmd_remove_data=false` to keep the database and only unshare it.
+    fmd_remove_data: true
+
+  tasks:
+    # The dataset names come from group_vars, but this playbook destroys what
+    # they point at -- so refuse to run against anything outside the service's
+    # own dataset root.
+    - name: Check every dataset lives under the FMD dataset root
+      ansible.builtin.assert:
+        that:
+          - item.value.zfs.dataset is match(fmd_fast_dataset_root + '(/|$)')
+        fail_msg: >-
+          {{ item.value.zfs.dataset }} is outside {{ fmd_fast_dataset_root }}.
+          Refusing to unshare or destroy it.
+      loop: "{{ fmd_datasets | dict2items }}"
+      loop_control:
+        label: "{{ item.value.zfs.dataset }}"
+      tags: ['remove-zfs-datasets']
+
+    - name: Unshare and destroy the FMD ZFS datasets
+      ansible.builtin.shell: |
+        DATASET="{{ item.value.zfs.dataset }}"
+
+        if ! zfs list -H "$DATASET" >/dev/null 2>&1; then
+          echo "$DATASET does not exist"
+          exit 0
+        fi
+
+        # Drops the NFS export immediately, whether or not the dataset itself
+        # is about to go.
+        zfs set sharenfs=off "$DATASET"
+        echo "unshared $DATASET"
+
+        if [ "{{ fmd_remove_data | bool }}" != "True" ]; then
+          echo "kept $DATASET (fmd_remove_data is false)"
+          exit 0
+        fi
+
+        # -r takes the snapshots of the dataset with it, including the local
+        # backup-kubernetes-fast-* ones. The replicated copies on the backup
+        # pool and offsite are untouched.
+        zfs destroy -r "$DATASET"
+        echo "destroyed $DATASET"
+      loop: "{{ fmd_datasets | dict2items }}"
+      loop_control:
+        label: "{{ item.value.zfs.dataset }}"
+      register: fmd_zfs_destroy
+      tags: ['remove-zfs-datasets']
+
+    # `zfs create -p` made this parent on the way in; it is only ours to remove
+    # once the last child is gone.
+    - name: Destroy the FMD dataset root if it is now empty
+      ansible.builtin.shell: |
+        ROOT="{{ fmd_fast_dataset_root }}"
+
+        if ! zfs list -H "$ROOT" >/dev/null 2>&1; then
+          echo "$ROOT does not exist"
+          exit 0
+        fi
+
+        CHILDREN=$(zfs list -H -r -o name "$ROOT" | grep -v -x "$ROOT" | wc -l)
+        if [ "$CHILDREN" -eq 0 ]; then
+          zfs destroy -r "$ROOT"
+          echo "destroyed $ROOT"
+        else
+          echo "$ROOT still has $CHILDREN child dataset(s), left alone"
+        fi
+      register: fmd_zfs_root_destroy
+      when: fmd_remove_data | bool
+      tags: ['remove-zfs-datasets']
+
+    - name: Show the ZFS result
+      ansible.builtin.debug:
+        msg: "{{ (fmd_zfs_destroy.results | map(attribute='stdout_lines') | list)
+                 + [fmd_zfs_root_destroy.stdout_lines | default([])] }}"
+      tags: ['remove-zfs-datasets']
+
+- name: Remove the FMD podman user
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Look up the FMD podman user
+      ansible.builtin.command: "id -u {{ fmd_user }}"
+      register: fmd_id
+      changed_when: false
+      failed_when: false
+      tags: ['remove-podman-user']
+
+    - name: Record whether the FMD podman user still exists
+      ansible.builtin.set_fact:
+        fmd_user_exists: "{{ fmd_id.rc == 0 }}"
+        podman_user_uid: "{{ fmd_id.stdout | trim }}"
+      tags: ['remove-podman-user']
+
+    # The last line of defence for the data: `userdel -r` deletes the home
+    # recursively, and the NFS share is mounted inside it. If the unmount play
+    # above was skipped -- a tag-limited run, a host that was down -- stop here
+    # rather than deleting the FMD database through the mount.
+    - name: Check nothing is still mounted under the FMD home
+      ansible.builtin.shell: |
+        findmnt -rn -o TARGET |
+          awk -v home="{{ fmd_user_home }}" '$0 == home || index($0, home "/") == 1'
+      register: fmd_home_mounts
+      changed_when: false
+      tags: ['remove-podman-user']
+
+    - name: Fail if the FMD home still has mounts under it
+      ansible.builtin.assert:
+        that:
+          - fmd_home_mounts.stdout | trim | length == 0
+        fail_msg: >-
+          Still mounted under {{ fmd_user_home }}:
+          {{ fmd_home_mounts.stdout_lines | join(', ') }}. Unmount these (run
+          this playbook with --tags remove-nfs-mounts) before deleting the user,
+          or userdel -r would delete the data on the NFS server.
+      tags: ['remove-podman-user']
+
+    - name: Disable linger for the FMD user
+      ansible.builtin.command: "loginctl disable-linger {{ fmd_user }}"
+      register: fmd_disable_linger
+      changed_when: fmd_disable_linger.rc == 0
+      failed_when: false
+      when: fmd_user_exists
+      tags: ['remove-podman-user']
+
+    # Without this the user@<uid>.service instance keeps running -- and holding
+    # the runtime dir and its podman processes -- after the account is gone.
+    - name: Stop the FMD systemd user instance
+      ansible.builtin.systemd:
+        name: "user@{{ podman_user_uid }}.service"
+        state: stopped
+      when: fmd_user_exists
+      failed_when: false
+      tags: ['remove-podman-user']
+
+    - name: Remove the FMD user and its home directory
+      ansible.builtin.user:
+        name: "{{ fmd_user }}"
+        state: absent
+        remove: yes
+        force: yes
+      when: fmd_user_exists
+      tags: ['remove-podman-user']
+
+    # userdel drops these on current shadow-utils, but not on every version the
+    # hosts have run, and a stale range would be handed out twice.
+    - name: Remove the FMD subuid and subgid ranges
+      ansible.builtin.lineinfile:
+        path: "{{ item }}"
+        regexp: "^{{ fmd_user }}:"
+        state: absent
+      loop:
+        - /etc/subuid
+        - /etc/subgid
+      tags: ['remove-podman-user']
+
+    - name: Remove any leftover FMD home directory
+      ansible.builtin.file:
+        path: "{{ fmd_user_home }}"
+        state: absent
+      tags: ['remove-podman-user']
