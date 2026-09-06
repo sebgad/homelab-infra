@@ -109,6 +109,15 @@ spec:
       image: ghcr.io/goauthentik/server:{{ authentik_revision }}
       command: ["ak", "worker"]
       env:
+        # Every container in a podman pod shares one network namespace, so the
+        # worker's own listeners would fight the server for 9000/9443/9300 and
+        # both arbiters shut down. Move the worker off the defaults.
+        - name: AUTHENTIK_LISTEN__HTTP
+          value: "[::]:{{ authentik_worker_port }}"
+        - name: AUTHENTIK_LISTEN__HTTPS
+          value: "[::]:{{ authentik_worker_port_ssl }}"
+        - name: AUTHENTIK_LISTEN__METRICS
+          value: "[::]:{{ authentik_worker_port_metrics }}"
         - name: AUTHENTIK_POSTGRESQL__HOST
           value: localhost
         - name: AUTHENTIK_POSTGRESQL__NAME
@@ -158,8 +167,16 @@ spec:
           name: authentik-data
         - mountPath: /certs
           name: authentik_certs
+        # A pod also shares /dev/shm, and both `ak server` and `ak worker` bind
+        # the same hardcoded socket paths under it (authentik.sock,
+        # authentik-metrics.sock). Whoever starts second unlinks the other's
+        # sockets. Give the worker a private /dev/shm so they cannot collide.
+        - mountPath: /dev/shm
+          name: authentik-worker-shm
 
   volumes:
+    - name: authentik-worker-shm
+      emptyDir: {}
 {% for mount_name, mount_config in k8s_nfs_mounts.items() %}
 {% if generate_k8n_volume is not defined or generate_k8n_volume %}
     - hostPath:
