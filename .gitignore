@@ -22,7 +22,9 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
-# Collections ansible-lint installs from requirements.yml into its own cache
+# Collections installed from requirements.yml -- ansible-galaxy writes here by
+# default, and ansible-lint populates it to resolve modules. Reproducible from
+# requirements.yml, ~28 MB of upstream code, so not vendored.
 .ansible/
 
 # VS Code extension build output
