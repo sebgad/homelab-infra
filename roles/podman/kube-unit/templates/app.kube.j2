@@ -1,8 +1,33 @@
+{#
+  Collect the host paths this pod bind-mounts from NFS. Only the datasets that
+  actually become a k8s volume matter -- the others are never handed to podman.
+#}
+{% set kube_mount_guard_paths = [] %}
+{% for mount_name, mount_config in (kube_nfs_mounts | default({})).items() %}
+{% if mount_config.generate_k8n_volume is not defined or mount_config.generate_k8n_volume %}
+{% if mount_config.nfs is defined and mount_config.nfs.client_mount_point is defined %}
+{% set _ = kube_mount_guard_paths.append(mount_config.nfs.client_mount_point) %}
+{% endif %}
+{% endif %}
+{% endfor %}
 [Unit]
 Description={{ kube_unit_description }}
 After={{ kube_after_targets }}
 Wants={{ kube_wants_targets }}
 
+{% if kube_mount_guard_paths %}
+[Service]
+# Podman resolves a hostPath bind mount once, at container start. If an NFS
+# mount has not landed yet the pod silently binds the empty directory
+# underneath the mountpoint and keeps that view until it is restarted -- which
+# is how dovecot ended up serving a certificate that had expired months
+# earlier while a valid one sat on the NFS share. A user unit cannot order
+# itself after a system .mount unit, so block here until every share is really
+# mounted. Failing once the timeout runs out is deliberate: a pod that cannot
+# see its data should stop loudly, not come up on stale local files.
+ExecStartPre=/usr/bin/timeout {{ kube_mount_guard_timeout }} /bin/sh -c 'until {% for path in kube_mount_guard_paths %}mountpoint -q {{ path | quote }}{{ " && " if not loop.last else "" }}{% endfor %}; do sleep 2; done'
+
+{% endif %}
 [Kube]
 Yaml={{ kube_manifest_file }}
 

@@ -113,6 +113,10 @@
   vars:
     kube_manifest_file: "{{ app_k8s_manifest_path }}"
     kube_unit_path: "{{ app_user_home }}/.config/containers/systemd/{{ app_name }}.kube"
+    # Same datasets the manifest turns into hostPath volumes, so the unit can
+    # wait for them to be mounted before podman resolves the bind mounts.
+    # app_datasets defaults to an empty list, which has no .items().
+    kube_nfs_mounts: "{{ app_datasets if app_datasets is mapping else {} }}"
   tags: ['podman-kube-unit']
 
 - name: Reload user systemd daemon

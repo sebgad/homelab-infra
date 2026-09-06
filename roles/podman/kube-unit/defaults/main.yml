@@ -1,0 +1,9 @@
+---
+# Optional variables:
+#   kube_nfs_mounts           - Dict of dataset definitions (same shape as app_datasets).
+#                               Every entry that becomes a k8s volume gets a mountpoint
+#                               guard in the generated unit.
+#   kube_mount_guard_timeout  - Seconds the unit waits for those mounts before failing.
+
+kube_nfs_mounts: {}
+kube_mount_guard_timeout: 120
