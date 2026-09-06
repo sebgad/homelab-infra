@@ -126,6 +126,11 @@
       vars:
         kube_manifest_file: "{{ NETCUP_K8S_MANIFEST_PATH }}"
         kube_unit_path: "{{ NETCUP_USER_HOME }}/.config/containers/systemd/{{ NETCUP_APP_NAME }}.kube"
+        # The same dict the manifest above turns into hostPath volumes, so the
+        # unit waits for those shares to be mounted before podman resolves the
+        # bind mounts. This playbook builds its kube unit itself rather than
+        # through podman/deploy-app, so it has to pass this on its own.
+        kube_nfs_mounts: "{{ NETCUP_DATASETS }}"
 
       tags: ['podman-kube-unit']
 
