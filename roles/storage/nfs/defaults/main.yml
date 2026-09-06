@@ -5,3 +5,14 @@
 # These should match the output facts from the podman-user-setup role:
 #   podman_user_uid and podman_subuid_start_final
 
+
+# Mount options used when a dataset does not set nfs.options itself.
+nfs_default_mount_options: 'nfsvers=4.1,rw,async,hard,intr'
+
+# Appended to every entry unless already present. _netdev puts the mount in
+# remote-fs.target so it is ordered after the network instead of being treated
+# as a local filesystem; x-systemd.mount-timeout bounds a hung NFS server at
+# boot rather than letting it stall the whole target.
+nfs_ordering_mount_options:
+  - '_netdev'
+  - 'x-systemd.mount-timeout=30'

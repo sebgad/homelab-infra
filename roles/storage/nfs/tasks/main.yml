@@ -48,12 +48,17 @@
     name: "{{ item.value.nfs.client_mount_point }}"
     src: "{{ item.value.server }}:/{{ item.value.zfs.dataset }}"
     fstype: nfs
-    opts: "{{ item.value.nfs.options | default('nfsvers=4.1,rw,async,hard,intr') }}"
+    opts: "{{ nfs_entry_options }}"
     state: present
     dump: "{{ item.value.nfs.dump | default('0') | int }}"
     passno: "{{ item.value.nfs.pass | default('0') | int }}"
   loop: "{{ datasets | dict2items }}"
   when: datasets is defined
+  vars:
+    nfs_opts_given: "{{ (item.value.nfs.options | default(nfs_default_mount_options)).split(',') | select | list }}"
+    nfs_opts_keys: "{{ nfs_opts_given | map('regex_replace', '=.*$', '') | list }}"
+    # Append the ordering options, but never override one the dataset set itself.
+    nfs_entry_options: "{{ (nfs_opts_given + (nfs_ordering_mount_options | zip(nfs_ordering_mount_options | map('regex_replace', '=.*$', '') | list) | rejectattr('1', 'in', nfs_opts_keys) | map(attribute='0') | list)) | join(',') }}"
   register: fstab_result
 
 # ============================================================================
@@ -64,12 +69,17 @@
     name: "{{ item.value.nfs.client_mount_point }}"
     src: "{{ item.value.server }}:/{{ item.value.zfs.dataset }}"
     fstype: nfs
-    opts: "{{ item.value.nfs.options | default('nfsvers=4.1,rw,async,hard,intr') }}"
+    opts: "{{ nfs_entry_options }}"
     state: mounted
   loop: "{{ datasets | dict2items }}"
   when:
     - datasets is defined
     - fstab_result is changed
+  vars:
+    nfs_opts_given: "{{ (item.value.nfs.options | default(nfs_default_mount_options)).split(',') | select | list }}"
+    nfs_opts_keys: "{{ nfs_opts_given | map('regex_replace', '=.*$', '') | list }}"
+    # Append the ordering options, but never override one the dataset set itself.
+    nfs_entry_options: "{{ (nfs_opts_given + (nfs_ordering_mount_options | zip(nfs_ordering_mount_options | map('regex_replace', '=.*$', '') | list) | rejectattr('1', 'in', nfs_opts_keys) | map(attribute='0') | list)) | join(',') }}"
   ignore_errors: yes
 
 # ============================================================================
