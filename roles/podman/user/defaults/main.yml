@@ -16,4 +16,3 @@ podman_unprivileged_port_start: 0
 # - app_user_uid: The actual UID of the configured user
 # - podman_subuid_start_final: The starting subuid range (auto-detected)
 # - podman_subuid_end_final: The ending subuid range (auto-calculated)
-

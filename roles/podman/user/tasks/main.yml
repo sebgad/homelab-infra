@@ -3,7 +3,7 @@
 # Ensure that podman_user is defined when calling the role
 # ============================================================================
 - name: Ensure podman_user is defined
-  assert:
+  ansible.builtin.assert:
     that:
       - podman_user is defined
     fail_msg: "The 'podman_user' variable must be defined when calling the podman/user role."
@@ -13,7 +13,7 @@
 # Create podman user if it doesn't exist
 # ============================================================================
 - name: Create podman user if not exists
-  user:
+  ansible.builtin.user:
     name: "{{ podman_user }}"
     state: present
     createhome: yes
@@ -26,14 +26,14 @@
 # Get user ID from created or existing user
 # ============================================================================
 - name: Get user information from /etc/passwd
-  getent:
+  ansible.builtin.getent:
     database: passwd
     key: "{{ podman_user }}"
   register: podman_user_getent
   tags: ['podman-user-setup']
 
 - name: Set podman_user_uid fact from existing user
-  set_fact:
+  ansible.builtin.set_fact:
     podman_user_uid: "{{ podman_user_getent.ansible_facts.getent_passwd[podman_user][1] }}"
   tags: ['podman-user-setup']
 
@@ -41,7 +41,7 @@
 # Check whether UUID mapping for podman is configured
 # ============================================================================
 - name: Check if subuid mapping exists for podman user
-  shell: |
+  ansible.builtin.shell: |
     grep "^{{ podman_user }}:" /etc/subuid
   register: podman_subuid_check
   failed_when: false
@@ -49,7 +49,7 @@
   tags: ['podman-user-setup']
 
 - name: Check if subgid mapping exists for podman user
-  shell: |
+  ansible.builtin.shell: |
     grep "^{{ podman_user }}:" /etc/subgid
   register: podman_subgid_check
   failed_when: false
@@ -60,7 +60,7 @@
 # Detect subuid range - use existing or calculate next available
 # ============================================================================
 - name: Get existing subuid start for podman user
-  shell: |
+  ansible.builtin.shell: |
     grep "^{{ podman_user }}:" /etc/subuid | head -1 | awk -F: '{print $2}'
   register: existing_subuid_start
   changed_when: false
@@ -68,7 +68,7 @@
   tags: ['podman-user-setup']
 
 - name: Read /etc/subuid to find next available range
-  shell: |
+  ansible.builtin.shell: |
     if [ -f /etc/subuid ]; then
       tail -1 /etc/subuid | awk -F: '{print $2 + $3}'
     else
@@ -80,17 +80,17 @@
   tags: ['podman-user-setup']
 
 - name: Set dynamic subuid_start fact
-  set_fact:
+  ansible.builtin.set_fact:
     podman_subuid_start: "{{ (existing_subuid_start.stdout | int) if (podman_subuid_check.rc == 0) else (next_subuid_start.stdout | int) }}"
   tags: ['podman-user-setup']
 
 - name: Calculate subuid range end
-  set_fact:
+  ansible.builtin.set_fact:
     podman_subuid_end: "{{ podman_subuid_start + podman_subuid_count - 1 }}"
   tags: ['podman-user-setup']
 
 - name: Display podman user UID mapping
-  debug:
+  ansible.builtin.debug:
     msg:
       - "Podman user '{{ podman_user }}' UID: {{ podman_user_uid }}"
       - "Podman subuid start: {{ podman_subuid_start }}"
@@ -100,13 +100,13 @@
 # Configure subuid mapping for podman user
 # ============================================================================
 - name: Configure subuid mapping for podman user
-  shell: |
+  ansible.builtin.shell: |
     usermod --add-subuids {{ podman_subuid_start }}-{{ podman_subuid_end }} {{ podman_user }}
   when: podman_subuid_check.rc != 0
   tags: ['podman-user-setup']
 
 - name: Configure subgid mapping for podman user
-  shell: |
+  ansible.builtin.shell: |
     usermod --add-subgids {{ podman_subuid_start }}-{{ podman_subuid_end }} {{ podman_user }}
   when: podman_subgid_check.rc != 0
   tags: ['podman-user-setup']
@@ -115,7 +115,7 @@
 # Activate linger login for podman user
 # ============================================================================
 - name: Enable linger login for podman user
-  shell: |
+  ansible.builtin.shell: |
     loginctl enable-linger {{ podman_user }}
   register: linger_result
   failed_when: false
@@ -126,7 +126,7 @@
 # Extend ipv4 port range for unprivileged containers
 # ============================================================================
 - name: Extend ipv4 port start range for unprivileged containers
-  sysctl:
+  ansible.posix.sysctl:
     name: "net.ipv4.ip_unprivileged_port_start"
     value: "{{ podman_unprivileged_port_start }}"
     state: present

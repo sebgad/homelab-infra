@@ -11,7 +11,7 @@
     # Zone Files Management
     # ============================================================================
     - name: Create zone files from templates
-      template:
+      ansible.builtin.template:
         src: "db.zone.j2"
         dest: "/etc/bind/zones/master/db.{{ item.name }}"
         owner: root
@@ -35,7 +35,7 @@
     # Register Zones in BIND Configuration
     # ============================================================================
     - name: Configure zone definitions in named.conf.local
-      blockinfile:
+      ansible.builtin.blockinfile:
         path: /etc/bind/named.conf.local
         block: |
           // Zone definitions
@@ -57,30 +57,30 @@
     # Verify Zone Configuration
     # ============================================================================
     - name: Check BIND9 configuration syntax
-      command: named-checkconf
+      ansible.builtin.command: named-checkconf
       register: bind_check
       changed_when: false
       failed_when: bind_check.rc != 0
 
     - name: Check individual zone files
-      command: "named-checkzone {{ item.name }} /etc/bind/zones/master/db.{{ item.name }}"
+      ansible.builtin.command: "named-checkzone {{ item.name }} /etc/bind/zones/master/db.{{ item.name }}"
       register: zone_check
       changed_when: false
       loop: "{{ dns_zones }}"
 
     - name: Display zone validation results
-      debug:
+      ansible.builtin.debug:
         msg: "Zone files validated successfully"
       when: dns_zones | length > 0
 
     - name: Restart BIND9 service
-      systemd:
+      ansible.builtin.systemd:
         name: bind9
         state: restarted
 
   handlers:
     - name: reload bind9
-      systemd:
+      ansible.builtin.systemd:
         name: bind9
         state: reloaded
         daemon_reload: yes

@@ -1,0 +1,14 @@
+---
+# Collections the playbooks use beyond ansible.builtin.
+#
+# Install with:
+#   ansible-galaxy collection install -r requirements.yml
+#
+# The `ansible` distribution package ships both, so this is usually already
+# satisfied; it matters on a control node with only `ansible-core`, and it is
+# what the linter installs to resolve the modules below.
+collections:
+  # ufw (firewall plays), timezone (unattended-upgrades), zfs (storage/zfs-nfs)
+  - name: community.general
+  # mount (storage/nfs), sysctl (podman/user), authorized_key (install_servers)
+  - name: ansible.posix

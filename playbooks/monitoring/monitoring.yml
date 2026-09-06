@@ -6,7 +6,7 @@
 
   tasks:
     - name: Setup podman user
-      import_role:
+      ansible.builtin.import_role:
         name: podman/user
       vars:
         podman_user: "{{ monitoring_user }}"
@@ -17,7 +17,7 @@
   gather_facts: no
   tasks:
     - name: Set podman user facts from podman_servers
-      set_fact:
+      ansible.builtin.set_fact:
         podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
         podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
       tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts', 'deploy-app', 'podman-kube-start']
@@ -51,7 +51,7 @@
   gather_facts: yes
   tasks:
     - name: Deploy monitoring stack via Podman
-      import_role:
+      ansible.builtin.import_role:
         name: podman/deploy-app
         tasks_from: main
       vars:
@@ -105,7 +105,7 @@
     # ============================================================================
     - name: Generate nginx site configuration for Grafana
       become: yes
-      import_role:
+      ansible.builtin.import_role:
         name: nginx-reverse-proxy
         tasks_from: main
       vars:
@@ -139,7 +139,7 @@
     # ============================================================================
     - name: Generate nginx site configuration for InfluxDB
       become: yes
-      import_role:
+      ansible.builtin.import_role:
         name: nginx-reverse-proxy
         tasks_from: main
       vars:
@@ -163,7 +163,7 @@
   # Start monitoring kube service
   # ============================================================================
     - name: Start kube service as podman user
-      systemd:
+      ansible.builtin.systemd:
         name: "{{ monitoring_app_name }}"
         state: restarted
         enabled: yes

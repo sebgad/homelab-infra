@@ -15,7 +15,7 @@
     # BIND9 Configuration
     # ============================================================================
     - name: Create BIND configuration directory structure
-      file:
+      ansible.builtin.file:
         path: "{{ item }}"
         state: directory
         owner: root
@@ -27,7 +27,7 @@
         - /etc/bind/zones/slave
 
     - name: Configure BIND options
-      copy:
+      ansible.builtin.copy:
         dest: /etc/bind/named.conf.options
         owner: root
         group: root
@@ -68,7 +68,7 @@
       notify: validate and restart bind9
 
     - name: Configure BIND logging
-      copy:
+      ansible.builtin.copy:
         dest: /etc/bind/named.conf.local
         owner: root
         group: root
@@ -78,7 +78,7 @@
       notify: validate and restart bind9
 
     - name: Ensure BIND log directory exists with proper permissions
-      file:
+      ansible.builtin.file:
         path: /var/log/bind
         state: directory
         owner: bind
@@ -86,37 +86,37 @@
         mode: '0755'
 
     - name: Verify BIND9 configuration before restart
-      command: named-checkconf -z /etc/bind/named.conf
+      ansible.builtin.command: named-checkconf -z /etc/bind/named.conf
       register: bind_config_check
       changed_when: false
       ignore_errors: yes
 
     - name: Display configuration errors if any
-      debug:
+      ansible.builtin.debug:
         msg: "{{ bind_config_check.stderr }}"
       when: bind_config_check.rc != 0
 
     - name: Enable and start BIND9 service
-      systemd:
+      ansible.builtin.systemd:
         name: bind9
         state: started
         enabled: yes
         daemon_reload: yes
 
     - name: Verify BIND9 is running
-      command: systemctl is-active bind9
+      ansible.builtin.command: systemctl is-active bind9
       register: bind9_status
       changed_when: false
       failed_when: false
 
   handlers:
     - name: validate and restart bind9
-      command: named-checkconf -z /etc/bind/named.conf
+      ansible.builtin.command: named-checkconf -z /etc/bind/named.conf
       register: config_check
       ignore_errors: yes
 
     - name: restart bind9 after validation
-      systemd:
+      ansible.builtin.systemd:
         name: bind9
         state: restarted
         daemon_reload: yes

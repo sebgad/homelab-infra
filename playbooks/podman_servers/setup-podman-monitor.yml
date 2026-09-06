@@ -16,7 +16,7 @@
         update_cache: yes
 
     - name: Copy python template script to podman servers
-      template:
+      ansible.builtin.template:
         src: podman_monitor.py.j2
         dest: /usr/local/bin/podman_monitor.py
         owner: root

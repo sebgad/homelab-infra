@@ -9,7 +9,7 @@
     # Stop Homepage kube service
     # ============================================================================
     - name: Stop kube service as podman user
-      systemd:
+      ansible.builtin.systemd:
         name: "{{ homepage_app_name }}"
         state: stopped
         enabled: yes
@@ -25,7 +25,7 @@
     # hold no Jinja, so rendering them is a no-op.
     # ============================================================================
     - name: Render configuration files to Podman server with correct permissions
-      template:
+      ansible.builtin.template:
         src: "{{ item }}"
         dest: "{{ homepage_datasets['homepage-config'].nfs.client_mount_point }}/{{ item | basename | replace('.j2', '') }}"
         owner: "{{ homepage_user }}"
@@ -39,7 +39,7 @@
     # Start Homepage kube service
     # ============================================================================
     - name: Start kube service as podman user
-      systemd:
+      ansible.builtin.systemd:
         name: "{{ homepage_app_name }}"
         state: restarted
         enabled: yes

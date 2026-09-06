@@ -34,19 +34,19 @@
     # Dataset
     # ========================================================================
     - name: Ensure git is installed
-      package:
+      ansible.builtin.package:
         name: git
         state: present
       tags: ['inventory-repo']
 
     - name: Create the inventory dataset
-      command: "zfs create -p {{ inv_dataset }}"
+      ansible.builtin.command: "zfs create -p {{ inv_dataset }}"
       args:
         creates: "{{ inv_mountpoint }}"
       tags: ['inventory-repo']
 
     - name: Set dataset properties
-      command: "zfs set {{ item }} {{ inv_dataset }}"
+      ansible.builtin.command: "zfs set {{ item }} {{ inv_dataset }}"
       loop:
         - "mountpoint={{ inv_mountpoint }}"
         - "atime=off"
@@ -63,13 +63,13 @@
     # Prove the dataset is actually in the backup set
     # ========================================================================
     - name: Read back the autobackup property
-      command: "zfs get -H -o value zfs_autobackup:{{ inv_job }} {{ inv_dataset }}"
+      ansible.builtin.command: "zfs get -H -o value zfs_autobackup:{{ inv_job }} {{ inv_dataset }}"
       register: inv_autobackup_prop
       changed_when: false
       tags: ['inventory-repo']
 
     - name: Fail if the dataset would not be picked up by the backup job
-      assert:
+      ansible.builtin.assert:
         that:
           - inv_autobackup_prop.stdout | trim == 'true'
         fail_msg: >-
@@ -83,13 +83,13 @@
     # Bare repository
     # ========================================================================
     - name: Create the bare repository
-      command: "git init --bare --initial-branch=main {{ inv_repo_path }}"
+      ansible.builtin.command: "git init --bare --initial-branch=main {{ inv_repo_path }}"
       args:
         creates: "{{ inv_repo_path }}/HEAD"
       tags: ['inventory-repo']
 
     - name: Restrict the repository to its owner
-      file:
+      ansible.builtin.file:
         path: "{{ inv_repo_path }}"
         owner: "{{ inv_owner }}"
         group: "{{ inv_owner }}"
@@ -99,7 +99,7 @@
       tags: ['inventory-repo']
 
     - name: Show the remote to add on the workstation
-      debug:
+      ansible.builtin.debug:
         msg: |
           Inventory remote ready.
 

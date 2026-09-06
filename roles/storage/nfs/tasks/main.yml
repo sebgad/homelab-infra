@@ -6,7 +6,7 @@
 # the podman/user role to create the podman user and retrieve its UID and subuid range.
 
 - name: Ensure podman_user_uid and podman_subuid_start facts are defined
-  assert:
+  ansible.builtin.assert:
     that:
       - podman_user_uid is defined
       - podman_subuid_start is defined
@@ -21,7 +21,7 @@
 # Install NFS client packages
 # ============================================================================
 - name: Install NFS client packages
-  package:
+  ansible.builtin.package:
     name:
       - nfs-common
     state: present
@@ -30,7 +30,7 @@
 # Create NFS mount points
 # ============================================================================
 - name: Create NFS mount directories
-  file:
+  ansible.builtin.file:
     path: "{{ item.value.nfs.client_mount_point }}"
     state: directory
     owner: "{{ podman_user_uid if (item.value.zfs.owner | default(0) | int) == 0 else (podman_subuid_start | int + item.value.zfs.owner | int - 1) }}"
@@ -44,7 +44,7 @@
 # Add NFS entries to fstab
 # ============================================================================
 - name: Add NFS mount entries to fstab
-  mount:
+  ansible.posix.mount:
     name: "{{ item.value.nfs.client_mount_point }}"
     src: "{{ item.value.server }}:/{{ item.value.zfs.dataset }}"
     fstype: nfs
@@ -65,7 +65,7 @@
 # Mount NFS shares
 # ============================================================================
 - name: Mount NFS shares
-  mount:
+  ansible.posix.mount:
     name: "{{ item.value.nfs.client_mount_point }}"
     src: "{{ item.value.server }}:/{{ item.value.zfs.dataset }}"
     fstype: nfs
@@ -86,12 +86,12 @@
 # Verify NFS mounts
 # ============================================================================
 - name: Verify NFS mounts
-  command: "mount | grep nfs"
+  ansible.builtin.command: "mount | grep nfs"
   register: datasets_status
   failed_when: false
   changed_when: false
 
 - name: Display NFS mount status
-  debug:
+  ansible.builtin.debug:
     msg: "{{ datasets_status.stdout_lines }}"
   when: datasets_status.stdout_lines | length > 0

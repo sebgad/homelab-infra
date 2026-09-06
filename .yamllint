@@ -1,0 +1,46 @@
+---
+# yamllint configuration for homelab-infra.
+#
+# ansible-lint reads this file too, so its `yaml[...]` findings follow these
+# rules rather than yamllint's stricter defaults.
+
+extends: default
+
+ignore: |
+  inventories/
+  scripts/vscode-extension/node_modules/
+  .mypy_cache/
+  .ruff_cache/
+
+rules:
+  # The playbooks consistently write `become: yes` / `gather_facts: no`, which
+  # is valid Ansible and reads better in this context than true/false. Accept
+  # both rather than churn ~400 lines to satisfy a style preference.
+  truthy:
+    allowed-values: ["true", "false", "yes", "no"]
+    check-keys: false
+
+  # Jinja expressions and nginx/systemd directives in templates run long.
+  line-length:
+    max: 120
+    level: warning
+    allow-non-breakable-words: true
+
+  # `- { name: "x", type: "A", value: "…" }` DNS records are deliberately
+  # written on one line in group_vars.
+  braces:
+    max-spaces-inside: 1
+
+  # Comment banners in the playbooks are written flush with the task they
+  # introduce, not indented to the following line.
+  comments-indentation: disable
+
+  # The three settings below are required verbatim by ansible-lint; without
+  # them it refuses to run its `--fix` mode against a custom yamllint config.
+  comments:
+    min-spaces-from-content: 1
+  # `mode: 0644` is a YAML octal that Ansible may see as the integer 420.
+  # Quote file modes — `mode: "0644"` — so they mean what they look like.
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true

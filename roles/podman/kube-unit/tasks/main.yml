@@ -1,19 +1,19 @@
 ---
 
 - name: Create systemd unit directory if it doesn't exist
-  file:
+  ansible.builtin.file:
     path: "{{ (kube_unit_path | dirname) }}"
     state: directory
     mode: '0744'
 
 - name: Create systemd unit directory if it doesn't exist
-  file:
+  ansible.builtin.file:
     path: "~/.config/systemd/user"
     state: directory
     mode: '0744'
 
 - name: Generate systemd kube unit file for application
-  template:
+  ansible.builtin.template:
     src: app.kube.j2
     dest: "{{ kube_unit_path }}"
     mode: '0644'
@@ -27,43 +27,43 @@
   register: kube_unit_file
 
 - name: Generate systemd timer unit file for podman prune
-  template:
+  ansible.builtin.template:
     src: app-podman-image-prune.timer.j2
     dest: "~/.config/systemd/user/podman-image-prune.timer"
     mode: '0644'
 
 - name: Generate systemd service unit file for podman prune
-  template:
+  ansible.builtin.template:
     src: app-podman-image-prune.service.j2
     dest: "~/.config/systemd/user/podman-image-prune.service"
     mode: '0644'
 
 - name: Generate systemd timer unit file for podman-monitor
-  template:
+  ansible.builtin.template:
     src: podman-monitor.timer.j2
     dest: "~/.config/systemd/user/podman-monitor.timer"
     mode: '0644'
 
 - name: Generate systemd service unit file for podman-monitor
-  template:
+  ansible.builtin.template:
     src: podman-monitor.service.j2
     dest: "~/.config/systemd/user/podman-monitor.service"
     mode: '0644'
 
 - name: Daemon reload systemd user units
-  systemd:
+  ansible.builtin.systemd:
     daemon_reload: yes
     scope: user
 
 - name: Enable and start Podman prune timer
-  systemd:
+  ansible.builtin.systemd:
     name: "podman-image-prune.timer"
     enabled: yes
     state: started
     scope: user
 
 - name: Enable and start Podman monitor timer
-  systemd:
+  ansible.builtin.systemd:
     name: "podman-monitor.timer"
     enabled: yes
     state: started

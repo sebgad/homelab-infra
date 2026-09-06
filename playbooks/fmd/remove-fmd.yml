@@ -158,7 +158,7 @@
   tasks:
     # state: absent unmounts and drops the fstab entry in one go.
     - name: Unmount the FMD NFS mounts and remove their fstab entries
-      mount:
+      ansible.posix.mount:
         path: "{{ item.value.nfs.client_mount_point }}"
         state: absent
       loop: "{{ fmd_datasets | dict2items }}"

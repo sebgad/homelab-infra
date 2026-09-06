@@ -9,7 +9,7 @@
     # Setup podman user with UUID mapping and linger login
     # ============================================================================
     - name: Setup podman user for Netcup
-      import_role:
+      ansible.builtin.import_role:
         name: podman/user
       vars:
         podman_user: "{{ NETCUP_USER }}"
@@ -18,7 +18,7 @@
       tags: ['podman-user-setup']
 
     - name: Store podman UID mapping as reusable facts
-      set_fact:
+      ansible.builtin.set_fact:
         podman_user_id: "{{ podman_user_uid_final }}"
         podman_start_subid: "{{ podman_subuid_start_final }}"
       tags: ['podman-user-setup']
@@ -28,7 +28,7 @@
   gather_facts: no
   tasks:
     - name: Set podman user facts from podman_servers
-      set_fact:
+      ansible.builtin.set_fact:
         podman_user_id: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid_final }}"
         podman_start_subid: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start_final }}"
 
@@ -63,7 +63,7 @@
     # store k8s manifest with generated volumes
     # ============================================================================
     - name: Ensure read permissions for podman user on k8s manifest directory
-      file:
+      ansible.builtin.file:
         path: "{{ NETCUP_K8S_ROOT_PATH }}"
         state: directory
         mode: '0755'
@@ -72,7 +72,7 @@
       become: yes
 
     - name: Ensure k8s manifest directory exists
-      file:
+      ansible.builtin.file:
         path: "{{ NETCUP_K8S_MANIFEST_PATH | dirname }}"
         state: directory
         mode: '0744'
@@ -85,7 +85,7 @@
       become_user: "{{ NETCUP_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
-      template:
+      ansible.builtin.template:
         src: templates/k8s/deployment.yml.j2
         dest: "{{ NETCUP_K8S_MANIFEST_PATH }}"
         mode: '0644'
@@ -99,13 +99,13 @@
       become_user: "{{ NETCUP_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
-      template:
+      ansible.builtin.template:
         src: templates/config.php.j2
         dest: "{{ NETCUP_DATASETS.config.nfs.client_mount_point }}/config.php"
         mode: '0644'
 
     - name: Change file permissions for config.php
-      file:
+      ansible.builtin.file:
         path: "{{ NETCUP_DATASETS.config.nfs.client_mount_point }}/config.php"
         mode: '0644'
         owner: "{{ podman_user_id }}"
@@ -117,7 +117,7 @@
     # ============================================================================
 
     - name: Generate systemd kube unit file
-      import_role:
+      ansible.builtin.import_role:
         name: podman/kube-unit
         tasks_from: main
       become_user: "{{ NETCUP_USER }}"
@@ -130,7 +130,7 @@
       tags: ['podman-kube-unit']
 
     - name: Reload user systemd daemon
-      systemd:
+      ansible.builtin.systemd:
         daemon_reload: yes
         scope: user
       become_user: "{{ NETCUP_USER }}"
@@ -148,7 +148,7 @@
   # Start Netcup kube service
   # ============================================================================
     - name: Start kube service as podman user
-      systemd:
+      ansible.builtin.systemd:
         name: "{{ NETCUP_APP_NAME }}"
         state: started
         enabled: yes

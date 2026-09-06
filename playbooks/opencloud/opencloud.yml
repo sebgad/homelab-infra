@@ -6,7 +6,7 @@
 
   tasks:
     - name: Setup podman user
-      import_role:
+      ansible.builtin.import_role:
         name: podman/user
       vars:
         podman_user: "{{ opencloud_user }}"
@@ -17,7 +17,7 @@
   gather_facts: no
   tasks:
     - name: Set podman user facts from podman_servers
-      set_fact:
+      ansible.builtin.set_fact:
         podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
         podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
       tags: ['podman-user-setup', 'create-zfs-datasets', 'deploy-config', 'deploy-app']
@@ -51,7 +51,7 @@
   gather_facts: yes
   tasks:
     - name: Deploy CSP configuration file for Opencloud
-      template:
+      ansible.builtin.template:
         src: csp.yaml.j2
         dest: "{{ opencloud_datasets['opencloud-conf']['nfs']['client_mount_point'] }}/csp.yaml"
         owner: "{{ podman_subuid_start + 1000 - 1 }}"
@@ -59,7 +59,7 @@
         mode: '0644'
       tags: ['deploy-app', 'deploy-config']
     - name: Deploy proxy configuration file for Opencloud
-      template:
+      ansible.builtin.template:
         src: proxy.yaml.j2
         dest: "{{ opencloud_datasets['opencloud-conf']['nfs']['client_mount_point'] }}/proxy.yaml"
         owner: "{{ podman_subuid_start + 1000 - 1 }}"
@@ -68,14 +68,14 @@
       tags: ['deploy-app', 'deploy-config']
 
     - name: Ensure unzip package is installed
-      apt:
+      ansible.builtin.apt:
         name: unzip
         state: present
         update_cache: yes
       tags: ['deploy-app', 'deploy-config']
 
     - name: Download and extract Opencloud apps to NFS mount
-      unarchive:
+      ansible.builtin.unarchive:
         src: https://github.com/opencloud-eu/web-extensions/releases/download/unzip-v1.0.2/unzip-1.0.2.zip
         dest: "{{ opencloud_datasets['opencloud-apps']['nfs']['client_mount_point'] }}"
         remote_src: yes
@@ -85,7 +85,7 @@
       tags: ['deploy-app', 'deploy-config']
 
     - name: Correct user and group ownership of Opencloud apps
-      file:
+      ansible.builtin.file:
         path: "{{ opencloud_datasets['opencloud-apps']['nfs']['client_mount_point'] }}"
         state: directory
         owner: "{{ podman_subuid_start + 1000 - 1 }}"
@@ -99,7 +99,7 @@
   gather_facts: yes
   tasks:
     - name: Deploy Opencloud via Podman
-      import_role:
+      ansible.builtin.import_role:
         name: podman/deploy-app
         tasks_from: main
       vars:
@@ -122,7 +122,7 @@
     # ============================================================================
     - name: Generate nginx site configuration for Opencloud
       become: yes
-      import_role:
+      ansible.builtin.import_role:
         name: nginx-reverse-proxy
         tasks_from: main
       vars:
@@ -146,7 +146,7 @@
   # Start Opencloud kube service
   # ============================================================================
     - name: Start kube service as podman user
-      systemd:
+      ansible.builtin.systemd:
         name: "{{ opencloud_app_name }}"
         state: restarted
         enabled: yes

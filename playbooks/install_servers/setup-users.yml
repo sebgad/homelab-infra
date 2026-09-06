@@ -6,14 +6,14 @@
 
   tasks:
     - name: Add install-server user to sudoers
-      lineinfile:
+      ansible.builtin.lineinfile:
         path: /etc/sudoers
         line: "install-server ALL=(ALL) NOPASSWD:ALL"
         state: present
         validate: visudo -cf %s
 
     - name: add public SSH to authorized_keys for install-server user
-      authorized_key:
+      ansible.posix.authorized_key:
         user: install-server
         state: present
         key: "{{ item }}"

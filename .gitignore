@@ -19,6 +19,11 @@ ansible-inventory.ini
 .claude/settings.local.json
 __pycache__/
 *.pyc
+.mypy_cache/
+.ruff_cache/
+
+# Collections ansible-lint installs from requirements.yml into its own cache
+.ansible/
 
 # VS Code extension build output
 scripts/vscode-extension/node_modules/

@@ -1,6 +1,6 @@
 ---
 - name: Create unattended-upgrades configuration
-  copy:
+  ansible.builtin.copy:
     content: |
       Unattended-Upgrade::Allowed-Origins {
         "${distro_id}:${distro_codename}";
@@ -18,16 +18,16 @@
     mode: '0644'
 
 - name: Ensure unattended-upgrades is installed
-  apt:
+  ansible.builtin.apt:
     name: unattended-upgrades
     state: present
 
 - name: Enable unattended-upgrades
-  systemd:
+  ansible.builtin.systemd:
     name: unattended-upgrades
     state: started
     enabled: yes
 
 - name: Set Timezone to Europe/Berlin
-  timezone:
+  community.general.timezone:
     name: Europe/Berlin

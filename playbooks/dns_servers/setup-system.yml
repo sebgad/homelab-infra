@@ -12,14 +12,14 @@
     # unattended-upgrades role
     # ============================================================================
     - name: Include unattended-upgrades role
-      import_role:
+      ansible.builtin.import_role:
         name: ../../roles/unattended-upgrades
 
     # ============================================================================
     # System Updates
     # ============================================================================
     - name: Update and upgrade packages
-      apt:
+      ansible.builtin.apt:
         update_cache: yes
         upgrade: dist
       register: apt_upgrade
@@ -28,7 +28,7 @@
     # Package Installation
     # ============================================================================
     - name: Install required packages
-      apt:
+      ansible.builtin.apt:
         name:
           - ufw
           - bind9
@@ -50,11 +50,11 @@
     # System Configuration
     # ============================================================================
     - name: Set timezone
-      timezone:
+      community.general.timezone:
         name: "{{ dns_timezone }}"
 
     - name: Ensure qemu-guest-agent is enabled
-      systemd:
+      ansible.builtin.systemd:
         name: qemu-guest-agent
         state: started
         enabled: yes
@@ -63,19 +63,19 @@
     # Systemd-resolved Configuration
     # ============================================================================
     - name: Disable systemd-resolved (BIND will handle DNS)
-      systemd:
+      ansible.builtin.systemd:
         name: systemd-resolved
         state: stopped
         enabled: no
         masked: yes
 
     - name: Remove resolv.conf symlink
-      file:
+      ansible.builtin.file:
         path: /etc/resolv.conf
         state: absent
 
     - name: Create resolv.conf for local DNS
-      copy:
+      ansible.builtin.copy:
         content: |
           # Local DNS configuration - using BIND as nameserver
           nameserver 127.0.0.1
@@ -89,7 +89,7 @@
     # Reboot if required
     # ============================================================================
     - name: Reboot if packages were upgraded
-      reboot:
+      ansible.builtin.reboot:
         msg: "Rebooting after system upgrade"
         pre_reboot_delay: 0
         post_reboot_delay: 30

@@ -9,17 +9,17 @@
     # UFW Firewall Configuration
     # ============================================================================
     - name: Set UFW default incoming policy to deny
-      ufw:
+      community.general.ufw:
         direction: incoming
         policy: deny
 
     - name: Set UFW default outgoing policy to allow
-      ufw:
+      community.general.ufw:
         direction: outgoing
         policy: allow
 
     - name: Configure UFW firewall rules for SSH, HTTP, HTTPS
-      ufw:
+      community.general.ufw:
         rule: allow
         from_ip: "{{ LAN_SUBNET }}"
         to_port: "{{ item.port }}"
@@ -38,7 +38,7 @@
         - { port: "636", protocol: "tcp" }     # Authentik LDAPS
 
     - name: Configure UFW firewall rules for SSH, HTTP, HTTPS
-      ufw:
+      community.general.ufw:
         rule: allow
         to_port: "{{ item.port }}"
         proto: "{{ item.protocol }}"
@@ -46,14 +46,14 @@
         - { port: "443", protocol: "tcp" }     # HTTPS
 
     - name: Enable UFW
-      ufw:
+      community.general.ufw:
         state: enabled
 
     # ============================================================================
     # Nginx Configuration
     # ============================================================================
     - name: Create nginx sites-available directory
-      file:
+      ansible.builtin.file:
         path: /etc/nginx/sites-available
         state: directory
         owner: root
@@ -61,7 +61,7 @@
         mode: '0755'
 
     - name: Create nginx sites-enabled directory
-      file:
+      ansible.builtin.file:
         path: /etc/nginx/sites-enabled
         state: directory
         owner: root
@@ -69,7 +69,7 @@
         mode: '0755'
 
     - name: Generate DH parameters if not exists
-      shell: |
+      ansible.builtin.shell: |
         if [ ! -f /etc/nginx/certs/dhparam.pem ]; then
           mkdir -p /etc/nginx/certs
           chown root:root /etc/nginx/certs
@@ -79,7 +79,7 @@
       changed_when: dhparam_gen.rc == 0
 
     - name: Configure nginx as reverse proxy
-      copy:
+      ansible.builtin.copy:
         dest: /etc/nginx/nginx.conf
         owner: root
         group: root
@@ -148,7 +148,7 @@
 
 
     - name: make log directory for nginx
-      file:
+      ansible.builtin.file:
         path: /var/log/nginx/{{ DNS_ZONE.external.name }}
         state: directory
         owner: root
@@ -156,7 +156,7 @@
         mode: '0755'
 
     - name: Make impressum.html available
-      template:
+      ansible.builtin.template:
         src: impressum.html.j2
         dest: /var/www/html/impressum/impressum.html
         owner: www-data
@@ -165,14 +165,14 @@
       tags: ['impressum']
 
     - name: Make symlink for impressum in sites-enabled
-      file:
+      ansible.builtin.file:
         src: /etc/nginx/sites-available/impressum.conf
         dest: /etc/nginx/sites-enabled/impressum.conf
         state: link
       tags: ['impressum']
 
     - name: Apply nginx site configuration for impressum
-      template:
+      ansible.builtin.template:
         src: impressum.conf.j2
         dest: "/etc/nginx/sites-available/impressum.conf"
         mode: '0644'
@@ -192,7 +192,7 @@
     # Catch-all vhosts for hostnames no service claims
     # ============================================================================
     - name: Apply nginx site configuration for the catch-all default server
-      template:
+      ansible.builtin.template:
         src: default-server.conf.j2
         dest: "/etc/nginx/sites-available/default-server.conf"
         mode: '0644'
@@ -202,7 +202,7 @@
       tags: ['default-server']
 
     - name: Make symlink for the catch-all default server in sites-enabled
-      file:
+      ansible.builtin.file:
         src: /etc/nginx/sites-available/default-server.conf
         dest: /etc/nginx/sites-enabled/default-server.conf
         state: link
@@ -214,7 +214,7 @@
     # Debian ships this one with `listen 80 default_server`, which nginx rejects
     # as a duplicate default server once ours is enabled.
     - name: Disable the distribution default site
-      file:
+      ansible.builtin.file:
         path: /etc/nginx/sites-enabled/default
         state: absent
       notify:
@@ -223,7 +223,7 @@
       tags: ['default-server']
 
     - name: Enable and start nginx
-      systemd:
+      ansible.builtin.systemd:
         name: nginx
         state: started
         enabled: yes
@@ -234,12 +234,12 @@
     # is guarded by its result. A handler cannot notify another handler, so
     # "restart nginx after validation" has to be named by the task itself.
     - name: validate and restart nginx
-      command: nginx -t
+      ansible.builtin.command: nginx -t
       register: nginx_test
       ignore_errors: yes
 
     - name: restart nginx after validation
-      systemd:
+      ansible.builtin.systemd:
         name: nginx
         state: restarted
         daemon_reload: yes

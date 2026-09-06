@@ -7,7 +7,7 @@
   tasks:
     - name: Generate nginx site configuration for Openweb-UI
       become: yes
-      import_role:
+      ansible.builtin.import_role:
         name: nginx-reverse-proxy
         tasks_from: main
       vars:

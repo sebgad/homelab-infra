@@ -1,0 +1,60 @@
+---
+# ansible-lint configuration for homelab-infra.
+#
+#   uvx --with ansible-core ansible-lint     # no install needed
+#   ansible-lint                             # if installed system-wide
+#
+# YAML style comes from .yamllint, not from ansible-lint's stricter built-in
+# defaults.
+
+exclude_paths:
+  - inventories/                 # git-ignored; holds ansible-vault ciphertext
+  - scripts/vscode-extension/    # a Node project, not Ansible
+  - .mypy_cache/
+  - .ruff_cache/
+
+# Let ansible-lint install requirements.yml into its own cache, so modules like
+# ufw, mount and sysctl resolve even when the linter runs in an isolated env.
+offline: false
+
+# ---------------------------------------------------------------------------
+# Rules that do not apply to this repository's deliberate structure.
+# ---------------------------------------------------------------------------
+skip_list:
+  # Roles are namespaced by subsystem - roles/podman/user, roles/storage/zfs-nfs,
+  # roles/nginx-reverse-proxy. The nesting and the hyphens are the documented
+  # layout (README "Layout"), so the flat snake_case name that Galaxy expects
+  # does not apply here.
+  - role-name
+  - role-name[path]
+
+  # The shared roles are called by every service and so take deliberately
+  # generic parameters: app_name, app_user, podman_user, datasets. Prefixing
+  # them with the role name would mean renaming them in every caller for no
+  # gain, and docs/new-service-workflow.md documents them under these names.
+  - var-naming[no-role-prefix]
+
+# ---------------------------------------------------------------------------
+# Real findings, but pre-existing across the whole repo. Reported on every run
+# without failing it, so new code gets flagged while the first run stays green.
+# Clear a category, then delete its line here to start enforcing it.
+#
+# Counts as of the run that introduced this file. `fqcn` is fully enforced:
+# the ansible.builtin.* migration is done.
+# ---------------------------------------------------------------------------
+warn_list:
+  - partial-become           #  40 - become_user: without become: on the task
+  - ignore-errors            #  29 - mostly on the nginx/cert plays
+  - yaml[line-length]        #  21 - long single-line Jinja in the ZFS/NFS roles
+  - no-changed-when          #  20 - shell/command tasks that always report changed
+  - name[play]               #  18 - unnamed plays
+  - name[casing]             #  18
+  - risky-file-permissions   #   8 - file/copy tasks that leave mode to the umask
+  - no-handler               #   7 - `when: x.changed` that should be a handler
+  - risky-shell-pipe         #   6 - shell pipelines without `set -o pipefail`
+  - command-instead-of-shell #   5
+  - command-instead-of-module  # 3 - systemctl/git/mount shelled out to
+  - literal-compare          #   2 - `== True` in acme-certificate
+  - package-latest           #   1 - setup-storage.yml
+  - name[template]           #   1
+  - key-order[task]          #   1

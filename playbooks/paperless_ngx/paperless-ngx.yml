@@ -6,7 +6,7 @@
 
   tasks:
     - name: Setup podman user
-      import_role:
+      ansible.builtin.import_role:
         name: podman/user
       vars:
         podman_user: "{{ paperless_user }}"
@@ -17,7 +17,7 @@
   gather_facts: no
   tasks:
     - name: Set podman user facts from podman_servers
-      set_fact:
+      ansible.builtin.set_fact:
         podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
         podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
       tags: ['podman-user-setup', 'create-zfs-datasets']
@@ -54,7 +54,7 @@
     # AI suggestion sidecar script, bind mounted into the pod
     # ============================================================================
     - name: Ensure AI suggestion script directory exists
-      file:
+      ansible.builtin.file:
         path: "{{ paperless_ai_suggest_script_dir }}"
         state: directory
         mode: '0755'
@@ -64,7 +64,7 @@
       tags: ['deploy-app', 'ai-suggest']
 
     - name: Install AI suggestion script
-      copy:
+      ansible.builtin.copy:
         src: files/paperless_ai_suggest.py
         dest: "{{ paperless_ai_suggest_script_dir }}/paperless_ai_suggest.py"
         mode: '0755'
@@ -74,7 +74,7 @@
       tags: ['deploy-app', 'ai-suggest']
 
     - name: Deploy Paperless via Podman
-      import_role:
+      ansible.builtin.import_role:
         name: podman/deploy-app
         tasks_from: main
       vars:
@@ -96,7 +96,7 @@
     # ============================================================================
     - name: Generate nginx site configuration for Paperless
       become: yes
-      import_role:
+      ansible.builtin.import_role:
         name: nginx-reverse-proxy
         tasks_from: main
       vars:
@@ -124,7 +124,7 @@
 
     - name: Generate nginx site configuration for Paperless
       become: yes
-      import_role:
+      ansible.builtin.import_role:
         name: nginx-reverse-proxy
         tasks_from: main
       vars:
@@ -136,7 +136,7 @@
         nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
         client_max_body_size: "10M"
       ignore_errors: yes
-      tags: ['nginx-reverse-proxy','nginx-reverse-proxy-paperless-gpt']
+      tags: ['nginx-reverse-proxy', 'nginx-reverse-proxy-paperless-gpt']
 
 - name: Run and verify Paperless deployment
   hosts: podman_servers
@@ -148,7 +148,7 @@
   # Start Paperless kube service
   # ============================================================================
     - name: Start kube service as podman user
-      systemd:
+      ansible.builtin.systemd:
         name: "{{ paperless_app_name }}"
         state: restarted
         enabled: yes

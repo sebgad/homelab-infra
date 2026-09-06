@@ -15,7 +15,7 @@
     # System Updates
     # ============================================================================
     - name: Update and upgrade packages
-      apt:
+      ansible.builtin.apt:
         update_cache: yes
         upgrade: dist
       register: apt_upgrade
@@ -24,7 +24,7 @@
     # Package Installation
     # ============================================================================
     - name: Install required packages
-      apt:
+      ansible.builtin.apt:
         name:
           - ufw
           - podman
@@ -49,22 +49,22 @@
     # System Configuration
     # ============================================================================
     - name: Set timezone
-      timezone:
+      community.general.timezone:
         name: "{{ podman_timezone }}"
 
     - name: Set sudo to sudo.ws
-      shell: update-alternatives --set sudo /usr/bin/sudo.ws
+      ansible.builtin.shell: update-alternatives --set sudo /usr/bin/sudo.ws
 
 
     - name: Create podman socket activation service
-      systemd:
+      ansible.builtin.systemd:
         name: podman.socket
         state: started
         enabled: yes
         daemon_reload: yes
 
     - name: Enable and start QEMU guest agent
-      systemd:
+      ansible.builtin.systemd:
         name: qemu-guest-agent
         state: started
         enabled: yes
@@ -73,6 +73,6 @@
     # Reboot if required
     # ============================================================================
     - name: Reboot if required
-      reboot:
+      ansible.builtin.reboot:
         msg: "System rebooting after package upgrades"
       when: apt_upgrade.changed

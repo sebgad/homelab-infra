@@ -9,17 +9,17 @@
     # UFW Firewall Configuration
     # ============================================================================
     - name: Set UFW default incoming policy to deny
-      ufw:
+      community.general.ufw:
         direction: incoming
         policy: deny
 
     - name: Set UFW default outgoing policy to allow
-      ufw:
+      community.general.ufw:
         direction: outgoing
         policy: allow
 
     - name: Configure UFW firewall rules
-      ufw:
+      community.general.ufw:
         rule: allow
         from_ip: "{{ INSTALL_SERVER_SUBNET }}"
         to_port: "{{ item }}"
@@ -29,11 +29,11 @@
         - "9090"  # Cockpit
 
     - name: Enable UFW
-      ufw:
+      community.general.ufw:
         state: enabled
 
     - name: Enable and start Cockpit
-      systemd:
+      ansible.builtin.systemd:
         name: cockpit
         state: started
         enabled: yes

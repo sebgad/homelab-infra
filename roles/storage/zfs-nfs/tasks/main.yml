@@ -5,7 +5,7 @@
 # ===========================================================================
 
 - name: Ensure datasets variable is defined
-  assert:
+  ansible.builtin.assert:
     that:
       - datasets is defined
       - podman_user_uid is defined
@@ -19,7 +19,7 @@
 # Install ZFS and NFS server packages
 # ============================================================================
 - name: Install ZFS and NFS server packages
-  package:
+  ansible.builtin.package:
     name:
       - zfsutils-linux
       - nfs-kernel-server
@@ -30,7 +30,7 @@
 # Create ZFS datasets parent directories
 # ============================================================================
 - name: Create ZFS datasets and parent directories
-  shell: |
+  ansible.builtin.shell: |
     DATASET="{{ item.value.zfs.dataset | regex_replace('^/', '') }}"
     if ! zfs list -H "$DATASET" >/dev/null 2>&1; then
       zfs create -p "$DATASET"
@@ -42,14 +42,14 @@
 # Create ZFS datasets from datasets
 # ============================================================================
 - name: Create ZFS datasets with proper ownership
-  shell: |
+  ansible.builtin.shell: |
     DATASET="{{ item.value.zfs.dataset }}"
     MOUNTPOINT="/{{ item.value.zfs.dataset }}"
 
     echo "Creating ZFS dataset $DATASET with mountpoint $MOUNTPOINT"
 
     # Build NFS share options for allowed hosts
-    ALLOWED_HOSTS="{{ item.value.nfs.allowed_hosts | default( nfs_allowed_hosts ) | join(' ') }}"
+    ALLOWED_HOSTS="{{ item.value.nfs.allowed_hosts | default(nfs_allowed_hosts) | join(' ') }}"
 
     SHARENFS="sec=sys"
     for host in $ALLOWED_HOSTS; do
@@ -80,10 +80,10 @@
     {% if set_permissions | default(true) %}
       echo "Setting permissions for $MOUNTPOINT"
     {% if item.value.zfs.mode is defined and item.value.zfs.mode.file is defined %}
-      MODE_FILE="{{ item.value.zfs.mode.file | default( zfs_mode_file ) }}"
+      MODE_FILE="{{ item.value.zfs.mode.file | default(zfs_mode_file) }}"
       find "$MOUNTPOINT" -type f -exec chmod "$MODE_FILE" {} \;
     {% endif %}
-      MODE_DIR="{{ item.value.zfs.mode.directory | default( zfs_mode_directory ) }}"
+      MODE_DIR="{{ item.value.zfs.mode.directory | default(zfs_mode_directory) }}"
       find "$MOUNTPOINT" -type d -exec chmod "$MODE_DIR" {} \;
     {% endif %}
   loop: "{{ datasets | dict2items }}"
@@ -92,12 +92,12 @@
   register: zfs_create_result
 
 - name: Display ZFS creation output
-  debug:
+  ansible.builtin.debug:
     msg: "{{ zfs_create_result.results | map(attribute='stdout_lines') | list }}"
   when: zfs_create_result.results is defined
 
 - name: Reload ZFS shares after creation
-  shell: |
+  ansible.builtin.shell: |
     echo "Reloading ZFS shares..."
     zfs share -a
   when: zfs_create_result is defined and zfs_create_result.results | length > 0
@@ -106,7 +106,7 @@
 # Enable and start NFS server
 # ============================================================================
 - name: Enable NFS server service
-  systemd:
+  ansible.builtin.systemd:
     name: nfs-server
     state: started
     enabled: yes

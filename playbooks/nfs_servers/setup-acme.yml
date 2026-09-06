@@ -14,7 +14,7 @@
     # Preconditions
     # ============================================================================
     - name: Ensure Netcup DNS API credentials are available
-      assert:
+      ansible.builtin.assert:
         that:
           - NETCUP_API_KEY is defined
           - NETCUP_API_PASSWORD is defined
@@ -27,7 +27,7 @@
     # Issue certificate for the internal Cockpit domain
     # ============================================================================
     - name: Create certificate for internal Cockpit domain
-      import_role:
+      ansible.builtin.import_role:
         name: acme-certificate
       vars:
         cert_root_directory: "{{ SHARED_CERT_DIRECTORY | default('/srv/certs') }}"
@@ -37,12 +37,12 @@
     # Hand the certificate over to Cockpit
     # ============================================================================
     - name: Check that the certificate was issued
-      stat:
+      ansible.builtin.stat:
         path: "{{ nfs_cert_directory }}/fullchain.pem"
       register: nfs_cert_installed
 
     - name: Fail with a pointer to the acme.sh output if no certificate was issued
-      fail:
+      ansible.builtin.fail:
         msg: >-
           No certificate in {{ nfs_cert_directory }}. acme.sh failed to issue
           {{ NFS_SERVER_COCKPIT_DOMAIN }} - see the stdout/stderr of the
@@ -50,7 +50,7 @@
       when: not nfs_cert_installed.stat.exists
 
     - name: Ensure Cockpit certificate directory exists
-      file:
+      ansible.builtin.file:
         path: /etc/cockpit/ws-certs.d
         state: directory
         owner: root
@@ -58,7 +58,7 @@
         mode: '0755'
 
     - name: Add Cockpit certificate deployment to post install hook
-      blockinfile:
+      ansible.builtin.blockinfile:
         path: "{{ nfs_cert_directory }}/post_install.sh"
         block: |
           cp {{ nfs_cert_directory }}/fullchain.pem {{ cockpit_cert_file }}
@@ -73,7 +73,7 @@
         marker: "# {mark} Create Cockpit certificate for nfs service"
 
     - name: Install certificate for Cockpit
-      copy:
+      ansible.builtin.copy:
         src: "{{ nfs_cert_directory }}/fullchain.pem"
         dest: "{{ cockpit_cert_file }}"
         remote_src: yes
@@ -83,7 +83,7 @@
       notify: Restart Cockpit
 
     - name: Install private key for Cockpit
-      copy:
+      ansible.builtin.copy:
         src: "{{ nfs_cert_directory }}/privkey.pem"
         dest: "{{ cockpit_key_file }}"
         remote_src: yes
@@ -94,7 +94,7 @@
 
   handlers:
     - name: Restart Cockpit
-      systemd:
+      ansible.builtin.systemd:
         name: cockpit.socket
         state: restarted
         daemon_reload: yes

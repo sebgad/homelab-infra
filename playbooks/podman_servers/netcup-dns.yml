@@ -9,7 +9,6 @@
     # UFW Firewall Configuration
     # ============================================================================
     - name: Set UFW default incoming policy to deny
-      ufw:
+      community.general.ufw:
         direction: incoming
         policy: deny
-

@@ -6,7 +6,7 @@
 
   tasks:
     - name: Setup podman user
-      import_role:
+      ansible.builtin.import_role:
         name: podman/user
       vars:
         podman_user: "{{ roundcube_user }}"
@@ -17,7 +17,7 @@
   gather_facts: no
   tasks:
     - name: Set podman user facts from podman_servers
-      set_fact:
+      ansible.builtin.set_fact:
         podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
         podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
       tags: ['podman-user-setup', 'create-zfs-datasets', 'podman-kube-start', 'copy-config-to-nfs']
@@ -28,7 +28,7 @@
   gather_facts: no
   tasks:
     - name: Deploy roundcube config template to roundcube config dataset
-      template:
+      ansible.builtin.template:
         src: config/config.inc.php.j2
         dest: "{{ roundcube_k8s_root_path }}/storage/roundcube-config/config.inc.php"
       tags: ['copy-config-to-nfs']
@@ -39,7 +39,7 @@
   gather_facts: no
   tasks:
     - name: Deploy webserver config template to webserver config path
-      template:
+      ansible.builtin.template:
         src: webserver/nginx.conf.j2
         dest: "{{ roundcube_k8s_root_path }}/storage/webserver-conf/nginx.conf"
       tags: ['copy-config-to-nfs']

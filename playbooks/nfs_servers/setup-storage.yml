@@ -39,7 +39,7 @@
     # Status files are read by the unprivileged telegraf user - see
     # playbooks/monitoring/files/zfs-backup-job-metrics.py.
     - name: Create ZFS backup status directory
-      file:
+      ansible.builtin.file:
         path: "{{ zfs_backup_status_dir }}"
         state: directory
         owner: root
@@ -47,7 +47,7 @@
         mode: '0755'
 
     - name: Create zfs-backup-common shell library
-      copy:
+      ansible.builtin.copy:
         content: |
           # Shared helpers for /root/zfs-autobackup.sh and
           # /root/zfs-offsite-autobackup.sh - managed by Ansible
@@ -138,7 +138,7 @@
         mode: '0644'
 
     - name: Create zfs-autobackup script
-      copy:
+      ansible.builtin.copy:
         content: |
           #!/bin/bash
           # ZFS backup to the local backup pool - managed by Ansible
@@ -175,7 +175,7 @@
         mode: '0744'
 
     - name: Create zfs-offsite-autobackup script
-      copy:
+      ansible.builtin.copy:
         content: |
           #!/bin/bash
           # Offsite ZFS replication over WireGuard - managed by Ansible
@@ -343,7 +343,7 @@
         mode: '0744'
 
     - name: Create remove-zfs-snapshots script
-      copy:
+      ansible.builtin.copy:
         content: |
           #!/bin/bash
 
@@ -435,7 +435,7 @@
         mode: '0700'
 
     - name: Create zfs-autobackup key file
-      copy:
+      ansible.builtin.copy:
         content: |
           {{ ZFS_AUTOBACKUP_KEY }}
         dest: /root/zfs-autobackup.key
@@ -447,7 +447,7 @@
     # File Creation - Systemd Services
     # ============================================================================
     - name: Create zfs-autobackup systemd service
-      copy:
+      ansible.builtin.copy:
         content: |
           [Unit]
           Description=ZFS autobackup
@@ -472,7 +472,7 @@
       notify: Reload systemd
 
     - name: Create zfs-offsite-autobackup systemd service
-      copy:
+      ansible.builtin.copy:
         content: |
           [Unit]
           Description=ZFS autobackup for offsite backup
@@ -495,7 +495,7 @@
       notify: Reload systemd
 
     - name: Create zfs-autobackup systemd timer
-      copy:
+      ansible.builtin.copy:
         content: |
           [Unit]
           Description=timer for ZFS-autobackup
@@ -513,7 +513,7 @@
       notify: Reload systemd
 
     - name: Create zfs-offsite-autobackup systemd timer
-      copy:
+      ansible.builtin.copy:
         content: |
           [Unit]
           Description=timer for ZFS-offsite-autobackup
@@ -534,13 +534,13 @@
     # Python Virtual Environment and Tools
     # ============================================================================
     - name: Create Python virtual environment
-      shell: |
+      ansible.builtin.shell: |
         python3 -m venv /root/.venv
       args:
         creates: /root/.venv/bin/activate
 
     - name: Install zfs-autobackup via pip
-      pip:
+      ansible.builtin.pip:
         name: zfs-autobackup
         state: latest
         virtualenv: /root/.venv
@@ -549,14 +549,14 @@
     # Systemd Timers
     # ============================================================================
     - name: Enable and start zfs-autobackup timer
-      systemd:
+      ansible.builtin.systemd:
         name: zfs-autobackup.timer
         state: started
         enabled: yes
         daemon_reload: yes
 
     - name: Enable and start zfs-offsite-autobackup timer
-      systemd:
+      ansible.builtin.systemd:
         name: zfs-offsite-autobackup.timer
         state: started
         enabled: yes
@@ -566,7 +566,7 @@
     # ZFS Pool Import - Create systemd service for automatic import on boot
     # ============================================================================
     - name: Create ZFS pool import systemd service
-      copy:
+      ansible.builtin.copy:
         content: |
           [Unit]
           Description=Import ZFS pools (for external USB devices)
@@ -586,7 +586,7 @@
       notify: Reload systemd
 
     - name: Create ZFS pool import timer (runs every 10 seconds until pools are imported)
-      copy:
+      ansible.builtin.copy:
         content: |
           [Unit]
           Description=Timer to import ZFS pools periodically
@@ -605,7 +605,7 @@
       notify: Reload systemd
 
     - name: Create ZFS pool import script
-      copy:
+      ansible.builtin.copy:
         content: |
           #!/bin/bash
           # Script to import ZFS pools on boot (handles external USB devices)
@@ -647,7 +647,7 @@
         mode: '0755'
 
     - name: Enable ZFS pool import timer on boot
-      systemd:
+      ansible.builtin.systemd:
         name: zfs-import-pools.timer
         state: started
         enabled: yes
@@ -655,5 +655,5 @@
 
   handlers:
     - name: Reload systemd
-      systemd:
+      ansible.builtin.systemd:
         daemon_reload: yes

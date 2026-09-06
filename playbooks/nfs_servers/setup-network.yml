@@ -9,7 +9,7 @@
     # WireGuard Installation
     # ============================================================================
     - name: Ensure WireGuard is installed
-      apt:
+      ansible.builtin.apt:
         name: wireguard
         state: present
         update_cache: yes
@@ -18,7 +18,7 @@
     # WireGuard Configuration
     # ============================================================================
     - name: Create WireGuard configuration directory
-      file:
+      ansible.builtin.file:
         path: /etc/wireguard
         state: directory
         owner: root
@@ -26,7 +26,7 @@
         mode: '0700'
 
     - name: Create WireGuard configuration file
-      copy:
+      ansible.builtin.copy:
         content: |
           [Interface]
           PrivateKey = {{ WG_PRIVATE_KEY }}
@@ -47,5 +47,5 @@
 
   handlers:
     - name: Apply netplan configuration
-      shell: netplan apply
+      ansible.builtin.shell: netplan apply
       changed_when: true

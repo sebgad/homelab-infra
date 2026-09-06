@@ -2,7 +2,7 @@
 
 # Install dependencies
 - name: Install acme.sh dependencies
-  package:
+  ansible.builtin.package:
     name:
       - curl
       - openssl
@@ -12,26 +12,26 @@
 
 # Create a group ssl-certs if it doesn't exist
 - name: Create ssl-certs group
-  group:
+  ansible.builtin.group:
     name: "{{ cert_group }}"
     state: present
 
 # Add group to cert_owner user if it doesn't exist
 - name: Add group to cert_owner user
-  user:
+  ansible.builtin.user:
     name: "{{ cert_owner }}"
     groups: "{{ cert_group }}"
     append: yes
 
 # Check if acme.sh is installed
 - name: Check if acme.sh is installed
-  stat:
+  ansible.builtin.stat:
     path: "{{ acme_home }}/acme.sh"
   register: acme_installed
 
 # Clone and install acme.sh
 - name: Clone acme.sh repository
-  git:
+  ansible.builtin.git:
     repo: https://github.com/acmesh-official/acme.sh.git
     dest: /tmp/acme.sh
     version: master
@@ -39,7 +39,7 @@
   register: acme_cloned
 
 - name: Create acme.sh home directory
-  file:
+  ansible.builtin.file:
     path: "{{ acme_home }}"
     state: directory
     owner: "{{ acme_user }}"
@@ -48,20 +48,20 @@
   when: acme_cloned is not skipped
 
 - name: Install acme.sh
-  shell: cd /tmp/acme.sh && ./acme.sh --install --home {{ acme_home }}
+  ansible.builtin.shell: cd /tmp/acme.sh && ./acme.sh --install --home {{ acme_home }}
   environment:
     LE_WORKING_DIR: "{{ acme_home }}"
   when: acme_cloned is not skipped
 
 - name: Set Let's Encrypt as default CA
-  shell: |
+  ansible.builtin.shell: |
     {{ acme_home }}/acme.sh --set-default-ca --server letsencrypt --home {{ acme_home }}
   environment:
     LE_WORKING_DIR: "{{ acme_home }}"
   ignore_errors: yes
 
 - name: Update acme.sh if already installed
-  shell: |
+  ansible.builtin.shell: |
     {{ acme_home }}/acme.sh --upgrade --home {{ acme_home }}
   environment:
     LE_WORKING_DIR: "{{ acme_home }}"
@@ -72,7 +72,7 @@
 
 # Change ownership of acme.sh directory
 - name: Change ownership of acme.sh directory
-  file:
+  ansible.builtin.file:
     path: "{{ acme_home }}"
     state: directory
     owner: "{{ acme_user }}"
@@ -80,7 +80,7 @@
     mode: '0755'
 
 - name: Create shared certificate directory
-  file:
+  ansible.builtin.file:
     path: "{{ cert_root_directory }}/{{ acme_domain }}"
     state: directory
     owner: "{{ cert_owner }}"
@@ -88,7 +88,7 @@
     mode: '0750'
 
 - name: Create post-install hook script if not defined yet
-  copy:
+  ansible.builtin.copy:
     dest: "{{ cert_post_install_hook }}"
     owner: "{{ cert_owner }}"
     group: "{{ cert_group }}"
@@ -100,7 +100,7 @@
   when: cert_post_install_hook is defined
 
 - name: Check whether certificate path exists for domain {{ acme_domain }}
-  stat:
+  ansible.builtin.stat:
     path: "{{ acme_home }}/{{ acme_domain }}"
   when: acme_domain is defined
   register: cert_check
@@ -108,7 +108,7 @@
   changed_when: false
 
 - name: Generate ACME.sh certificate for domain {{ acme_domain }} using Netcup DNS API
-  shell: |
+  ansible.builtin.shell: |
     {{ acme_home }}/acme.sh \
       --issue \
       --dns dns_netcup \
@@ -130,7 +130,7 @@
   ignore_errors: yes
 
 - name: Debug - Certificate generation result
-  debug:
+  ansible.builtin.debug:
     msg: |
       ACME Result
       ===========
@@ -144,13 +144,13 @@
     - cert_check.stat.exists == false
 
 - name: Verify certificate files exist in acme.sh storage
-  stat:
+  ansible.builtin.stat:
     path: "{{ acme_home }}/{{ acme_domain }}_ecc/{{ acme_domain }}.cer"
   register: acme_cert_file
   when: acme_domain is defined
 
 - name: Install certificates to certificate directory
-  shell: |
+  ansible.builtin.shell: |
     {{ acme_home }}/acme.sh \
       --install-cert -d "{{ acme_domain }}" \
       --key-file "{{ cert_root_directory }}/{{ acme_domain }}/privkey.pem" \
@@ -167,7 +167,7 @@
   ignore_errors: yes
 
 - name: Debug - Certificate installation result
-  debug:
+  ansible.builtin.debug:
     msg: |
       Certificate Installation
       ========================
@@ -180,7 +180,7 @@
     - acme_domain is defined
 
 - name: Set proper permissions on private key
-  file:
+  ansible.builtin.file:
     path: "{{ cert_root_directory }}/{{ acme_domain }}/privkey.pem"
     owner: "{{ cert_owner }}"
     group: "{{ cert_group }}"
@@ -190,7 +190,7 @@
   ignore_errors: yes
 
 - name: Set proper permissions on fullchain certificate
-  file:
+  ansible.builtin.file:
     path: "{{ cert_root_directory }}/{{ acme_domain }}/fullchain.pem"
     owner: "{{ cert_owner }}"
     group: "{{ cert_group }}"
@@ -200,7 +200,7 @@
   ignore_errors: yes
 
 - name: Set proper permissions on cert.pem certificate
-  file:
+  ansible.builtin.file:
     path: "{{ cert_root_directory }}/{{ acme_domain }}/cert.pem"
     owner: "{{ cert_owner }}"
     group: "{{ cert_group }}"
@@ -210,7 +210,7 @@
   ignore_errors: yes
 
 - name: Set proper permissions on ca.pem certificate
-  file:
+  ansible.builtin.file:
     path: "{{ cert_root_directory }}/{{ acme_domain }}/ca.pem"
     owner: "{{ cert_owner }}"
     group: "{{ cert_group }}"
@@ -223,7 +223,7 @@
 # Create systemd service for ACME.sh renewal
 # ============================================================================
 - name: Create acme.sh renewal systemd service
-  copy:
+  ansible.builtin.copy:
     dest: /etc/systemd/system/acme-renew.service
     owner: root
     group: root
@@ -246,7 +246,7 @@
   notify: reload systemd
 
 - name: Create acme.sh renewal systemd timer
-  copy:
+  ansible.builtin.copy:
     dest: /etc/systemd/system/acme-renew.timer
     owner: root
     group: root
@@ -270,7 +270,7 @@
   notify: reload systemd
 
 - name: Enable and start acme.sh renewal timer
-  systemd:
+  ansible.builtin.systemd:
     name: acme-renew.timer
     enabled: yes
     state: started

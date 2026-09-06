@@ -2,7 +2,7 @@
 # Remove ACME certificate and certificate files
 
 - name: Remove ACME certificate
-  shell: |
+  ansible.builtin.shell: |
     {{ acme_home }}/acme.sh --remove -d {{ acme_domain }} --home {{ acme_home }}
   environment:
     LE_WORKING_DIR: "{{ acme_home }}"
@@ -14,7 +14,7 @@
   changed_when: "'Removed cert' in acme_remove_result.stdout or acme_remove_result.rc == 0"
 
 - name: Remove certificate files from directory
-  file:
+  ansible.builtin.file:
     path: "{{ cert_root_directory }}/{{ acme_cert_name }}.{{ item }}"
     state: absent
   with_items:

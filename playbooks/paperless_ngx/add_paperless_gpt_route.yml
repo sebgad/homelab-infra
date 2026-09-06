@@ -5,32 +5,32 @@
   gather_facts: yes
 
   tasks:
-  # ============================================================================
-  # Apply Template file for nginx configuration
-  # ============================================================================
-  - name: Apply nginx configuration template for paperless-gpt
-    template:
-      src: "templates/ollama-backend.yml.j2"
-      dest: "/etc/nginx/sites-available/ollama-backend.conf"
-    become: yes
-    tags: ['nginx-reverse-proxy']
+    # ============================================================================
+    # Apply Template file for nginx configuration
+    # ============================================================================
+    - name: Apply nginx configuration template for paperless-gpt
+      ansible.builtin.template:
+        src: "templates/ollama-backend.yml.j2"
+        dest: "/etc/nginx/sites-available/ollama-backend.conf"
+      become: yes
+      tags: ['nginx-reverse-proxy']
 
-  - name: Enable nginx site configuration for paperless-gpt
-    file:
-      src: "/etc/nginx/sites-available/ollama-backend.conf"
-      dest: "/etc/nginx/sites-enabled/ollama-backend.conf"
-      state: link
-    become: yes
-    tags: ['nginx-reverse-proxy']
+    - name: Enable nginx site configuration for paperless-gpt
+      ansible.builtin.file:
+        src: "/etc/nginx/sites-available/ollama-backend.conf"
+        dest: "/etc/nginx/sites-enabled/ollama-backend.conf"
+        state: link
+      become: yes
+      tags: ['nginx-reverse-proxy']
 
-  - name: Test nginx configuration
-    command: nginx -t
-    become: yes
-    tags: ['nginx-reverse-proxy']
+    - name: Test nginx configuration
+      ansible.builtin.command: nginx -t
+      become: yes
+      tags: ['nginx-reverse-proxy']
 
-  - name: Reload nginx
-    service:
-      name: nginx
-      state: reloaded
-    become: yes
-    tags: ['nginx-reverse-proxy']
+    - name: Reload nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
+      become: yes
+      tags: ['nginx-reverse-proxy']

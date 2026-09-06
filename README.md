@@ -18,6 +18,8 @@ inventories/<env>/       git-ignored: hosts.ini + group_vars per environment
 docs/                    how the non-obvious subsystems work
 scripts/                 Proxmox VM and Raspberry Pi provisioning, and the VS Code extension
 ansible.cfg              roles_path, editor for `ansible-vault edit`
+requirements.yml         the two collections beyond ansible.builtin
+.ansible-lint/.yamllint  lint rules, see Linting
 ```
 
 There is no top-level site playbook. A service is deployed by running its own
@@ -141,6 +143,38 @@ and systemd user units, and `ansible-core` on the control node. VMs are provisio
 from cloud images with the scripts in [scripts/](scripts/) against Proxmox, and
 Raspberry Pis are written headless with
 [scripts/rpi-install-lite.sh](scripts/rpi-install-lite.sh).
+
+Beyond `ansible.builtin` the playbooks use `community.general` (ufw, timezone, zfs)
+and `ansible.posix` (mount, sysctl, authorized_key). The full `ansible` package
+ships both; on a control node with only `ansible-core`:
+
+```bash
+ansible-galaxy collection install -r requirements.yml
+```
+
+## Linting
+
+```bash
+uvx --with ansible-core ansible-lint     # no install needed
+```
+
+`.ansible-lint` and `.yamllint` hold the rules. Two things are switched off
+permanently, because they describe conventions this repo does not follow: roles
+are namespaced by subsystem (`roles/podman/user`) rather than flat snake_case,
+and the shared roles take generic parameters (`app_name`, `datasets`) because
+every service passes into them.
+
+Everything else is either enforced or on a **warn list** — real findings that
+predate the config, reported on every run without failing it, so new code gets
+flagged while the baseline stays green. The largest are `partial-become` (40)
+and `ignore-errors` (29). Clearing a category means deleting its line from
+`warn_list` so it starts failing; that is how `fqcn` came to be enforced.
+
+Do not run `ansible-lint --fix`. It round-trips every YAML file it parses —
+reflowing quote style and `yes`/`no` across the repo, and rewriting
+`.ansible-lint` and `.yamllint` themselves. Uncommitted churn under
+`roles/podman/` also ships with the next `deploy-app` run, see
+[CLAUDE.md](CLAUDE.md).
 
 ## Services
 

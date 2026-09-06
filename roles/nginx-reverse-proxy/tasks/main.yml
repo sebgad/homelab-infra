@@ -1,27 +1,27 @@
 ---
 - name: Ensure nginx certs directory exists
-  file:
+  ansible.builtin.file:
     path: "{{ default_cert_dir }}"
     state: directory
     mode: '0755'
   when: app_name is defined
 
 - name: Ensure nginx sites-available directory exists
-  file:
+  ansible.builtin.file:
     path: "/etc/nginx/sites-available"
     state: directory
     mode: '0755'
   when: app_name is defined
 
 - name: Ensure nginx sites-enabled directory exists
-  file:
+  ansible.builtin.file:
     path: "/etc/nginx/sites-enabled"
     state: directory
     mode: '0755'
   when: app_name is defined
 
 - name: Generate nginx reverse proxy site configuration
-  template:
+  ansible.builtin.template:
     src: nginx-site.conf.j2
     dest: "/etc/nginx/sites-available/{{ app_name }}.conf"
     mode: '0644'
@@ -39,24 +39,23 @@
   when: app_name is defined
 
 - name: Enable nginx site
-  file:
+  ansible.builtin.file:
     src: "/etc/nginx/sites-available/{{ app_name }}.conf"
     dest: "/etc/nginx/sites-enabled/{{ app_name }}.conf"
     state: link
   when: app_name is defined
 
 - name: Test nginx configuration
-  command: nginx -t
+  ansible.builtin.command: nginx -t
   register: nginx_test_result
   failed_when: "'successful' not in nginx_test_result.stderr"
   changed_when: false
   when: app_name is defined
 
 - name: Reload nginx to apply new configuration
-  systemd:
+  ansible.builtin.systemd:
     name: nginx
     state: reloaded
   when:
     - app_name is defined
     - nginx_test_result is defined and 'successful' in nginx_test_result.stderr
-

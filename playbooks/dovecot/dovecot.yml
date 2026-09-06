@@ -6,7 +6,7 @@
 
   tasks:
     - name: Setup podman user
-      import_role:
+      ansible.builtin.import_role:
         name: podman/user
       vars:
         podman_user: "{{ dovecot_user }}"
@@ -17,7 +17,7 @@
   gather_facts: no
   tasks:
     - name: Set podman user facts from podman_servers
-      set_fact:
+      ansible.builtin.set_fact:
         podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
         podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
       tags: ['podman-user-setup', 'create-zfs-datasets', 'podman-kube-start', 'copy-config-to-nfs']
@@ -51,7 +51,7 @@
   gather_facts: yes
   tasks:
     - name: Deploy dovecot via Podman
-      import_role:
+      ansible.builtin.import_role:
         name: podman/deploy-app
         tasks_from: main
       vars:
@@ -68,7 +68,7 @@
 
   tasks:
     - name: create ufw allow rules for dovecot ports from LAN
-      ufw:
+      community.general.ufw:
         rule: allow
         from_ip: "{{ LAN_SUBNET }}"
         port: "{{ item }}"
@@ -79,7 +79,7 @@
       tags: ['ufw-setup']
 
     - name: create ufw allow rules for dovecot ports from localhost
-      ufw:
+      community.general.ufw:
         rule: allow
         from_ip: "127.0.0.1"
         port: "{{ item }}"
@@ -90,7 +90,7 @@
       tags: ['ufw-setup']
 
     - name: Create certificate for mailserver service
-      import_role:
+      ansible.builtin.import_role:
         name: acme-certificate
       vars:
         cert_root_directory: "{{ SHARED_CERT_DIRECTORY }}"
@@ -100,14 +100,14 @@
     # The hook used to be written with a marker that had no {mark}, so both
     # the begin and end line were identical. Drop that legacy block once.
     - name: Remove the legacy mailserver certificate block from the post_install hook
-      blockinfile:
+      ansible.builtin.blockinfile:
         path: "{{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"
         marker: "# Install mailserver certificates"
         state: absent
       tags: ['generate-certificates']
 
     - name: Add block in post_install hook for mailserver service
-      blockinfile:
+      ansible.builtin.blockinfile:
         path: "{{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"
         create: yes
         block: |
@@ -134,7 +134,7 @@
     # acme.sh runs the hook itself on renewal, but the hook is only written
     # after --install-cert has already run, so install the current cert once.
     - name: Install the freshly issued certificate into the dovecot certs mount
-      command: "sh {{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"
+      ansible.builtin.command: "sh {{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"
       when: dovecot_cert_hook is changed
       tags: ['generate-certificates']
 
@@ -143,7 +143,7 @@
     # rejects a chown from this side. The files land as the uid dovecot in the
     # container expects either way.
     - name: Render and copy configuration files to Podman server
-      template:
+      ansible.builtin.template:
         src: "{{ item }}"
         dest: "{{ dovecot_datasets['dovecot-conf_d'].nfs.client_mount_point }}/{{ item | basename | replace('.j2', '') }}"
         mode: '0644'
@@ -154,7 +154,7 @@
   # Start dovecot kube service
   # ============================================================================
     - name: Start kube service as podman user
-      systemd:
+      ansible.builtin.systemd:
         name: "{{ dovecot_app_name }}"
         state: restarted
         enabled: yes
@@ -163,5 +163,3 @@
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['podman-kube-start']
-
-

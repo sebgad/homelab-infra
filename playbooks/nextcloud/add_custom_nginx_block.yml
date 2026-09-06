@@ -1,21 +1,22 @@
-  - name: Add custom nginx block for nextcloud
-    hosts: podman_servers
-    become: yes
-    gather_facts: yes
+---
+- name: Add custom nginx block for nextcloud
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
 
-    tasks:
+  tasks:
     # ============================================================================
     # Apply Template file for nginx configuration
     # ============================================================================
     - name: Apply nginx configuration template for nextcloud
-      template:
+      ansible.builtin.template:
         src: "templates/webserver/{{ NEXTCLOUD_APP_NAME }}.conf.j2"
         dest: "/etc/nginx/sites-available/{{ NEXTCLOUD_APP_NAME }}.conf"
       become: yes
       tags: ['nginx-reverse-proxy']
 
     - name: Enable nginx site configuration for nextcloud
-      file:
+      ansible.builtin.file:
         src: "/etc/nginx/sites-available/{{ NEXTCLOUD_APP_NAME }}.conf"
         dest: "/etc/nginx/sites-enabled/{{ NEXTCLOUD_APP_NAME }}.conf"
         state: link
@@ -23,14 +24,13 @@
       tags: ['nginx-reverse-proxy']
 
     - name: Test nginx configuration
-      command: nginx -t
+      ansible.builtin.command: nginx -t
       become: yes
       tags: ['nginx-reverse-proxy']
 
     - name: Reload nginx
-      service:
+      ansible.builtin.service:
         name: nginx
         state: reloaded
       become: yes
       tags: ['nginx-reverse-proxy']
-

@@ -9,17 +9,17 @@
     # UFW Firewall Configuration
     # ============================================================================
     - name: Set UFW default incoming policy to deny
-      ufw:
+      community.general.ufw:
         direction: incoming
         policy: deny
 
     - name: Set UFW default outgoing policy to allow
-      ufw:
+      community.general.ufw:
         direction: outgoing
         policy: allow
 
     - name: Configure UFW firewall rules for SSH and DNS
-      ufw:
+      community.general.ufw:
         rule: allow
         from_ip: "{{ LAN_SUBNET }}"
         to_port: "{{ item.port }}"
@@ -30,14 +30,14 @@
         - { port: "53", protocol: "udp" }      # DNS UDP
 
     - name: Enable UFW
-      ufw:
+      community.general.ufw:
         state: enabled
 
     # ============================================================================
     # Ensure BIND is listening on all interfaces
     # ============================================================================
     - name: Ensure BIND listens on all addresses
-      lineinfile:
+      ansible.builtin.lineinfile:
         path: /etc/bind/named.conf.options
         regexp: '^\s*//?\s*listen-on'
         line: '	listen-on { any; };'
@@ -47,7 +47,7 @@
 
   handlers:
     - name: restart bind9
-      systemd:
+      ansible.builtin.systemd:
         name: bind9
         state: restarted
         daemon_reload: yes

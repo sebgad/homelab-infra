@@ -9,12 +9,12 @@
     # UFW Firewall Configuration
     # ============================================================================
     - name: Set UFW default incoming policy to deny
-      ufw:
+      community.general.ufw:
         direction: incoming
         policy: deny
 
     - name: Configure UFW firewall rules
-      ufw:
+      community.general.ufw:
         rule: allow
         from_ip: "{{ NFS_SERVER_SUBNET }}"
         to_port: "{{ item }}"
@@ -28,14 +28,14 @@
         - "50000:50100"  # VSFTP passive mode
 
     - name: Enable UFW
-      ufw:
+      community.general.ufw:
         state: enabled
 
     # ============================================================================
     # vsftpd Configuration
     # ============================================================================
     - name: Configure vsftpd passive mode and user access
-      blockinfile:
+      ansible.builtin.blockinfile:
         path: /etc/vsftpd.conf
         block: |
           pasv_enable=YES
@@ -54,19 +54,19 @@
         create: yes
 
     - name: Add brotherscan to vsftpd userlist
-      lineinfile:
+      ansible.builtin.lineinfile:
         path: /etc/vsftpd.userlist
         line: brotherscan
         create: yes
         state: present
 
     - name: Set vsftpd.userlist permissions
-      file:
+      ansible.builtin.file:
         path: /etc/vsftpd.userlist
         mode: '0600'
 
     - name: Enable and start vsftpd
-      systemd:
+      ansible.builtin.systemd:
         name: vsftpd
         state: started
         enabled: yes
@@ -76,7 +76,7 @@
     # NFS Configuration
     # ============================================================================
     - name: Start and enable NFS server
-      systemd:
+      ansible.builtin.systemd:
         name: nfs-kernel-server
         state: started
         enabled: yes
@@ -86,17 +86,17 @@
     # Cockpit ZFS Manager
     # ============================================================================
     - name: Clone cockpit-zfs-manager repository
-      git:
+      ansible.builtin.git:
         repo: https://github.com/45drives/cockpit-zfs-manager.git
         dest: /tmp/cockpit-zfs-manager
         version: master
 
     - name: Copy cockpit-zfs-manager to system directory
-      shell: cp -r /tmp/cockpit-zfs-manager/zfs /usr/share/cockpit
+      ansible.builtin.shell: cp -r /tmp/cockpit-zfs-manager/zfs /usr/share/cockpit
       changed_when: true
 
     - name: Enable and start Cockpit
-      systemd:
+      ansible.builtin.systemd:
         name: cockpit
         state: started
         enabled: yes
