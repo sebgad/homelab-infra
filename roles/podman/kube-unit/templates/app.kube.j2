@@ -25,7 +25,24 @@ Wants={{ kube_wants_targets }}
 # itself after a system .mount unit, so block here until every share is really
 # mounted. Failing once the timeout runs out is deliberate: a pod that cannot
 # see its data should stop loudly, not come up on stale local files.
-ExecStartPre=/usr/bin/timeout {{ kube_mount_guard_timeout }} /bin/sh -c 'until {% for path in kube_mount_guard_paths %}mountpoint -q {{ path | quote }}{{ " && " if not loop.last else "" }}{% endfor %}; do sleep 2; done'
+#
+# findmnt, not mountpoint(1). This runs as the plain app user, outside the
+# podman user namespace, while podman resolves these binds inside it -- so a
+# share whose mountpoint is owned by a mapped subuid and mode 0700 is fine for
+# podman and unreadable here. mountpoint(1) has to stat <path>/.., which needs
+# search permission on the path itself, and returned "Permission denied" on
+# every immich share while all four were mounted: the guard blocked until
+# systemd killed it and the pod stayed down. findmnt answers from
+# /proc/self/mountinfo and needs no traversal, which is also the right
+# question -- "is this path mounted" is about the mount table, not about who
+# may enter it. It still returns non-zero for a directory that merely sits
+# *inside* a mount, which is the distinction the guard exists to make.
+#
+# The start budget has to cover the wait, or systemd's own TimeoutStartSec
+# (90s by default) kills the guard before its timeout fires and reports a
+# generic start timeout instead. Keep that 90s for podman itself on top.
+TimeoutStartSec={{ (kube_mount_guard_timeout | int) + 90 }}
+ExecStartPre=/usr/bin/timeout {{ kube_mount_guard_timeout }} /bin/sh -c 'until {% for path in kube_mount_guard_paths %}findmnt -n --mountpoint {{ path | quote }} >/dev/null{{ " && " if not loop.last else "" }}{% endfor %}; do sleep 2; done'
 
 {% endif %}
 [Kube]

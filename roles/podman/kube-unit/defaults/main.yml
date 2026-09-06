@@ -4,6 +4,9 @@
 #                               Every entry that becomes a k8s volume gets a mountpoint
 #                               guard in the generated unit.
 #   kube_mount_guard_timeout  - Seconds the unit waits for those mounts before failing.
+#                               The unit's TimeoutStartSec is derived from this, so the
+#                               guard's own timeout is the one that fires rather than
+#                               systemd's 90s default cutting it short.
 
 kube_nfs_mounts: {}
 kube_mount_guard_timeout: 120
