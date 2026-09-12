@@ -30,22 +30,26 @@ wins on the next read.
 
 | Secret | Where it decides | Safe to rotate in the vault alone |
 | --- | --- | --- |
-| `database_user_pw` | `NC_dbpassword`, plus MariaDB's stored grant | No, see below |
+| `database_user_pw` | `NC_dbpassword`, plus the role password Postgres stores | No, see below |
 | `redis_pw` | `REDIS_HOST_PASSWORD`, redis reads it at start | Yes |
 | `cool_pw` | Collabora reads it at start | Yes |
-| `database_root_pw` | MariaDB's stored grant only | No |
 | `talk_*` | the talk container reads them at start | Yes, restart both ends |
+
+There is no root or superuser password beside these. `nextadmin` is the
+Postgres superuser, so the database has one account and one secret, which is
+one of the things the move off MariaDB bought.
 
 ## Rotating the database password
 
-MariaDB keeps its own copy in the data directory and does not re-read
-`MARIADB_PASSWORD` after the first start, so changing the vault alone gives you
-a pod whose database refuses every connection. The order is:
+Postgres stores the role's password in the cluster and never re-reads
+`POSTGRES_PASSWORD` after the data directory exists, so changing the vault
+alone gives you a pod whose database refuses every connection. Change it in the
+database first:
 
 ```bash
-# 1. change it in the database first, from inside the pod
-podman exec -it nextcloud-database mariadb -u root -p \
-  -e "ALTER USER 'nextadmin'@'%' IDENTIFIED BY '<new>'; FLUSH PRIVILEGES;"
+# 1. in the cluster, as the superuser it already trusts
+podman exec -it nextcloud-postgres psql -U nextadmin -d nextcloud \
+  -c "ALTER ROLE nextadmin WITH PASSWORD 'new-value'"
 
 # 2. then put the same value in the vault and republish the secret
 ansible-vault edit inventories/production/group_vars/nextcloud/vault.yml
@@ -57,22 +61,17 @@ ansible-playbook -i inventories/production/hosts.ini \
 systemctl --user restart nextcloud
 ```
 
-`database_root_pw` currently does not match the database. Recovering it means
-starting MariaDB with `--skip-grant-tables`, which is a deliberate maintenance
-window, not part of a deploy.
-
 ## If the vault entry is ever lost again
 
-`config.php` is the authoritative copy of what the data expects. Print the two
-values and put them back:
+The podman secret is now the only copy of the database password: `dbpassword`
+is gone from `config.php` and the redis block there is overridden by the
+environment. Read the values back out of the secret and put them in the vault:
 
 ```bash
-podman exec -u www-data nextcloud-backend php -r \
-  '$CONFIG=[]; include "/var/www/html/config/config.php";
-   echo "database_user_pw: ", $CONFIG["dbpassword"] ?? "(now from NC_dbpassword)", "\n",
-        "redis_pw: ", $CONFIG["redis"]["password"] ?? "(now from REDIS_HOST_PASSWORD)", "\n";'
+sudo -u nextcloud XDG_RUNTIME_DIR=/run/user/$(id -u nextcloud) \
+  podman secret inspect nextcloud --showsecret --format '{{.SecretData}}'
 ```
 
-Once the `config-secrets` tag has run, `dbpassword` is gone from `config.php`
-and the podman secret is the only copy on Nextcloud's side. Read it back with
-`podman secret inspect nextcloud --showsecret`.
+If the secret is gone too, the redis password can be anything as long as both
+sides get it, but the database password has to be reset inside Postgres as
+above before Nextcloud can connect again.

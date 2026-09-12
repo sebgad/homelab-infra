@@ -3,7 +3,6 @@ kind: Pod
 metadata:
   annotations:
     io.containers.autoupdate/backend: registry
-    io.containers.autoupdate/database: registry
     io.containers.autoupdate/image-previewer: registry
     io.containers.autoupdate/redis: registry
     io.containers.autoupdate/antivirus: registry
@@ -52,40 +51,6 @@ spec:
       ports:
         - containerPort: 9980
           hostPort: 9980
-    - name: database
-      image: docker.io/library/mariadb:11.4
-      args:
-        - mariadbd
-      env:
-        - name: MARIADB_USER
-          value: nextadmin
-        - name: MARIADB_ROOT_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: {{ NEXTCLOUD_APP_NAME }}
-              key: database_root_pw
-        - name: MARIADB_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: {{ NEXTCLOUD_APP_NAME }}
-              key: database_user_pw
-        - name: MARIADB_DATABASE
-          value: nextcloud
-        - name: TZ
-          value: Europe/Berlin
-      startupProbe:
-        exec:
-          command:
-            - bash
-            - -c
-            - mariadb -u ${MARIADB_USER} -p${MARIADB_PASSWORD} -e "SELECT 1"
-        periodSeconds: 10
-        failureThreshold: 60 # total 60x10s = 600s = 10min to initialize
-      volumeMounts:
-        - mountPath: /docker-entrypoint-initdb.d
-          name: database-entrypoint
-        - mountPath: /var/lib/mysql
-          name: database-lib
     - name: postgres
       # The database Nextcloud is being moved onto. Runs beside mariadb for the
       # length of the migration: occ db:convert-type reads the old one and

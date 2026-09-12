@@ -159,12 +159,17 @@ both sides. If Postgres is too broken for `occ` to boot, edit `dbtype` directly
 in `config.php` on the NFS share - that file is read before any database
 connection is made.
 
-## Cleanup, once it has proven itself
+## Cleanup
 
-Leave MariaDB in the pod for a couple of weeks. Removing it is one commit: drop
-the `database` container and the `database-entrypoint` and `database-lib`
-datasets from the manifest and the group vars, then destroy the ZFS datasets by
-hand. `database_root_pw` disappears with it, since the Postgres user is created
-as a superuser and there is no second account to keep a password for, and
-`occ config:system:delete mysql.utf8mb4` clears the last setting that only ever
-meant something to MariaDB.
+Done on 2026-09-12, in the same evening as the move. The `database` container
+and the two MariaDB mounts are out of the manifest and the group vars, and
+`database_root_pw` is out of the vault, since the Postgres user is a superuser
+and there is no second account to keep a password for.
+
+The ZFS datasets `kubernetes-fast/nextcloud/database/data` and
+`.../database/entrypoint` are deliberately kept. Nothing mounts or serves them,
+but they stay on the NFS server so the backups keep them, and they are the only
+remaining copy of the MariaDB data. Destroying them is a separate, deliberate
+act.
+
+One leftover setting can go whenever: `occ config:system:delete mysql.utf8mb4`.

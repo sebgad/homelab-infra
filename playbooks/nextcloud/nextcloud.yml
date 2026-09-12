@@ -102,14 +102,13 @@
     # podman: the container simply starts without the variable and fails later,
     # in a log line nobody reads until the pod has been flapping for an hour.
     #
-    # database_user_pw and redis_pw are not free to invent. MariaDB stores the
+    # database_user_pw and redis_pw are not free to invent. Postgres stores the
     # password nextadmin was created with, so a fresh value there locks
     # Nextcloud out of its own database. See docs/nextcloud-secrets.md.
     - name: Check the vault carries every secret the manifest asks for
       ansible.builtin.assert:
         that:
           - NEXTCLOUD_PODMAN_SECRETS.cool_pw | default('') | length > 0
-          - NEXTCLOUD_PODMAN_SECRETS.database_root_pw | default('') | length > 0
           - NEXTCLOUD_PODMAN_SECRETS.database_user_pw | default('') | length > 0
           - NEXTCLOUD_PODMAN_SECRETS.redis_pw | default('') | length > 0
           - NEXTCLOUD_PODMAN_SECRETS.talk_turn_secret | default('') | length > 0
@@ -117,10 +116,10 @@
           - NEXTCLOUD_PODMAN_SECRETS.talk_internal_secret | default('') | length > 0
         fail_msg: >-
           NEXTCLOUD_PODMAN_SECRETS is missing a key the manifest asks for:
-          cool_pw, database_root_pw, database_user_pw, redis_pw,
-          talk_turn_secret, talk_signaling_secret, talk_internal_secret.
-          The three talk_ ones can be an `openssl rand -hex 32` each; the
-          database and redis ones have to match what is already deployed.
+          cool_pw, database_user_pw, redis_pw, talk_turn_secret,
+          talk_signaling_secret, talk_internal_secret. The three talk_ ones can
+          be an `openssl rand -hex 32` each; the database and redis ones have to
+          match what is already deployed.
       tags: ['k8s-manifest', 'podman-secrets', 'talk-register', 'config-secrets']
 
     # ============================================================================
