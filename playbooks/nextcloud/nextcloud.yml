@@ -51,6 +51,9 @@
       ansible.builtin.set_fact:
         podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
         podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+      # Every tag that reaches a play on the NFS server, or this runs only on an
+      # untagged full run and the storage roles assert on facts nobody set.
+      tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts']
 
 - name: Create ZFS datasets for Nextcloud
   hosts: nfs_servers  # Target the NFS server hosts
