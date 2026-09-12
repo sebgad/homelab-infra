@@ -9,6 +9,7 @@ metadata:
     io.containers.autoupdate/antivirus: registry
     io.containers.autoupdate/office: registry
     io.containers.autoupdate/webserver: registry
+    io.containers.autoupdate/talk: registry
   labels:
     app: nextcloud
   name: {{ NEXTCLOUD_APP_NAME }}
@@ -144,6 +145,56 @@ spec:
           name: backend-before-starting
         - mountPath: /etc/localtime
           name: etc-localtime
+    - name: talk
+      # Nextcloud's own high performance backend for Talk. One image with four
+      # processes: the spreed signaling server on 8081, janus as the SFU, nats
+      # as the bus between those two, and eturnal as the TURN server. Only the
+      # signaling port and the TURN port are published -- janus and nats bind
+      # localhost, which inside a pod is the pod's own network namespace, so
+      # the bundled defaults (ws://localhost:8188, nats://localhost:4222) need
+      # no configuration here.
+      image: ghcr.io/nextcloud-releases/aio-talk:latest
+      env:
+        - name: NC_DOMAIN
+          value: '{{ domain }}'
+        # Resolved at container start to decide which addresses eturnal accepts
+        # as relay peers. All-in-One passes the container's own name here; this
+        # pod has no internal DNS of its own, so the public name is the answer
+        # that is actually resolvable, and it whitelists the public address.
+        - name: TALK_HOST
+          value: '{{ domain }}'
+        - name: TALK_PORT
+          value: '{{ NEXTCLOUD_TALK_TURN_PORT }}'
+        - name: TURN_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ NEXTCLOUD_APP_NAME }}
+              key: talk_turn_secret
+        - name: SIGNALING_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ NEXTCLOUD_APP_NAME }}
+              key: talk_signaling_secret
+        - name: INTERNAL_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ NEXTCLOUD_APP_NAME }}
+              key: talk_internal_secret
+        - name: TZ
+          value: Europe/Berlin
+      ports:
+        # Plain HTTP, reached only through the host nginx, which terminates TLS
+        # and proxies /standalone-signaling/ to it.
+        - containerPort: 8081
+          hostPort: {{ NEXTCLOUD_TALK_SIGNALING_PORT }}
+        # TURN. Clients reach this directly, so it has to survive the router as
+        # well as the host firewall, on both protocols.
+        - containerPort: {{ NEXTCLOUD_TALK_TURN_PORT }}
+          hostPort: {{ NEXTCLOUD_TALK_TURN_PORT }}
+          protocol: TCP
+        - containerPort: {{ NEXTCLOUD_TALK_TURN_PORT }}
+          hostPort: {{ NEXTCLOUD_TALK_TURN_PORT }}
+          protocol: UDP
   volumes:
     - hostPath:
         path: /etc/localtime

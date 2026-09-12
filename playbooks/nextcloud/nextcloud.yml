@@ -93,6 +93,24 @@
 
   tasks:
     # ============================================================================
+    # Talk secrets
+    # ============================================================================
+    # The talk container refuses to start without all three, and it says so in
+    # a log line nobody reads until the pod has been flapping for an hour. Fail
+    # here instead, where the fix is obvious.
+    - name: Check the vault carries the Talk secrets
+      ansible.builtin.assert:
+        that:
+          - NEXTCLOUD_PODMAN_SECRETS.talk_turn_secret | default('') | length > 0
+          - NEXTCLOUD_PODMAN_SECRETS.talk_signaling_secret | default('') | length > 0
+          - NEXTCLOUD_PODMAN_SECRETS.talk_internal_secret | default('') | length > 0
+        fail_msg: >-
+          NEXTCLOUD_PODMAN_SECRETS needs talk_turn_secret, talk_signaling_secret
+          and talk_internal_secret. Add them to the nextcloud vault of this
+          inventory, each one an `openssl rand -hex 32`.
+      tags: ['k8s-manifest', 'podman-secrets', 'talk-register']
+
+    # ============================================================================
     # store k8s manifest with generated volumes
     # ============================================================================
     - name: Ensure k8s manifest directory exists
@@ -198,6 +216,22 @@
 
   tasks:
   # ============================================================================
+  # Firewall
+  # ============================================================================
+    # TURN is the one port of this pod a client outside the LAN has to reach
+    # directly -- the signaling server is proxied by nginx, but media relaying
+    # is not HTTP and cannot be. The router has to forward the same port.
+    - name: Create ufw allow rules for the Talk TURN port
+      community.general.ufw:
+        rule: allow
+        port: "{{ NEXTCLOUD_TALK_TURN_PORT }}"
+        proto: "{{ item }}"
+      loop:
+        - tcp
+        - udp
+      tags: ['ufw-setup']
+
+  # ============================================================================
   # Start Nextcloud kube service
   # ============================================================================
     - name: Start kube service as podman user
@@ -210,3 +244,73 @@
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['podman-kube-start']
+
+    # ============================================================================
+    # Register the high performance backend with Talk
+    # ============================================================================
+    # occ has no "set" for either of these, only add and delete, and adding the
+    # same server twice leaves two entries behind. So read what is configured,
+    # and only when it differs from this inventory replace it outright.
+    - name: Read the signaling servers Talk is configured with
+      ansible.builtin.command:
+        cmd: >-
+          podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend
+          php occ talk:signaling:list --output json
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      register: nextcloud_talk_signaling_current
+      changed_when: false
+      no_log: true
+      tags: ['talk-register']
+
+    - name: Point Talk at the signaling server
+      ansible.builtin.shell: |
+        podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend \
+          php occ talk:signaling:delete {{ NEXTCLOUD_TALK_SIGNALING_URL | quote }} || true
+        podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend \
+          php occ talk:signaling:add {{ NEXTCLOUD_TALK_SIGNALING_URL | quote }} \
+          {{ NEXTCLOUD_PODMAN_SECRETS.talk_signaling_secret | quote }} --verify
+      # Guarded by the `when` below: if it runs, it changes the configuration.
+      changed_when: true
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      when: >-
+        NEXTCLOUD_TALK_SIGNALING_URL not in nextcloud_talk_signaling_current.stdout
+        or NEXTCLOUD_PODMAN_SECRETS.talk_signaling_secret not in nextcloud_talk_signaling_current.stdout
+      no_log: true
+      tags: ['talk-register']
+
+    - name: Read the TURN servers Talk is configured with
+      ansible.builtin.command:
+        cmd: >-
+          podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend
+          php occ talk:turn:list --output json
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      register: nextcloud_talk_turn_current
+      changed_when: false
+      no_log: true
+      tags: ['talk-register']
+
+    - name: Point Talk at the bundled TURN server
+      ansible.builtin.shell: |
+        podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend \
+          php occ talk:turn:delete turn {{ nextcloud_talk_turn_server | quote }} udp,tcp || true
+        podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend \
+          php occ talk:turn:add turn {{ nextcloud_talk_turn_server | quote }} udp,tcp \
+          --secret={{ NEXTCLOUD_PODMAN_SECRETS.talk_turn_secret | quote }}
+      # Guarded by the `when` below: if it runs, it changes the configuration.
+      changed_when: true
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      vars:
+        nextcloud_talk_turn_server: "{{ NEXTCLOUD_TALK_TURN_DOMAIN }}:{{ NEXTCLOUD_TALK_TURN_PORT }}"
+      when: >-
+        nextcloud_talk_turn_server not in nextcloud_talk_turn_current.stdout
+        or NEXTCLOUD_PODMAN_SECRETS.talk_turn_secret not in nextcloud_talk_turn_current.stdout
+      no_log: true
+      tags: ['talk-register']

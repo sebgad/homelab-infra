@@ -154,6 +154,40 @@ server {
         proxy_set_header Upgrade $http_upgrade;
     }
 
+    # Talk high performance backend
+    #
+    # The signaling server speaks plain HTTP on the port the talk container
+    # publishes; TLS ends here. Clients are told about it as
+    # https://<domain>/standalone-signaling, so the trailing slash on
+    # proxy_pass matters: it strips the prefix before the request reaches the
+    # signaling server, which serves its API at the root.
+
+    # The websocket every participant holds open for the length of a call.
+    # Listed first only for readability -- nginx picks the longest matching
+    # prefix, so this wins over the block below regardless of order.
+    location ^~ /standalone-signaling/spreed {
+        proxy_pass http://127.0.0.1:{{ NEXTCLOUD_TALK_SIGNALING_PORT }}/spreed;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "Upgrade";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # A call outlives the 60s default several times over, and the
+        # connection is idle whenever nobody is speaking.
+        proxy_read_timeout 36000s;
+    }
+
+    location ^~ /standalone-signaling/ {
+        proxy_pass http://127.0.0.1:{{ NEXTCLOUD_TALK_SIGNALING_PORT }}/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
     # Collabora Online Office Suite
 
     # static files
