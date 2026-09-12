@@ -16,6 +16,19 @@ metadata:
 spec:
   restartPolicy: always
   podManagementPolicy: OrderedReady
+  # Resolve this instance's own name to the host rather than to the public
+  # address. Collabora is handed a callback URL built from the public name, and
+  # without this it follows that name out through the router and back in, so
+  # the request arrives at nginx from the WAN address. That address is dynamic
+  # here, which silently broke document editing every time the ISP reconnected:
+  # richdocuments checks the source against wopi_allowlist and rejected it.
+  # Through the host the source is the podman server's own LAN address, which
+  # does not move, and TLS still verifies because nginx serves the same
+  # certificate over that path.
+  hostAliases:
+    - ip: {{ NEXTCLOUD_HOST_GATEWAY_IP }}
+      hostnames:
+        - {{ domain }}
   containers:
     - name: webserver
       image: docker.io/sebgad/nginx-stable-alpine-updated
