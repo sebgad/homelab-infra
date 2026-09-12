@@ -93,22 +93,32 @@
 
   tasks:
     # ============================================================================
-    # Talk secrets
+    # Secrets
     # ============================================================================
-    # The talk container refuses to start without all three, and it says so in
-    # a log line nobody reads until the pod has been flapping for an hour. Fail
-    # here instead, where the fix is obvious.
-    - name: Check the vault carries the Talk secrets
+    # Every key the pod manifest looks up. A missing one is not refused by
+    # podman: the container simply starts without the variable and fails later,
+    # in a log line nobody reads until the pod has been flapping for an hour.
+    #
+    # database_user_pw and redis_pw are not free to invent. MariaDB stores the
+    # password nextadmin was created with, so a fresh value there locks
+    # Nextcloud out of its own database. See docs/nextcloud-secrets.md.
+    - name: Check the vault carries every secret the manifest asks for
       ansible.builtin.assert:
         that:
+          - NEXTCLOUD_PODMAN_SECRETS.cool_pw | default('') | length > 0
+          - NEXTCLOUD_PODMAN_SECRETS.database_root_pw | default('') | length > 0
+          - NEXTCLOUD_PODMAN_SECRETS.database_user_pw | default('') | length > 0
+          - NEXTCLOUD_PODMAN_SECRETS.redis_pw | default('') | length > 0
           - NEXTCLOUD_PODMAN_SECRETS.talk_turn_secret | default('') | length > 0
           - NEXTCLOUD_PODMAN_SECRETS.talk_signaling_secret | default('') | length > 0
           - NEXTCLOUD_PODMAN_SECRETS.talk_internal_secret | default('') | length > 0
         fail_msg: >-
-          NEXTCLOUD_PODMAN_SECRETS needs talk_turn_secret, talk_signaling_secret
-          and talk_internal_secret. Add them to the nextcloud vault of this
-          inventory, each one an `openssl rand -hex 32`.
-      tags: ['k8s-manifest', 'podman-secrets', 'talk-register']
+          NEXTCLOUD_PODMAN_SECRETS is missing a key the manifest asks for:
+          cool_pw, database_root_pw, database_user_pw, redis_pw,
+          talk_turn_secret, talk_signaling_secret, talk_internal_secret.
+          The three talk_ ones can be an `openssl rand -hex 32` each; the
+          database and redis ones have to match what is already deployed.
+      tags: ['k8s-manifest', 'podman-secrets', 'talk-register', 'config-secrets']
 
     # ============================================================================
     # store k8s manifest with generated volumes
@@ -244,6 +254,57 @@
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['podman-kube-start']
+
+    # ============================================================================
+    # Keep the database password in one place
+    # ============================================================================
+    # The copy in config.php is the one that drifted from the vault and took the
+    # site down. The backend container now reads NC_dbpassword from the podman
+    # secret, which Nextcloud prefers over config.php and never writes back, so
+    # the copy in config.php is redundant.
+    #
+    # Redundant, but only once the running container really has that variable -
+    # editing a manifest does not restart a pod. Removing the password from
+    # config.php before that restart would leave Nextcloud with no password at
+    # all, so ask the container rather than the manifest.
+    - name: Check whether the running backend container has NC_dbpassword
+      ansible.builtin.command:
+        cmd: podman exec {{ NEXTCLOUD_APP_NAME }}-backend printenv NC_dbpassword
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      register: nextcloud_backend_nc_dbpassword
+      failed_when: false
+      changed_when: false
+      no_log: true
+      tags: ['config-secrets']
+
+    - name: Check whether config.php still carries its own copy
+      ansible.builtin.command:
+        cmd: >-
+          podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend
+          grep -c "'dbpassword'" /var/www/html/config/config.php
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      register: nextcloud_config_dbpassword
+      failed_when: false
+      changed_when: false
+      tags: ['config-secrets']
+
+    - name: Drop the second copy of the database password from config.php
+      ansible.builtin.command:
+        cmd: >-
+          podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend
+          php occ config:system:delete dbpassword
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      when:
+        - nextcloud_backend_nc_dbpassword.rc == 0
+        - nextcloud_config_dbpassword.stdout | default('0') | int > 0
+      changed_when: true
+      tags: ['config-secrets']
 
     # ============================================================================
     # Register the high performance backend with Talk

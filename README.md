@@ -135,6 +135,7 @@ it is stored only inside the homelab it describes — is
 | [podman-pod-network-monitoring.md](docs/podman-pod-network-monitoring.md) | per-pod network counters |
 | [dvd-ripping.md](docs/dvd-ripping.md) | ripping TV DVDs into the Jellyfin library, and checking a disc against it |
 | [spotify-relay.md](docs/spotify-relay.md) | the Spotify Connect endpoint on a Raspberry Pi, from flashing the card |
+| [nextcloud-secrets.md](docs/nextcloud-secrets.md) | which Nextcloud password lives where, and which ones can be rotated |
 
 ## Requirements
 

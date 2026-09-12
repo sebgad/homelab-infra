@@ -130,6 +130,31 @@ spec:
           value: 1024M
         - name: TZ
           value: Europe/Berlin
+        # Nextcloud reads every NC_-prefixed variable as a system config value
+        # and consults it before config.php. Those values live in a separate
+        # cache that is never serialised back, so unlike anything written into
+        # config.php this cannot drift from the secret it came from. The
+        # password therefore exists once, here. php-fpm passes the container
+        # environment through to the workers (clear_env = no in the image's
+        # docker.conf), which is what makes this work at all.
+        - name: NC_dbpassword
+          valueFrom:
+            secretKeyRef:
+              name: {{ NEXTCLOUD_APP_NAME }}
+              key: database_user_pw
+        # Redis is a nested value, which NC_ cannot express - it only carries
+        # flat strings. The image ships config/redis.config.php, which builds
+        # the block from these two whenever REDIS_HOST is set, and every
+        # *.config.php is read after config.php and wins over it. So the secret
+        # is still the only value that decides, even though Nextcloud may keep
+        # an inert copy of the old one in config.php.
+        - name: REDIS_HOST
+          value: localhost
+        - name: REDIS_HOST_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ NEXTCLOUD_APP_NAME }}
+              key: redis_pw
       volumeMounts:
         - mountPath: /var/www/html
           name: backend-html
