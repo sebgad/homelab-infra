@@ -10,6 +10,7 @@ metadata:
     io.containers.autoupdate/office: registry
     io.containers.autoupdate/webserver: registry
     io.containers.autoupdate/talk: registry
+    io.containers.autoupdate/postgres: registry
   labels:
     app: nextcloud
   name: {{ NEXTCLOUD_APP_NAME }}
@@ -85,6 +86,46 @@ spec:
           name: database-entrypoint
         - mountPath: /var/lib/mysql
           name: database-lib
+    - name: postgres
+      # The database Nextcloud is being moved onto. Runs beside mariadb for the
+      # length of the migration: occ db:convert-type reads the old one and
+      # writes this one, and the old dataset stays untouched as the way back.
+      #
+      # Pinned to a major on purpose. Postgres cannot read a data directory
+      # written by a newer major, so an unattended jump would leave the
+      # container crash-looping; moving majors means pg_upgrade, deliberately.
+      # 18 is the newest this Nextcloud accepts (settings' SupportedDatabase
+      # check allows 14 to 18).
+      image: docker.io/library/postgres:18
+      env:
+        - name: POSTGRES_DB
+          value: nextcloud
+        - name: POSTGRES_USER
+          value: nextadmin
+        # The same key the backend reads as NC_dbpassword, so the conversion
+        # target and the application cannot disagree. POSTGRES_USER is created
+        # as a superuser, so unlike mariadb there is no second root password to
+        # keep in step - and no second way for it to go stale.
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ NEXTCLOUD_APP_NAME }}
+              key: database_user_pw
+        - name: TZ
+          value: Europe/Berlin
+      startupProbe:
+        exec:
+          command:
+            - pg_isready
+            - -U
+            - nextadmin
+            - -d
+            - nextcloud
+        periodSeconds: 10
+        failureThreshold: 60 # 10 minutes, the same budget mariadb gets
+      volumeMounts:
+        - mountPath: /var/lib/postgresql
+          name: postgres-data
     - name: antivirus
       image: docker.io/clamav/clamav
       env:
