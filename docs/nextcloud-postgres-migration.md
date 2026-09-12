@@ -65,57 +65,98 @@ a partial target, recoverable only by starting again with `--clear-schema`.
 
 ## The window
 
+Two things in the command do not work as documented, both found the hard way on
+2026-09-12. Neither loses data, but the procedure below is the one that works.
+
+**Do not pass `--all-apps`.** It builds the schema from every app folder on
+disk, including disabled ones, and the disabled LDAP app never registers its
+container bindings, so the command dies on `Could not resolve
+OCA\User_LDAP\ILDAPWrapper`. Without the flag it takes the enabled apps
+instead and prints the tables it will skip, which is worth reading before
+confirming. Here that was the antivirus scan cache of a disabled app plus the
+orphans of apps that are no longer installed.
+
 ```bash
 podman exec -u www-data nextcloud-backend php occ maintenance:mode --on
 
 screen -S nc-convert
 podman exec -it -u www-data nextcloud-backend sh -c \
-  'php occ db:convert-type --all-apps --clear-schema --chunk-size=10000 \
+  'php occ db:convert-type --clear-schema --chunk-size=10000 \
      --port=5432 --password="$NC_dbpassword" pgsql nextadmin localhost nextcloud'
 ```
 
 The password comes from the variable the container already holds, so it never
 reaches a shell history on the host, and the conversion target is by
-construction the same value the application uses. The five minute cron entry
-needs no attention: `cron.php` exits immediately while maintenance mode is on.
+construction the same value the application uses. The confirmation defaults to
+no, so answer `y` rather than pressing return. The five minute cron entry needs
+no attention: `cron.php` exits immediately while maintenance mode is on.
 
-## After
+**It ends in an error, after copying everything.** The last step resets the
+Postgres sequences by finding each one's owning column through a default
+expression in the catalog. One sequence, `oc_jobs_id_seq`, is a leftover of an
+old migration that no column uses, the lookup returns nothing, and the command
+builds `SELECT MAX() FROM )` and throws. The copy is complete at that point;
+what does not happen is the sequence reset and the write of the new connection
+into `config.php`. Do both by hand.
 
-The converter writes the new connection into `config.php`, including a fresh
-copy of the password. Let the playbook take that copy back out, then let the
-schema tools run once more against Postgres:
+Reset the sequences with generated statements rather than typed ones, and avoid
+a `DO` block: its dollar quoting does not survive a paste over a terminal.
 
 ```bash
-ansible-playbook -i inventories/production/hosts.ini \
-  playbooks/nextcloud/nextcloud.yml \
-  --tags podman-user-setup,config-secrets --ask-vault-password
+podman exec nextcloud-postgres psql -U nextadmin -d nextcloud -tA -c "SELECT format('SELECT setval(%L, GREATEST(COALESCE((SELECT MAX(%I) FROM %I),0),1), (SELECT COALESCE(MAX(%I),0) FROM %I) > 0);', s.relname, a.attname, t.relname, a.attname, t.relname) FROM pg_class s JOIN pg_depend d ON d.objid=s.oid AND d.deptype='a' JOIN pg_class t ON t.oid=d.refobjid JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=d.refobjsubid WHERE s.relkind='S'" > /tmp/setval.sql
 
+podman exec -i nextcloud-postgres psql -U nextadmin -d nextcloud < /tmp/setval.sql
+```
+
+One of those 171 statements fails, on that same leftover sequence: it is a
+32-bit sequence while the jobs table holds snowflake ids generated in PHP. It
+is attached to nothing, so the error is cosmetic. `ALTER SEQUENCE
+oc_jobs_id_seq AS bigint;` silences it for good.
+
+## Verify before switching
+
+Compare row counts table by table. Everything should match except four, all
+explained: `oc_migrations` is skipped deliberately because the target filled it
+by running the migrations, `oc_job_runs` and `oc_login_address` drift because
+they are written while the copy runs, and `oc_mounts` is the user mount cache,
+which Nextcloud rebuilds by itself.
+
+## The switch
+
+Only `dbtype` changes. The host name in the config is the pod's own name, which
+resolves to Postgres just as well as it did to MariaDB, and the database name
+and user are identical on both sides.
+
+```bash
+podman exec -u www-data nextcloud-backend php occ config:system:set dbtype --value=pgsql
 podman exec -u www-data nextcloud-backend php occ db:add-missing-primary-keys
 podman exec -u www-data nextcloud-backend php occ db:add-missing-indices
 podman exec -u www-data nextcloud-backend php occ maintenance:mode --off
 podman exec -u www-data nextcloud-backend php occ status
-podman exec -u www-data nextcloud-backend php occ setupchecks
+podman exec -u www-data nextcloud-backend php occ files:scan --all --shallow
 ```
+
+The password needs no step of its own: it lives in the environment, not in
+`config.php`, and the same value works for both engines. The shallow scan sets
+up each user's filesystem, which is what refills the mount cache; the remaining
+entries appear as users log in.
 
 `notify_push` is enabled but its push binary is not running anywhere; if it is
 ever started it reads `config.php` and follows the move on its own.
 
 ## Rollback
 
-Nothing has written to MariaDB, so going back is a config edit:
+Nothing wrote to MariaDB during the move, so going back is the same single
+setting, in reverse:
 
 ```bash
 podman exec -u www-data nextcloud-backend php occ config:system:set dbtype --value=mysql
-podman exec -u www-data nextcloud-backend php occ config:system:set dbhost --value=nextcloud
-podman exec -u www-data nextcloud-backend php occ config:system:set dbname --value=nextcloud
-podman exec -u www-data nextcloud-backend php occ config:system:set dbuser --value=nextadmin
-podman exec -u www-data nextcloud-backend php occ maintenance:mode --off
 ```
 
-Those are the values in use today, `nextcloud` being the pod's own name. The
-password needs no change: it is the same secret on both sides. If Postgres
-is too broken for `occ` to boot at all, edit those four keys directly in
-`config.php` on the NFS share instead - it is read before any database
+It loses whatever was written to Postgres after the switch, which is the price
+of going back at all. The password needs no change: it is the same secret on
+both sides. If Postgres is too broken for `occ` to boot, edit `dbtype` directly
+in `config.php` on the NFS share - that file is read before any database
 connection is made.
 
 ## Cleanup, once it has proven itself
