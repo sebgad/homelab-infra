@@ -82,6 +82,22 @@ librespot_disable_wifi: false
 librespot_allow_reboot: true
 
 # ============================================================================
+# Wi-Fi
+# ============================================================================
+# Only read when the endpoint is actually on wireless; a host on ethernet
+# skips all of it.
+#
+# Power saving parks the radio between beacons and catches up in bursts. The
+# bandwidth is still there - what is gone is the latency floor, in spikes of
+# hundreds of milliseconds. librespot's ALSA buffer is 500 ms, so a bad enough
+# spike empties it: the PCM hits its stop threshold, snd_pcm_recover restarts
+# it, and the discontinuity that lands at the DAC is an audible click. That is
+# a trade worth making on a battery device and pointless on a mains-powered
+# appliance, so this defaults to off.
+librespot_wifi_power_save: false
+librespot_wifi_interface: wlan0
+
+# ============================================================================
 # Packaging
 # ============================================================================
 librespot_apt_key_url: https://dtcooper.github.io/raspotify/key.asc

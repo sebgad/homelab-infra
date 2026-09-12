@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# /etc/NetworkManager/conf.d/wifi-powersave.conf
+#
+# Managed by roles/audio/librespot. Edits here are overwritten on the next run;
+# set librespot_wifi_power_save in group_vars instead.
+#
+# NetworkManager.conf(5) wifi.powersave: 0 uses the global default, 1 leaves
+# whatever the kernel already had alone, 2 disables, 3 enables. Read only when
+# a connection is activated - the role also sets the running link with `iw`,
+# because re-activating the interface would cut the SSH session it arrived on.
+[connection]
+wifi.powersave = 2

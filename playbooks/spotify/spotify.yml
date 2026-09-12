@@ -23,9 +23,9 @@
     # stopping for.
     - name: Check the architecture is one raspotify ships for
       ansible.builtin.assert:
-        that: ansible_architecture in ['aarch64', 'armv7l', 'x86_64', 'riscv64']
+        that: ansible_facts['architecture'] in ['aarch64', 'armv7l', 'x86_64', 'riscv64']
         fail_msg: >-
-          raspotify has no build for {{ ansible_architecture }}. On a Pi this
+          raspotify has no build for {{ ansible_facts['architecture'] }}. On a Pi this
           means a 32-bit ARMv6 image on old hardware; reinstall with
           scripts/rpi-install-lite.sh.
       tags: ['always']
@@ -59,6 +59,11 @@
         librespot_disable_bluetooth: "{{ spotify_disable_bluetooth | default(false) }}"
         librespot_disable_wifi: "{{ spotify_disable_wifi | default(false) }}"
         librespot_allow_reboot: "{{ spotify_allow_reboot | default(true) }}"
+
+        # Wi-Fi. The radio's power saving is what turns a congested band into
+        # an audible click, so it is off unless a host asks for it back.
+        librespot_wifi_power_save: "{{ spotify_wifi_power_save | default(false) }}"
+        librespot_wifi_interface: "{{ spotify_wifi_interface | default('wlan0') }}"
 
   post_tasks:
     - name: Check that the service is running

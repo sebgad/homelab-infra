@@ -18,6 +18,15 @@
       layout - reboot this host when convenient.
   when: not (librespot_allow_reboot | bool)
 
+# reload, not restart: this host may be reachable only over the very link
+# NetworkManager is managing. A reload re-reads conf.d without touching an
+# active connection - which is why the role also sets the running link with
+# `iw` rather than waiting for a re-activation that may never come.
+- name: reload NetworkManager
+  ansible.builtin.systemd:
+    name: NetworkManager
+    state: reloaded
+
 - name: restart raspotify
   ansible.builtin.systemd:
     name: raspotify

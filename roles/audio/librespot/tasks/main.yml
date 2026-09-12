@@ -87,6 +87,62 @@
   tags: ['boot-config']
 
 # ============================================================================
+# Wi-Fi power saving
+# ============================================================================
+# See defaults/main.yml for why this is off by default: the radio's sleep
+# bursts are what empties librespot's ALSA buffer, and an emptied buffer is a
+# click at the DAC.
+#
+# Two steps, and neither is redundant. The drop-in is what survives a
+# reconnect, but NetworkManager only reads it when a connection is activated -
+# and re-activating wlan0 would cut the SSH session this role is running over
+# on a wireless host. So `iw` settles the link that is already up, and the
+# drop-in settles every one after it.
+- name: Manage Wi-Fi power saving
+  when:
+    - not (librespot_wifi_power_save | bool)
+    - librespot_wifi_interface in ansible_facts['interfaces']
+  tags: ['wifi']
+  block:
+    - name: Install iw
+      ansible.builtin.apt:
+        name: iw
+        state: present
+        update_cache: yes
+        cache_valid_time: 3600
+
+    # The drop-in is NetworkManager's to read; a host wired up some other way
+    # still gets the `iw` call below.
+    - name: Look for NetworkManager
+      ansible.builtin.stat:
+        path: /etc/NetworkManager
+      register: librespot_nm
+
+    # A template rather than copy+content: `ansible_managed` is injected by the
+    # template module and is undefined anywhere else.
+    - name: Turn Wi-Fi power saving off for every future connection
+      ansible.builtin.template:
+        src: wifi-powersave.conf.j2
+        dest: /etc/NetworkManager/conf.d/wifi-powersave.conf
+        owner: root
+        group: root
+        mode: '0644'
+      when: librespot_nm.stat.exists
+      notify: reload NetworkManager
+
+    - name: Read the power saving state of the running link
+      ansible.builtin.command: "iw dev {{ librespot_wifi_interface }} get power_save"
+      register: librespot_wifi_power_save_state
+      changed_when: false
+      failed_when: false
+
+    # Nothing to restart: this takes effect on the link immediately, without
+    # dropping it.
+    - name: Turn Wi-Fi power saving off on the running link
+      ansible.builtin.command: "iw dev {{ librespot_wifi_interface }} set power_save off"
+      when: "'Power save: on' in (librespot_wifi_power_save_state.stdout | default(''))"
+
+# ============================================================================
 # Raspotify (librespot)
 # ============================================================================
 - name: Install the raspotify signing key

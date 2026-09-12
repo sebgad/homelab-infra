@@ -26,9 +26,30 @@ Two things to know before using it:
    endpoint plays fine once selected but never appears to be selected.
 3. Renders `/etc/raspotify/conf` from the `librespot_*` variables and restarts
    the service.
+4. Turns Wi-Fi power saving off on a wireless host, unless
+   `librespot_wifi_power_save` asks for it back — see below.
 
 When `librespot_alsa_device` is unset the role prints the playback devices the
 host offers, which is how you find the value to set.
+
+## Wi-Fi power saving
+
+Off by default, and not a power-consumption preference: the radio parks itself
+between beacons and catches up in bursts, which leaves the bandwidth intact and
+the latency floor gone, in spikes of hundreds of milliseconds. librespot's ALSA
+buffer is 500 ms, so a bad enough spike empties it — the PCM hits its stop
+threshold, `snd_pcm_recover` restarts it, and the discontinuity that reaches the
+DAC is an audible click.
+
+It is applied twice on purpose. A drop-in at
+`/etc/NetworkManager/conf.d/wifi-powersave.conf` covers every connection from
+the next activation onward; `iw dev wlan0 set power_save off` covers the link
+that is already up, because NetworkManager only reads that drop-in when a
+connection is activated and re-activating the interface would cut the SSH
+session the role is running over.
+
+Nothing here runs on a host with no `librespot_wifi_interface`, so an endpoint
+on ethernet skips it entirely.
 
 ## Variables
 
@@ -45,6 +66,7 @@ All in [defaults/main.yml](defaults/main.yml). The ones that matter:
 | `librespot_dtoverlay` | `""` | `hifiberry-dac` for a PCM5102 board |
 | `librespot_disable_onboard_audio` | `false` | switches off the 3.5 mm jack |
 | `librespot_disable_audio_cache` | `true` | SD-card wear, for no gain on a LAN |
+| `librespot_wifi_power_save` | `false` | the radio's sleep bursts are an audible click |
 | `librespot_extra_env` | `{}` | any other `LIBRESPOT_*` variable |
 
 Boolean librespot options are flags: present means true, absent means false.
@@ -57,6 +79,7 @@ than setting them to a value.
 |---|---|
 | `boot-config` | `config.txt`, the DAC overlay, the reboot |
 | `librespot` | repository, package, `/etc/raspotify/conf`, service |
+| `wifi` | Wi-Fi power saving, on the running link and for later ones |
 
 ## Verifying
 
@@ -65,4 +88,13 @@ systemctl status raspotify
 journalctl -u raspotify -f
 aplay -L                       # device strings
 speaker-test -D <device> -c 2  # is the DAC wired up at all
+iw dev wlan0 get power_save    # should say off on a wireless host
 ```
+
+Clicks during playback are worth chasing in the journal before anything else:
+
+```bash
+journalctl -u raspotify | grep -c "underrun occurred"
+```
+
+Each one is the buffer having run dry, and each one is audible.

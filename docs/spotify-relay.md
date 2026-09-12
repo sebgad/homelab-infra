@@ -39,7 +39,10 @@ the box otherwise idles. Two things do matter:
 | **USB DAC** | Also fine, and shares the USB 2.0 bus with the NIC — nowhere near saturating it. Needs no overlay |
 
 **Prefer wired ethernet.** 2.4 GHz-only WLAN carries 320 kbps easily, but it is
-what will cause dropouts in a congested building.
+what will cause dropouts in a congested building. On wireless, the playbook also
+turns the radio's power saving off (`spotify_wifi_power_save`) — see
+[the role's note](../roles/audio/librespot/README.md#wi-fi-power-saving) for why
+that is an audio setting and not a power one.
 
 ## 1. Write the card
 
@@ -147,8 +150,8 @@ node. Leave `spotify_alsa_device` unset for the first run: the playbook prints
 the devices the Pi offers, and you fill it in and run again.
 
 Tags: `boot-config` for `config.txt` and the overlay, `librespot` for the
-package and its configuration, `base` for unattended-upgrades, `verify` for the
-final status check.
+package and its configuration, `wifi` for the radio's power saving, `base` for
+unattended-upgrades, `verify` for the final status check.
 
 ## Verifying
 
@@ -181,6 +184,43 @@ Playback that stutters on WLAN is the radio, not the Pi — move it to ethernet
 before changing anything else. Crackling on an I²S DAC is usually the mixer:
 `spotify_mixer_type: softvol` (the default) keeps the full range in software,
 which is what a board with no hardware mixer wants.
+
+## Clicks during playback
+
+Start in the journal, not in the config:
+
+```bash
+journalctl -u raspotify | grep -B4 "underrun occurred"
+```
+
+An underrun is the ALSA buffer having run dry. The PCM stops at its stop
+threshold, `snd_pcm_recover` refills and restarts it, and the DAC gets a
+discontinuity in its sample stream — one audible click per event. The line
+above shows what librespot was doing at the time, which is usually the answer.
+
+| What the journal shows | Where to look |
+|---|---|
+| Underruns landing on `Loading <track>` lines | the network — a fresh fetch and decode at every track change |
+| `Throughput N kbps lower than minimum` nearby | the link, again; check `iw dev wlan0 link` for signal versus `get power_save` for latency |
+| Underruns spread through a track, no pattern | not the network; check the USB path below |
+| No underruns at all, but audible clicks | not ALSA — suspect the USB controller, the DAC's own clock, or interference |
+
+A strong signal with collapsed throughput means latency, not bandwidth: that is
+power saving, and `spotify_wifi_power_save: false` (the default) is what turns
+it off.
+
+Clicks with **no** underrun logged are a different fault and the journal will
+not show them. On a Pi the usual cause is the `dwc_otg` USB controller running
+out of headroom for isochronous transfers — `snd_usb_audio`'s `lowlatency=Y`
+default queues fewer URBs than that controller reliably survives. Check with:
+
+```bash
+cat /sys/module/snd_usb_audio/parameters/lowlatency
+```
+
+`snd_usb_audio.lowlatency=0` in `cmdline.txt` restores the deeper queue. The
+onboard 3.5 mm jack and a bus-powered DAC sharing the Pi's supply are the other
+two candidates; `vcgencmd get_throttled` should read `0x0`.
 
 ## Shutting it down from Home Assistant
 
