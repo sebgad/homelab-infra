@@ -21,9 +21,11 @@ This role handles the setup and configuration of a user for running Podman conta
 These facts are set during role execution and can be used in subsequent tasks:
 
 - `podman_user_uid`: The actual UID of the configured user (retrieved from /etc/passwd)
-- `next_subuid_start_final`: The raw next available subuid value (as string, from /etc/subuid)
-- `podman_subuid_start_final`: The starting subuid range (auto-detected from /etc/subuid, as integer)
-- `podman_subuid_end_final`: The ending subuid range (calculated based on start + count)
+- `podman_subuid_start`: The starting subuid range (auto-detected from /etc/subuid, as integer)
+- `podman_subuid_end`: The ending subuid range (calculated based on start + count)
+
+These are the names `roles/storage/zfs-nfs` and `roles/storage/nfs` assert on, so
+a playbook that hands them to the NFS server should pass them through unrenamed.
 
 ## Tags
 
@@ -47,7 +49,7 @@ After the role executes, you can use the returned facts:
   debug:
     msg: |
       User UID: {{ podman_user_uid }}
-      Subuid range: {{ podman_subuid_start_final }}-{{ podman_subuid_end_final }}
+      Subuid range: {{ podman_subuid_start }}-{{ podman_subuid_end }}
 ```
 
 ## Notes

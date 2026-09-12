@@ -17,12 +17,6 @@
 
       tags: ['podman-user-setup']
 
-    - name: Store podman UID mapping as reusable facts
-      ansible.builtin.set_fact:
-        podman_user_id: "{{ podman_user_uid_final }}"
-        podman_start_subid: "{{ podman_subuid_start_final }}"
-      tags: ['podman-user-setup']
-
     # ================================================================
     # Create k8s manifest directrory and set permissions for podman user
     # ================================================================
@@ -33,7 +27,7 @@
         mode: '0755'
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['k8s-manifest']
 
     - name: Create storage directory for NFS mounts
@@ -43,17 +37,20 @@
         mode: '0755'
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['k8s-manifest']
 
 - name: Propagate podman user facts to NFS servers
   hosts: nfs_servers
   gather_facts: no
   tasks:
+    # roles/podman/user sets these two on the podman server. The storage roles
+    # below run on the NFS server and assert them by exactly these names, so
+    # carry them across rather than renaming them in flight.
     - name: Set podman user facts from podman_servers
       ansible.builtin.set_fact:
-        podman_user_id: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid_final }}"
-        podman_start_subid: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start_final }}"
+        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
 
 - name: Create ZFS datasets for Nextcloud
   hosts: nfs_servers  # Target the NFS server hosts
@@ -84,8 +81,8 @@
       ansible.builtin.copy:
         src: templates/webserver/nginx.conf
         dest: "/{{ NEXTCLOUD_DATASETS.webserver.zfs.dataset }}/nginx.conf"
-        owner: "{{ podman_start_subid + 82 }}"
-        group: "{{ podman_start_subid + 82 }}"
+        owner: "{{ podman_subuid_start | int + 82 }}"
+        group: "{{ podman_subuid_start | int + 82 }}"
         mode: '0644'
       become: yes
 
@@ -105,13 +102,13 @@
         mode: '0744'
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['k8s-manifest']
 
     - name: Generate Kubernetes deployment manifest from template
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       ansible.builtin.template:
         src: templates/k8s/deployment.yml.j2
         dest: "{{ NEXTCLOUD_K8S_MANIFEST_PATH }}"
@@ -131,7 +128,7 @@
         tasks_from: main
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       vars:
         podman_secret_name: "{{ NEXTCLOUD_APP_NAME }}"
         podman_secret_data: "{{ NEXTCLOUD_PODMAN_SECRETS }}"
@@ -148,7 +145,7 @@
         tasks_from: main
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       vars:
         kube_manifest_file: "{{ NEXTCLOUD_K8S_MANIFEST_PATH }}"
         kube_unit_path: "{{ NEXTCLOUD_USER_HOME }}/.config/containers/systemd/{{ NEXTCLOUD_APP_NAME }}.kube"
@@ -166,7 +163,7 @@
         scope: user
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['podman-kube-unit']
 
 
@@ -211,5 +208,5 @@
         scope: user
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid_final }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['podman-kube-start']

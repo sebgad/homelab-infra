@@ -3,7 +3,7 @@
 
 # Podman rootless UID mapping
 # These should match the output facts from the podman-user-setup role:
-#   podman_user_uid and podman_subuid_start_final
+#   podman_user_uid and podman_subuid_start
 
 
 # Mount options used when a dataset does not set nfs.options itself.
