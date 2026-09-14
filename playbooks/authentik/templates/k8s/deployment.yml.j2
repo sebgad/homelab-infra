@@ -15,8 +15,8 @@ spec:
     - name: authentik_ldap
       image: ghcr.io/goauthentik/ldap:{{ authentik_revision }}
       ports:
-        - containerPort: 3389
-          hostPort: {{ authentik_upstream_ldap_port }}
+        # LDAPS only. Plain LDAP (3389) stays unpublished so a misconfigured
+        # client cannot send passwords across the LAN in cleartext.
         - containerPort: 6636
           hostPort: {{ authentik_upstream_ldap_port_ssl }}
       env:

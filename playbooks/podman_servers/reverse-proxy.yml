@@ -12,11 +12,13 @@
       community.general.ufw:
         direction: incoming
         policy: deny
+      tags: ['ufw']
 
     - name: Set UFW default outgoing policy to allow
       community.general.ufw:
         direction: outgoing
         policy: allow
+      tags: ['ufw']
 
     - name: Configure UFW firewall rules for SSH, HTTP, HTTPS
       community.general.ufw:
@@ -34,8 +36,22 @@
         - { port: "21116", protocol: "udp" }    # Rustdesk
         - { port: "21116", protocol: "tcp" }    # Rustdesk TCP
         - { port: "21117", protocol: "tcp" }    # Rustdesk
-        - { port: "389", protocol: "tcp" }     # Authentik LDAP
         - { port: "636", protocol: "tcp" }     # Authentik LDAPS
+      tags: ['ufw']
+
+    # Plain LDAP is no longer published (LDAPS only). Removing a port from the
+    # list above does not remove its rule from the host, so delete it
+    # explicitly -- both the protocol-less form it was originally added with
+    # and the tcp form this playbook used to add.
+    - name: Remove UFW rules for unencrypted Authentik LDAP
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ LAN_SUBNET }}"
+        to_port: "389"
+        proto: "{{ item }}"
+        delete: true
+      loop: ['any', 'tcp']
+      tags: ['ufw']
 
     - name: Configure UFW firewall rules for SSH, HTTP, HTTPS
       community.general.ufw:
@@ -44,10 +60,12 @@
         proto: "{{ item.protocol }}"
       loop:
         - { port: "443", protocol: "tcp" }     # HTTPS
+      tags: ['ufw']
 
     - name: Enable UFW
       community.general.ufw:
         state: enabled
+      tags: ['ufw']
 
     # ============================================================================
     # Nginx Configuration
