@@ -17,6 +17,10 @@ spec:
         value: Europe/Berlin
       - name: GF_SERVER_ROOT_URL
         value: https://{{ monitoring_grafana_url }}
+      # Grafana only sees plain HTTP from nginx, so without this its session
+      # and oauth_state/redirectTo cookies go out without the Secure flag.
+      - name: GF_SECURITY_COOKIE_SECURE
+        value: "true"
       - name: GF_SECURITY_ADMIN_PASSWORD
         valueFrom:
           secretKeyRef:
