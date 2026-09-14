@@ -77,8 +77,19 @@ server {
     add_header X-Permitted-Cross-Domain-Policies "none"              always;
     add_header X-Robots-Tag                      "noindex, nofollow" always;
 
-    # Remove X-Powered-By, which is an information leak
-    fastcgi_hide_header X-Powered-By;
+    # Nextcloud's PHP and the pod's own nginx send some of these too, so every
+    # response carried them twice. Drop the upstream copies and let the ones
+    # above be the only ones. proxy_hide_header is inherited by every location
+    # below, as long as none of them sets a proxy_hide_header of its own.
+    proxy_hide_header Referrer-Policy;
+    proxy_hide_header X-Content-Type-Options;
+    proxy_hide_header X-Frame-Options;
+    proxy_hide_header X-Permitted-Cross-Domain-Policies;
+    proxy_hide_header X-Robots-Tag;
+
+    # Remove X-Powered-By, which is an information leak. This host proxies
+    # rather than speaking FastCGI, so it has to be proxy_hide_header.
+    proxy_hide_header X-Powered-By;
 
     # Set .mjs and .wasm MIME types
     # Either include it in the default mime.types list
@@ -103,10 +114,25 @@ server {
     index index.php index.html /index.php$request_uri;
 
     # Rule borrowed from `.htaccess` to handle Microsoft DAV clients
+    #
+    # Everyone else is proxied to the pod explicitly. Without a proxy_pass here
+    # the `index` directive above runs on this host, finds nginx's default
+    # index.html and rewrites the request to /index.html -- which the pod
+    # answers with Nextcloud's static JS-redirect stub instead of letting PHP
+    # 302 to /login. That stub carries no Content-Security-Policy, so scanners
+    # like the Mozilla Observatory (which start at / and only follow real
+    # redirects) report the site as having none.
     location = / {
         if ( $http_user_agent ~ ^DavClnt ) {
             return 302 /remote.php/webdav/$is_args$args;
         }
+
+        proxy_pass http://nextcloud-upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 
     location = /robots.txt {
