@@ -65,6 +65,14 @@ spec:
         value: https://authentik.{{ DNS_ZONE.external.name }}/application/o/homeassistant-grafana/end-session/
       - name: GF_AUTH_OAUTH_AUTO_LOGIN
         value: "true"
+      # Auto login only redirects; /login?disableAutoLogin=true still showed
+      # the local username/password form, bypassing authentik and its MFA.
+      - name: GF_AUTH_DISABLE_LOGIN_FORM
+        value: "true"
+      # The API accepted the local admin password via HTTP basic auth too.
+      # Service account tokens (Bearer) keep working.
+      - name: GF_AUTH_BASIC_ENABLED
+        value: "false"
       - name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH
         value: "contains(groups[*], 'Grafana Admins') && 'Admin' || contains(groups[*], 'Grafana Editors') && 'Editor' || 'Viewer'"
 {% endif %}
