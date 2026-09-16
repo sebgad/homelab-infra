@@ -107,7 +107,27 @@
         nginx_ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
         nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
         client_max_body_size: "10M"
-        content_security_policy: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: 'self'; upgrade-insecure-requests"
+        # Paperless' Django templates carry inline <script> blocks it cannot
+        # nonce itself (the browser warning on index, window.DJANGO_MESSAGES,
+        # and the one on the login page that auto-submits the authentik form).
+        # Hashes will not hold: the messages block is rendered per request and
+        # every upgrade of the templates moves them. So nginx stamps
+        # $request_id onto every <script tag with sub_filter below and the
+        # policy allows exactly that nonce, which lets script-src drop
+        # 'unsafe-inline'. The Angular bundle never builds a <script> element
+        # at runtime and the templates carry no on*= handlers, so nothing else
+        # needs it.
+        #
+        # style-src keeps 'unsafe-inline': Angular injects component styles as
+        # <style> elements from JS, which sub_filter never sees. That is not
+        # what the Observatory grades.
+        #
+        # object-src 'none' is new and safe - neither the templates nor the
+        # frontend use <object> or <embed>. form-action is deliberately left
+        # out: the login page posts to /accounts/oidc/authentik/login/, which
+        # redirects to authentik, and Chrome applies form-action across that
+        # redirect - 'self' would break SSO login.
+        content_security_policy: "default-src 'self'; script-src 'self' 'nonce-$request_id'; style-src 'self' 'unsafe-inline'; img-src data: 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; upgrade-insecure-requests"
         # /api/documents/<pk>/ai_suggestions/ blocks on the LLM: one call to
         # classify, a second to localize the result. Two calls do not fit into
         # nginx's default 60s read timeout, and the browser gets a 504 while the
@@ -115,9 +135,24 @@
         # paperless_ai_llm_request_timeout so paperless reports its own timeout
         # error first instead of an HTML error page.
         extra_params:
+          - "sub_filter '<script' '<script nonce=\"$request_id\"'"
+          - "sub_filter_once off"
+          # Paperless has no setting for SESSION_COOKIE_SECURE/CSRF_COOKIE_SECURE
+          # (checked in 3.1.3), and Django will not set the flag on its own even
+          # with SECURE_PROXY_SSL_HEADER, so nginx adds it on the way out. Only
+          # secure: csrftoken must stay readable by the frontend, which sends it
+          # back as the X-CSRFToken header, so no httponly here.
+          - "proxy_cookie_flags ~ secure"
           - "proxy_connect_timeout 10s"
           - "proxy_send_timeout {{ (paperless_ai_llm_request_timeout | default(180) | int * 2) + 60 }}s"
           - "proxy_read_timeout {{ (paperless_ai_llm_request_timeout | default(180) | int * 2) + 60 }}s"
+        custom_headers:
+          # sub_filter cannot rewrite a compressed body, and paperless does
+          # brotli its HTML, so without this the nonce would silently go
+          # missing and every page would stop running its inline scripts.
+          # nginx re-compresses on the way to the client (gzip is on, and
+          # gzip_types covers the frontend's js and css).
+          - "Accept-Encoding \"\""
 
       ignore_errors: yes
       tags: ['nginx-reverse-proxy']
