@@ -2,9 +2,8 @@ apiVersion: v1
 kind: Pod
 metadata:
   annotations:
-    bind-mount-options: /opt/pods/vaultwarden/database/data:Z
     io.containers.autoupdate/backend: registry
-    io.containers.autoupdate/database: registry
+    io.containers.autoupdate/postgres: registry
   labels:
     app: {{ vaultwarden_app_name }}
   name: {{ vaultwarden_app_name }}
@@ -83,34 +82,47 @@ spec:
         - mountPath: /etc/localtime
           name: etc-localtime
           readOnly: true
-    - name: database
-      image: docker.io/library/mariadb:latest
+    - name: postgres
+      # Vaultwarden's database since 2026-09-17, when pgloader copied the rows
+      # out of MariaDB. The old ZFS datasets are still on the NFS server, but
+      # nothing mounts them any more - see docs/vaultwarden-postgres-migration.md.
+      #
+      # Pinned to a major on purpose. Postgres refuses a data directory written
+      # by a newer major, so an unattended jump would leave the container
+      # crash-looping; moving majors means pg_upgrade, deliberately.
+      image: docker.io/library/postgres:18
       env:
-        - name: MYSQL_ROOT_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: {{ vaultwarden_app_name }}
-              key: database_root_pw
-        - name: MARIADB_USER
+        - name: POSTGRES_DB
           value: vaultwarden
-        - name: MARIADB_DATABASE
+        - name: POSTGRES_USER
           value: vaultwarden
-        - name: TZ
-          value: Europe/Berlin
-        - name: MARIADB_PASSWORD
+        # The same key the backend reads inside database_url, so the two
+        # cannot disagree about it. POSTGRES_USER is created as a superuser,
+        # so this engine has one password where MariaDB had two - database_root_pw
+        # went out of the vault with the old container.
+        - name: POSTGRES_PASSWORD
           valueFrom:
             secretKeyRef:
               name: {{ vaultwarden_app_name }}
               key: database_user_pw
+        - name: TZ
+          value: Europe/Berlin
+      startupProbe:
+        exec:
+          command:
+            - pg_isready
+            - -U
+            - vaultwarden
+            - -d
+            - vaultwarden
+        periodSeconds: 5
+        failureThreshold: 60 # 5 minutes
       volumeMounts:
-        - mountPath: /var/lib/mysql
-          name: database-data
-        - mountPath: /docker-entrypoint-initdb.d
-          name: database-entrypoint
+        - mountPath: /var/lib/postgresql
+          name: postgres-data
         - mountPath: /etc/localtime
           name: etc-localtime
-      args:
-        - mariadbd
+          readOnly: true
   volumes:
     - hostPath:
         path: /etc/localtime

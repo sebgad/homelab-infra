@@ -137,6 +137,7 @@ it is stored only inside the homelab it describes — is
 | [spotify-relay.md](docs/spotify-relay.md) | the Spotify Connect endpoint on a Raspberry Pi, from flashing the card |
 | [nextcloud-secrets.md](docs/nextcloud-secrets.md) | which Nextcloud password lives where, and which ones can be rotated |
 | [nextcloud-postgres-migration.md](docs/nextcloud-postgres-migration.md) | moving the Nextcloud database from MariaDB to PostgreSQL |
+| [vaultwarden-postgres-migration.md](docs/vaultwarden-postgres-migration.md) | moving the Vaultwarden database from MariaDB to PostgreSQL |
 
 ## Requirements
 
