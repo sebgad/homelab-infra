@@ -24,8 +24,28 @@ tree that the same tags would pick up, so the run can be scoped or stashed
 first.
 
 Read-only investigation on the hosts over SSH (reading logs, `podman ps`,
-`podman inspect`, `systemctl --user status`) is fine and expected — that is how
-problems get diagnosed. Changing live state is not.
+`systemctl --user status`) is fine and expected — that is how problems get
+diagnosed. Changing live state is not.
+
+## Never read secrets
+
+Not even during a read-only audit, and not even when the secret would answer the
+question outright. Knowing that a credential exists is enough; its value never
+needs to reach the transcript.
+
+That covers vault contents (**do not decrypt a vault** to inspect it, and never
+print what is inside one), `podman inspect` and any other dump of a container's
+environment — the pods take their secrets from the vault as env, so a full
+`inspect` spills keys, tokens and SMTP passwords — and the columns in an app's
+database that hold password hashes, OAuth client secrets, token keys,
+TOTP/static/WebAuthn device keys, certificate private keys or session data.
+
+When querying an app database on a host, select explicit non-secret columns —
+never `SELECT *` or `to_jsonb(row)` on a table that carries secrets. To check a
+secret is set, test `IS NOT NULL` or its length rather than reading it. To learn
+which secret lives where, read [docs/nextcloud-secrets.md](docs/nextcloud-secrets.md)
+and the unencrypted `inventories/<env>/group_vars/<group>/env.yml`, not the
+ciphertext beside it.
 
 ## Tags worth knowing
 
