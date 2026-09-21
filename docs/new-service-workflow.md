@@ -151,8 +151,6 @@ playbook.
 apiVersion: v1
 kind: Pod
 metadata:
-  annotations:
-    io.containers.autoupdate/<container-name>: registry
   labels:
     app: {{ <service>_app_name }}
   name: {{ <service>_app_name }}
@@ -199,8 +197,11 @@ Notes:
   `<service>_datasets` directly in the template.
 - The `secretKeyRef` `name:` is always the app name, matching the secret created by
   `podman/secrets`.
-- `io.containers.autoupdate/<container>: registry` enables podman auto-update per
-  container; only add it for images with a stable tag you want tracked.
+- Do **not** add `io.containers.autoupdate/<container>: registry`. Podman
+  auto-update is switched off across this homelab - when an image moves is an
+  operator decision, not a timer's. See
+  [container-image-update-monitoring.md](container-image-update-monitoring.md)
+  for how new upstream releases are surfaced instead.
 - Drop the volumes loop entirely for stateless services.
 
 ## 7. Create the playbook

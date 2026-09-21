@@ -1,0 +1,28 @@
+[Unit]
+Description=Telegraf agent shipping container image update availability to InfluxDB
+Documentation=https://github.com/influxdata/telegraf
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=telegraf
+Group=telegraf
+ExecStart={{ image_update_telegraf_binary }} --config {{ image_update_telegraf_config }}
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=30s
+
+# ProtectHome is deliberately off: the collector's whole input is the rendered
+# manifests under /home/<service-user>/k8s/, and the digest comparison reaches
+# each user's rootless Podman store via /run/user/<uid>. ProtectHome=yes blanks
+# both, and the collector then fails with "no manifests matched" - which looks
+# like a bad glob rather than a sandbox. read-only is not enough either, since
+# Podman needs to write to its runtime directory.
+ProtectHome=no
+# NoNewPrivileges is deliberately *not* set here - it would break the sudo call.
+ProtectSystem=full
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

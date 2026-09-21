@@ -133,6 +133,7 @@ it is stored only inside the homelab it describes — is
 | [zfs-snapshot-monitoring.md](docs/zfs-snapshot-monitoring.md) | snapshot age as a metric |
 | [zfs-backup-job-monitoring.md](docs/zfs-backup-job-monitoring.md) | whether the backup jobs actually ran |
 | [podman-pod-network-monitoring.md](docs/podman-pod-network-monitoring.md) | per-pod network counters |
+| [container-image-update-monitoring.md](docs/container-image-update-monitoring.md) | which pinned images have a newer release waiting |
 | [dvd-ripping.md](docs/dvd-ripping.md) | ripping TV DVDs into the Jellyfin library, and checking a disc against it |
 | [spotify-relay.md](docs/spotify-relay.md) | the Spotify Connect endpoint on a Raspberry Pi, from flashing the card |
 | [nextcloud-secrets.md](docs/nextcloud-secrets.md) | which Nextcloud password lives where, and which ones can be rotated |
