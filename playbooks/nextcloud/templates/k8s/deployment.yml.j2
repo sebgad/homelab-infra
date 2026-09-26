@@ -159,18 +159,6 @@ spec:
       volumeMounts:
         - mountPath: /data
           name: redis-persistance
-    - name: image-previewer
-      image: {{ nextcloud_imaginary_image }}
-      args:
-        - "-enable-url-source"
-        - "-concurrency"
-        - "50"
-      env:
-        - name: PORT
-          value: 8000
-        - name: TZ
-          value: Europe/Berlin
-      securityContext: {}
     - name: backend
       image: {{ nextcloud_image }}
       env:

@@ -273,7 +273,7 @@ allowed it, checked to resolve to the running image.
 | jellyfin | `10.11` | | |
 | monitoring | `grafana:13.2`, `influxdb:2` | | |
 | netcup | | `v7.0.0` — no line tags upstream | |
-| nextcloud | `postgres:18`, `clamav:1.5`, `redis:8`, `imaginary:1` | | `collabora/code`, `aio-talk`, 2× `sebgad/*` |
+| nextcloud | `postgres:18`, `clamav:1.5`, `redis:8` | | `collabora/code`, `aio-talk`, 2× `sebgad/*` |
 | opencloud | | | both — pod not running, investigate first |
 | paperless | `3.2`, `gotenberg:8`, `redis:8-alpine`, `postgres:18`, `python:3.13-alpine` | `tika:4.0.0` | |
 | roundcube | `1.7.x-fpm-alpine-nonroot`, `postgres:18-alpine` | | `sebgad/*` |

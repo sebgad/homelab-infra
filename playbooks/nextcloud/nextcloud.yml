@@ -15,7 +15,7 @@
         podman_user: "{{ NEXTCLOUD_USER }}"
         podman_user_password: "{{ NEXTCLOUD_USER_PASSWORD }}"
 
-      tags: ['podman-user-setup']
+      tags: ['podman-user-setup', 'deploy-app']
 
     # ================================================================
     # Create k8s manifest directrory and set permissions for podman user
@@ -28,7 +28,7 @@
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['k8s-manifest']
+      tags: ['deploy-app', 'k8s-manifest']
 
     - name: Create storage directory for NFS mounts
       ansible.builtin.file:
@@ -38,7 +38,7 @@
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['k8s-manifest']
+      tags: ['deploy-app', 'k8s-manifest']
 
 - name: Propagate podman user facts to NFS servers
   hosts: nfs_servers
@@ -53,7 +53,7 @@
         podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
       # Every tag that reaches a play on the NFS server, or this runs only on an
       # untagged full run and the storage roles assert on facts nobody set.
-      tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts']
+      tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts', 'deploy-app']
 
 - name: Create ZFS datasets for Nextcloud
   hosts: nfs_servers  # Target the NFS server hosts
@@ -88,6 +88,7 @@
         group: "{{ podman_subuid_start | int + 82 }}"
         mode: '0644'
       become: yes
+      tags: ['deploy-app']
 
 - name: Deploy Nextcloud via Podman
   hosts: podman_servers
@@ -120,81 +121,26 @@
           talk_signaling_secret, talk_internal_secret. The three talk_ ones can
           be an `openssl rand -hex 32` each; the database and redis ones have to
           match what is already deployed.
-      tags: ['k8s-manifest', 'podman-secrets', 'talk-register', 'config-secrets']
+      tags: ['deploy-app', 'k8s-manifest', 'podman-secrets', 'talk-register', 'config-secrets']
 
     # ============================================================================
-    # store k8s manifest with generated volumes
+    # Manifest, podman secrets, kube unit, Telegraf and restart
     # ============================================================================
-    - name: Ensure k8s manifest directory exists
-      ansible.builtin.file:
-        path: "{{ NEXTCLOUD_K8S_MANIFEST_PATH | dirname }}"
-        state: directory
-        mode: '0744'
-      become_user: "{{ NEXTCLOUD_USER }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['k8s-manifest']
-
-    - name: Generate Kubernetes deployment manifest from template
-      become_user: "{{ NEXTCLOUD_USER }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      ansible.builtin.template:
-        src: templates/k8s/deployment.yml.j2
-        dest: "{{ NEXTCLOUD_K8S_MANIFEST_PATH }}"
-        mode: '0644'
+    - name: Deploy Nextcloud via Podman
+      ansible.builtin.import_role:
+        name: podman/deploy-app
+        tasks_from: main
       vars:
-        k8s_nfs_mounts: "{{ NEXTCLOUD_DATASETS }}"
+        app_name: "{{ NEXTCLOUD_APP_NAME }}"
+        app_user: "{{ NEXTCLOUD_USER }}"
+        app_user_home: "{{ NEXTCLOUD_USER_HOME }}"
+        app_datasets: "{{ NEXTCLOUD_DATASETS }}"
+        app_k8s_manifest_path: "{{ NEXTCLOUD_K8S_MANIFEST_PATH }}"
+        app_podman_secrets: "{{ NEXTCLOUD_PODMAN_SECRETS }}"
+        # Read by templates/k8s/deployment.yml.j2 on top of k8s_nfs_mounts.
         webserver_mountpoint_root: "{{ NEXTCLOUD_WEBSERVER_MOUNTPOINT }}"
         domain: "{{ NEXTCLOUD_DOMAIN }}"
-      tags: ['k8s-manifest']
-
-    # ============================================================================
-    # Create podman secrets vault
-    # ============================================================================
-    - name: Create podman secrets vault for nextcloud
-      ansible.builtin.import_role:
-        name: podman/secrets
-        tasks_from: main
-      become_user: "{{ NEXTCLOUD_USER }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      vars:
-        podman_secret_name: "{{ NEXTCLOUD_APP_NAME }}"
-        podman_secret_data: "{{ NEXTCLOUD_PODMAN_SECRETS }}"
-
-      tags: ['podman-secrets']
-
-    # ============================================================================
-    # Create systemd kube unit file
-    # ============================================================================
-
-    - name: Generate systemd kube unit file
-      ansible.builtin.import_role:
-        name: podman/kube-unit
-        tasks_from: main
-      become_user: "{{ NEXTCLOUD_USER }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      vars:
-        kube_manifest_file: "{{ NEXTCLOUD_K8S_MANIFEST_PATH }}"
-        kube_unit_path: "{{ NEXTCLOUD_USER_HOME }}/.config/containers/systemd/{{ NEXTCLOUD_APP_NAME }}.kube"
-        # The same dict the manifest above turns into hostPath volumes, so the
-        # unit waits for those shares to be mounted before podman resolves the
-        # bind mounts. This playbook builds its kube unit itself rather than
-        # through podman/deploy-app, so it has to pass this on its own.
-        kube_nfs_mounts: "{{ NEXTCLOUD_DATASETS }}"
-
-      tags: ['podman-kube-unit']
-
-    - name: Reload user systemd daemon
-      ansible.builtin.systemd:
-        daemon_reload: yes
-        scope: user
-      become_user: "{{ NEXTCLOUD_USER }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['podman-kube-unit']
+      tags: ['deploy-app']
 
 
 - name: Generate SSL certificate and configure nginx for Nextcloud
@@ -377,3 +323,73 @@
         or NEXTCLOUD_PODMAN_SECRETS.talk_turn_secret not in nextcloud_talk_turn_current.stdout
       no_log: true
       tags: ['talk-register']
+
+    # ============================================================================
+    # Preview providers: no Imaginary
+    # ============================================================================
+    # The pod used to carry an Imaginary container (h2non/imaginary, unreleased
+    # since 2020) and config.php was pointed at it by hand. With the container
+    # gone, Nextcloud would still try it first for every image preview and log
+    # a failed request each time before falling back. Take it out of the
+    # provider list and drop the URL. occ cannot remove one entry from an array
+    # by value, so the filtered list goes back in whole through config:import.
+    - name: Read the enabled preview providers
+      ansible.builtin.command:
+        cmd: >-
+          podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend
+          php occ config:system:get enabledPreviewProviders --output json
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      register: nextcloud_preview_providers
+      changed_when: false
+      tags: ['preview-providers']
+
+    - name: Drop Imaginary from the enabled preview providers
+      ansible.builtin.command:
+        cmd: >-
+          podman exec -i -u www-data {{ NEXTCLOUD_APP_NAME }}-backend
+          php occ config:import
+        stdin: >-
+          {{ {'system': {'enabledPreviewProviders':
+              nextcloud_preview_providers.stdout | from_json
+              | reject('equalto', 'OC\\Preview\\Imaginary') | list}} | to_json }}
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      when: "'OC\\\\Preview\\\\Imaginary' in (nextcloud_preview_providers.stdout | from_json)"
+      changed_when: true
+      tags: ['preview-providers']
+
+    - name: Check which Imaginary settings are still in config.php
+      ansible.builtin.command:
+        cmd: >-
+          podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend
+          php occ config:system:get {{ item }}
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      loop:
+        - preview_imaginary_url
+        - preview_imaginary_key
+      register: nextcloud_imaginary_settings
+      failed_when: false
+      changed_when: false
+      # preview_imaginary_key is a shared secret, if it was ever set.
+      no_log: true
+      tags: ['preview-providers']
+
+    - name: Remove the Imaginary settings
+      ansible.builtin.command:
+        cmd: >-
+          podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend
+          php occ config:system:delete {{ item.item }}
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      loop: "{{ nextcloud_imaginary_settings.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.rc == 0
+      changed_when: true
+      tags: ['preview-providers']
