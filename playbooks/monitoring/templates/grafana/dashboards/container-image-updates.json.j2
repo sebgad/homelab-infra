@@ -22,6 +22,14 @@
           "query": "import \"strings\"\n\n// Fixed lookback rather than the dashboard range: the collector runs\n// hourly, so 3h keeps the last result through two missed runs and drops\n// containers that have gone away.\nfrom(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -3h)\n  |> filter(fn: (r) => r._measurement == \"podman_auto_update\" and r._field == \"Updated\")\n  |> group(columns: [\"podman_user\", \"ContainerName\"])\n  |> last()\n  |> group()\n  // Container names are <pod>-<container>, and the pod is named after the service.\n  |> map(fn: (r) => ({\n      service: r.podman_user,\n      container: strings.trimPrefix(v: r.ContainerName, prefix: r.podman_user + \"-\"),\n      update_status: r._value,\n  }))\n  |> sort(columns: [\"service\", \"container\"])"
         }
       ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": { "service": 0, "container": 1, "update_status": 2 }
+          }
+        }
+      ],
       "fieldConfig": {
         "defaults": {
           "custom": { "align": "auto", "cellOptions": { "type": "auto" }, "filterable": true }

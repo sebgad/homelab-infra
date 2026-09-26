@@ -14,7 +14,7 @@ spec:
   restartPolicy: always
   containers:
     - name: server
-      image: ghcr.io/immich-app/immich-server:{{ immich_version }}
+      image: {{ immich_image }}
       env:
         - name: POSTGRES_PASSWORD
           valueFrom:
@@ -35,7 +35,7 @@ spec:
           name: etc-localtime
           readOnly: true
     - name: machine-learning
-      image: ghcr.io/immich-app/immich-machine-learning:{{ immich_version }}
+      image: {{ immich_machine_learning_image }}
       env:
         - name: POSTGRES_PASSWORD
           valueFrom:
@@ -58,7 +58,7 @@ spec:
         - mountPath: /cache
           name: immich-cache
     - name: redis
-      image: docker.io/library/redis
+      image: {{ immich_redis_image }}
       command: ["redis-server"]
       volumeMounts:
         - mountPath: /data
@@ -69,7 +69,7 @@ spec:
         initialDelaySeconds: 10
         periodSeconds: 10
     - name: database
-      image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:41eacbe83eca995561fe43814fd4891e16e39632806253848efaf04d3c8a8b84
+      image: {{ immich_postgres_image }}
       env:
         - name: POSTGRES_PASSWORD
           valueFrom:

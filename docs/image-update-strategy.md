@@ -65,11 +65,18 @@ at, so the shape of the tag decides everything:
 | major line | `postgres:18`, `gotenberg:8`, `redis:8-alpine` | minors and patches inside the major |
 | minor line | `paperless-ngx:3.2`, `python:3.13-alpine` | patches inside the minor |
 | exact version | `tika:4.0.0`, `fmd-server:0.16.0-alpine` | only upstream rebuilds of that exact tag |
-| digest | `…@sha256:…` | **never moves** |
+| digest | `…@sha256:…` | **check fails** — see below |
 
 **The target is a line pin.** A floating tag lets a breaking major arrive
-unattended overnight. An exact version or a digest opts the image out of updates
-entirely — including security rebuilds — until someone edits it.
+unattended overnight. An exact version opts the image out of everything but
+rebuilds of that one tag until someone edits it.
+
+**Do not pin by digest.** `podman auto-update` rejects a reference that carries
+a tag and a digest together ("Docker references with both a tag and digest are
+currently not supported"). The container shows as *check failed*, and the
+user's `podman-auto-update.service` exits non-zero on every run. Use the most
+specific tag upstream publishes instead. It resolves to the same image today,
+and the check works.
 
 ---
 
@@ -106,8 +113,8 @@ timer keeps the host at the newest release of it.
 ## Where pins belong
 
 **In `group_vars`, one variable per image, referenced from the manifest
-template.** This follows the pattern already set by `immich_version` and
-`authentik_revision`, but one step further: the template says
+template.** This follows the pattern already set by `authentik_revision`, but
+one step further: the template says
 `image: {{ paperless_image }}` and nothing else, and the pin itself is a single
 line in `inventories/<env>/group_vars/<app>/env.yml`.
 
@@ -180,7 +187,11 @@ Pick the widest line upstream publishes that stays inside one major:
 4. **Only exact versions exist** (`apache/tika:4.0.0`) → pin the exact version
    and accept it will not auto-update. Put it on the manual list in Phase 2.
 5. **Upstream says to pin a digest** (Immich's Postgres, which must match the
-   Immich release) → keep the digest; it moves with the app, by hand.
+   Immich release) → find the fully specific tag that resolves to that digest
+   and pin that instead. Pinning Immich's Postgres was done this way:
+   `14-vectorchord0.4.3-pgvectors0.2.0@sha256:41ea…` became
+   `14-vectorchord0.4.3-pgvector0.8.0-pgvectors0.2.0`. The shorter tag had
+   already moved on to pgvector 0.8.1, so it was not the image running.
 
 Check the tag exists before committing to it — not every project publishes
 line tags, and the ones that do are not consistent about it:
@@ -227,6 +238,24 @@ The template carries no literal versions at all, and
 `inventories/production/group_vars/paperless_ngx/env.yml` carries all six under
 one commented heading.
 
+### Worked example: Immich
+
+Done the same way, across
+[the template](../playbooks/immich/templates/k8s/deployment.yml.j2) and
+`inventories/production/group_vars/immich/env.yml`. `immich_version` is gone;
+each image has its own full-reference variable.
+
+| container | before | group_vars pin | line |
+| --- | --- | --- | --- |
+| `server` | `immich-server:{{ immich_version }}` (`v3.2.2`) | `immich_image: "ghcr.io/immich-app/immich-server:v3"` | major — no `v3.2` tag upstream |
+| `machine-learning` | `immich-machine-learning:{{ immich_version }}` | `immich_machine_learning_image: "ghcr.io/immich-app/immich-machine-learning:v3"` | major |
+| `redis` | `library/redis` (untagged, 8.10.1 running) | `immich_redis_image: "docker.io/library/redis:8"` | major, same Debian base as before |
+| `database` | `postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:41ea…` | `immich_postgres_image: "ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvector0.8.0-pgvectors0.2.0"` | **exact** — the vector extensions must match the release |
+
+When this was pinned (2026-09-26), `v3` and the database tag resolved to exactly
+the digests running, so for those the switch is a no-op. Redis already had a
+newer 8.x pending, which the first deploy pulls.
+
 ### The remaining worklist
 
 Running versions and build dates as of 2026-09-25. Apps are listed worst-first by
@@ -238,7 +267,6 @@ staleness, which is also a reasonable order to work through them.
 | homeassistant | 6 | `grafana:main` is a dev-branch tag — move to a release line first; `postgres:17` needs the [18 upgrade](paperless-postgres-18-upgrade.md) before it can go to `:18` |
 | roundcube | 3 | one `sebgad/*` rebuild; `postgres:18-alpine` is already a line |
 | opencloud | 2 | both images failed to resolve locally — investigate first |
-| immich | 2 | `redis`; Postgres stays digest-pinned; `immich_version` is exact (`v3.2.2`) |
 | monitoring | 2 | `grafana:latest`; `influxdb:2` is already a line |
 | rustdesk | 2 | both `rustdesk-server:latest`, 1.1.16 |
 | vaultwarden | 2 | one `sebgad/*` rebuild; `postgres:18` is already a line |
@@ -338,8 +366,7 @@ user facts are undefined. Note that `deploy-app` runs the shared
 `roles/podman/deploy-app` role, so uncommitted changes to that role ship with
 whatever app you deploy — check the working tree before scoping a run.
 
-The images pinned to an exact version or a digest (Tika, Immich and its
-Postgres, and anything else Phase 1 could not put on a line) are the manual
+The images pinned to an exact version (Tika, Immich's Postgres, and anything else Phase 1 could not put on a line) are the manual
 list. They get no updates at all until they are edited, so check them on the
 same cadence as line moves.
 
