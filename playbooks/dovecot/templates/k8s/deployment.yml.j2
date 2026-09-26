@@ -11,7 +11,7 @@ spec:
   restartPolicy: always
   containers:
     - name: dovecot
-      image: docker.io/dovecot/dovecot:latest
+      image: {{ dovecot_image }}
       env:
         - name: TZ
           value: Europe/Berlin

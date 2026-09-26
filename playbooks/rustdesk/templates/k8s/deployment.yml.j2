@@ -11,7 +11,7 @@ spec:
   podManagementPolicy: OrderedReady
   containers:
     - name: hbbr
-      image: docker.io/rustdesk/rustdesk-server:latest
+      image: {{ rustdesk_image }}
       command: ["hbbr"]
       env:
         - name: TZ
@@ -27,7 +27,7 @@ spec:
         - mountPath: /etc/localtime
           name: etc-localtime
     - name: hbbs
-      image: docker.io/rustdesk/rustdesk-server:latest
+      image: {{ rustdesk_image }}
       command: ["hbbs", "-r", "localhost:21117"]
       ports:
         - containerPort: 21115

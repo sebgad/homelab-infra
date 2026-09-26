@@ -10,7 +10,7 @@ spec:
   restartPolicy: always
   containers:
   - name: grafana
-    image: docker.io/grafana/grafana:latest
+    image: {{ monitoring_grafana_image }}
     env:
       - name: TZ
         value: Europe/Berlin
@@ -103,7 +103,7 @@ spec:
       name: etc-localtime
       readOnly: true
   - name: influxdb
-    image: docker.io/library/influxdb:2
+    image: {{ monitoring_influxdb_image }}
     env:
       - name: TZ
         value: Europe/Berlin

@@ -10,7 +10,7 @@ spec:
   restartPolicy: always
   containers:
     - name: authentik_ldap
-      image: ghcr.io/goauthentik/ldap:{{ authentik_revision }}
+      image: {{ authentik_ldap_image }}
       ports:
         # LDAPS only. Plain LDAP (3389) stays unpublished so a misconfigured
         # client cannot send passwords across the LAN in cleartext.
@@ -27,7 +27,7 @@ spec:
               name: {{ app_name }}
               key: ldap_token
     - name: database
-      image: docker.io/library/postgres:18-alpine
+      image: {{ authentik_postgres_image }}
       env:
         - name: POSTGRES_PASSWORD
           valueFrom:
@@ -47,7 +47,7 @@ spec:
         timeout: 5s
         retries: 5
     - name: server
-      image: ghcr.io/goauthentik/server:{{ authentik_revision }}
+      image: {{ authentik_image }}
       command: ["ak", "server"]
       env:
         - name: AUTHENTIK_EMAIL__HOST
@@ -103,7 +103,7 @@ spec:
         - containerPort: 9000
           hostPort: {{ authentik_upstream_server_port }}
     - name: worker
-      image: ghcr.io/goauthentik/server:{{ authentik_revision }}
+      image: {{ authentik_image }}
       command: ["ak", "worker"]
       env:
         # Every container in a podman pod shares one network namespace, so the

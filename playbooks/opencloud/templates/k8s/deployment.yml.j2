@@ -11,7 +11,7 @@ spec:
   podManagementPolicy: OrderedReady
   containers:
     - name: backend
-      image: docker.io/opencloudeu/opencloud-rolling:latest
+      image: {{ opencloud_image }}
       env:
         - name: INSECURE
           value: "true"
@@ -85,7 +85,7 @@ spec:
         - mountPath: /var/lib/opencloud/web/assets/apps
           name: opencloud-apps
     - name: radicale
-      image: docker.io/opencloudeu/radicale:latest
+      image: {{ opencloud_radicale_image }}
       env:
         - name: TZ
           value: Europe/Berlin

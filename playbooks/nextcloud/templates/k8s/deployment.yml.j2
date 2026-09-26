@@ -24,7 +24,7 @@ spec:
         - {{ domain }}
   containers:
     - name: webserver
-      image: docker.io/sebgad/nginx-stable-alpine-updated
+      image: {{ nextcloud_webserver_image }}
       env:
         - name: TZ
           value: Europe/Berlin
@@ -39,7 +39,7 @@ spec:
         - mountPath: /var/www/html/data
           name: backend-data
     - name: office
-      image: docker.io/collabora/code
+      image: {{ nextcloud_office_image }}
       env:
         - name: aliasgroup1
           value: '{{ domain }}:443'
@@ -67,7 +67,7 @@ spec:
       # container crash-looping; moving majors means pg_upgrade, deliberately.
       # 18 is the newest this Nextcloud accepts (settings' SupportedDatabase
       # check allows 14 to 18).
-      image: docker.io/library/postgres:18
+      image: {{ nextcloud_postgres_image }}
       env:
         - name: POSTGRES_DB
           value: nextcloud
@@ -98,7 +98,7 @@ spec:
         - mountPath: /var/lib/postgresql
           name: postgres-data
     - name: antivirus
-      image: docker.io/clamav/clamav
+      image: {{ nextcloud_antivirus_image }}
       env:
         - name: TZ
           value: Europe/Berlin
@@ -145,7 +145,7 @@ spec:
         timeoutSeconds: 10
         failureThreshold: 3
     - name: redis
-      image: docker.io/library/redis:latest
+      image: {{ nextcloud_redis_image }}
       env:
         - name: REDIS_PASSWORD
           valueFrom:
@@ -160,7 +160,7 @@ spec:
         - mountPath: /data
           name: redis-persistance
     - name: image-previewer
-      image: docker.io/h2non/imaginary:latest
+      image: {{ nextcloud_imaginary_image }}
       args:
         - "-enable-url-source"
         - "-concurrency"
@@ -172,7 +172,7 @@ spec:
           value: Europe/Berlin
       securityContext: {}
     - name: backend
-      image: docker.io/sebgad/nextcloud-fpm-alpine-updated
+      image: {{ nextcloud_image }}
       env:
         - name: PHP_UPLOAD_LIMIT
           value: 12G
@@ -228,7 +228,7 @@ spec:
       # localhost, which inside a pod is the pod's own network namespace, so
       # the bundled defaults (ws://localhost:8188, nats://localhost:4222) need
       # no configuration here.
-      image: ghcr.io/nextcloud-releases/aio-talk:latest
+      image: {{ nextcloud_talk_image }}
       env:
         - name: NC_DOMAIN
           value: '{{ domain }}'

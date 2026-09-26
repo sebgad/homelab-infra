@@ -11,7 +11,7 @@ spec:
   restartPolicy: always
   containers:
     - name: bentopdf
-      image: docker.io/bentopdfteam/bentopdf-simple:latest
+      image: {{ bentopdf_image }}
       env:
         - name: TZ
           value: Europe/Berlin

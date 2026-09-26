@@ -10,7 +10,7 @@ spec:
   restartPolicy: always
   containers:
   - name: mosquitto
-    image: docker.io/emqx/emqx:latest
+    image: {{ homeassistant_mosquitto_image }}
     ports:
     - containerPort: 1883 #MQTT
       hostPort: 1883
@@ -27,7 +27,7 @@ spec:
       - name: EMQX_NODE_NAME
         value: emqx@127.0.0.1^
   - name: grafana
-    image: docker.io/grafana/grafana:main
+    image: {{ homeassistant_grafana_image }}
     ports:
       - containerPort: 3000
         hostPort:  {{ homeassistant_grafana_upstream_port }}
@@ -106,7 +106,7 @@ spec:
     - mountPath: /etc/grafana/provisioning
       name: grafana-provisioning
   - name: influxdb
-    image: docker.io/library/influxdb
+    image: {{ homeassistant_influxdb_image }}
     env:
       - name: DOCKER_INFLUXDB_INIT_MODE
         value: setup
@@ -130,7 +130,7 @@ spec:
       - containerPort: 8086
         hostPort: {{ homeassistant_influxdb_upstream_port }}
   - name: backend
-    image: ghcr.io/home-assistant/home-assistant:stable
+    image: {{ homeassistant_image }}
     volumeMounts:
     - mountPath: /config
       name: homeassistant-config
@@ -140,7 +140,7 @@ spec:
       - containerPort: 8123
         hostPort: {{ homeassistant_upstream_server_port }}
   - name: database
-    image: docker.io/library/postgres:17
+    image: {{ homeassistant_postgres_image }}
     env:
       - name: POSTGRES_DB
         value: homeassistant-emqx
@@ -160,7 +160,7 @@ spec:
         name: etc-localtime
         readOnly: true
   - name: zigbee2mqtt
-    image: docker.io/koenkk/zigbee2mqtt
+    image: {{ homeassistant_zigbee2mqtt_image }}
     command: ["/bin/sh", "-c"]
     args: ["sleep 15 && exec /sbin/tini -- node index.js"]
     env:

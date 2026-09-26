@@ -113,9 +113,7 @@ timer keeps the host at the newest release of it.
 ## Where pins belong
 
 **In `group_vars`, one variable per image, referenced from the manifest
-template.** This follows the pattern already set by `authentik_revision`, but
-one step further: the template says
-`image: {{ paperless_image }}` and nothing else, and the pin itself is a single
+template.** The template says `image: {{ paperless_image }}` and nothing else, and the pin itself is a single
 line in `inventories/<env>/group_vars/<app>/env.yml`.
 
 **Each variable holds the whole reference** — registry, repository and tag
@@ -256,31 +254,51 @@ When this was pinned (2026-09-26), `v3` and the database tag resolved to exactly
 the digests running, so for those the switch is a no-op. Redis already had a
 newer 8.x pending, which the first deploy pulls.
 
-### The remaining worklist
+### Where every app stands
 
-Running versions and build dates as of 2026-09-25. Apps are listed worst-first by
-staleness, which is also a reasonable order to work through them.
+Done for every app on 2026-09-26: no manifest names an image any more, and each
+pin is an `<app>_*_image` variable in `inventories/<env>/group_vars/<app>/env.yml`.
+Lines were chosen from the version running that day, and where the registry
+allowed it, checked to resolve to the running image.
 
-| app | images to pin | notes |
-| --- | --- | --- |
-| nextcloud | 8 | includes `imaginary` (2020 build — check whether it is still maintained before pinning) and 3 `sebgad/*` rebuilds |
-| homeassistant | 6 | `grafana:main` is a dev-branch tag — move to a release line first; `postgres:17` needs the [18 upgrade](paperless-postgres-18-upgrade.md) before it can go to `:18` |
-| roundcube | 3 | one `sebgad/*` rebuild; `postgres:18-alpine` is already a line |
-| opencloud | 2 | both images failed to resolve locally — investigate first |
-| monitoring | 2 | `grafana:latest`; `influxdb:2` is already a line |
-| rustdesk | 2 | both `rustdesk-server:latest`, 1.1.16 |
-| vaultwarden | 2 | one `sebgad/*` rebuild; `postgres:18` is already a line |
-| authentik | 3 | `authentik_revision` is exact (`2026.8.3`) — check for a `2026.8` tag; `postgres:18-alpine` is already a line |
-| fmd | 1 | `fmd_image` is exact (`0.16.0-alpine`) — check for a line tag |
-| bentopdf, dovecot, homepage, jellyfin, netcup | 1 each | all floating today |
+| app | line pins | exact (manual list) | still floating |
+| --- | --- | --- | --- |
+| authentik | server + ldap `2026.8`, `postgres:18-alpine` | | |
+| bentopdf | | `v2.8.8` — no line tags upstream | |
+| dovecot | `latest-2.4` | | |
+| fmd | | `0.16.0-alpine` — not checked, no fmd user on podman-server | |
+| homeassistant | `emqx:6`, `influxdb:2`, `postgres:18`, `zigbee2mqtt:2`, `home-assistant:2026.9` | | `grafana:latest-slim` |
+| homepage | `v2` | | |
+| immich | `v3` ×2, `redis:8` | vector Postgres | |
+| jellyfin | `10.11` | | |
+| monitoring | `grafana:13.2`, `influxdb:2` | | |
+| netcup | | `v7.0.0` — no line tags upstream | |
+| nextcloud | `postgres:18`, `clamav:1.5`, `redis:8`, `imaginary:1` | | `collabora/code`, `aio-talk`, 2× `sebgad/*` |
+| opencloud | | | both — pod not running, investigate first |
+| paperless | `3.2`, `gotenberg:8`, `redis:8-alpine`, `postgres:18`, `python:3.13-alpine` | `tika:4.0.0` | |
+| roundcube | `1.7.x-fpm-alpine-nonroot`, `postgres:18-alpine` | | `sebgad/*` |
+| rustdesk | `rustdesk-server:1` | | |
+| vaultwarden | `postgres:18` | | `sebgad/*` |
 
-Two things surfaced by the probe that are not pinning work and should be handled
-separately:
+Two pins moved what runs rather than just naming it:
 
-- **Opencloud's two images did not resolve** in the local store under the names
-  the manifest uses. Worth understanding before pinning anything there.
-- **`grafana:main`** should move to a release line rather than tracking a
-  development branch.
+- **Home Assistant's Grafana** was on `grafana:main`, a development build
+  (13.0.0-dev from March). It is now on `latest-slim`, which follows every
+  release, majors included — upstream publishes no slim line tag.
+- **Home Assistant itself** moved from `2026.3.4` to the `2026.9` line on
+  deploy. Each monthly release is its own line, so the next one is a deliberate
+  move, reading its breaking changes.
+
+What is left floating has no line tag upstream to pin to:
+
+- **Home Assistant's `grafana:latest-slim`** — the slim variant has no line tag.
+
+- **`collabora/code`** only publishes full build numbers (`25.04.9.1.1`).
+- **`aio-talk`** only publishes date-stamped builds, and upstream ships it to
+  follow Nextcloud AIO.
+- **Your own `sebgad/*` rebuilds** — see below.
+- **Opencloud** is not running; its rolling image has no line tags, while the
+  stable `opencloudeu/opencloud` has `:4`. Decide which one before pinning.
 
 ### Tag your own rebuilds
 

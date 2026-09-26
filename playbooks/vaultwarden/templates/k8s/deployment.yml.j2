@@ -10,7 +10,7 @@ spec:
   restartPolicy: always
   containers:
     - name: backend
-      image: docker.io/sebgad/vaultwarden-alpine-updated
+      image: {{ vaultwarden_image }}
       env:
         - name: INVITATIONS_ALLOWED
           value: "false"
@@ -89,7 +89,7 @@ spec:
       # Pinned to a major on purpose. Postgres refuses a data directory written
       # by a newer major, so an unattended jump would leave the container
       # crash-looping; moving majors means pg_upgrade, deliberately.
-      image: docker.io/library/postgres:18
+      image: {{ vaultwarden_postgres_image }}
       env:
         - name: POSTGRES_DB
           value: vaultwarden

@@ -14,7 +14,7 @@ spec:
     env:
     - name: TZ
       value: Europe/Berlin
-    image: docker.io/jellyfin/jellyfin:latest
+    image: {{ jellyfin_image }}
     ports:
     - containerPort: 8096
       hostPort: {{ jellyfin_upstream_server_port }}

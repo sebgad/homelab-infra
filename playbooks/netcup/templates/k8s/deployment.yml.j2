@@ -10,7 +10,7 @@ spec:
   restartPolicy: always
   containers:
   - name: dns-update
-    image: docker.io/stecklars/dynamic-dns-netcup-api:latest
+    image: {{ netcup_image }}
     volumeMounts:
     - mountPath: /app/config.php
       name: config

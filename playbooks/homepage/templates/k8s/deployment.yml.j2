@@ -14,7 +14,7 @@ spec:
   restartPolicy: always
   containers:
     - name: backend
-      image: ghcr.io/gethomepage/homepage:latest
+      image: {{ homepage_image }}
       env:
         - name: TZ
           value: Europe/Berlin

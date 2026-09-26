@@ -10,7 +10,7 @@ spec:
   restartPolicy: always
   containers:
     - name: webserver
-      image: docker.io/sebgad/nginx-stable-alpine-updated
+      image: {{ roundcube_webserver_image }}
       env:
         - name: TZ
           value: Europe/Berlin
@@ -23,7 +23,7 @@ spec:
         - mountPath: /var/www/html
           name: roundcube-data
     - name: roundcube
-      image: docker.io/roundcube/roundcubemail:latest-fpm-alpine-nonroot
+      image: {{ roundcube_image }}
       env:
         - name: TZ
           value: Europe/Berlin
@@ -56,7 +56,7 @@ spec:
         - mountPath: /var/www/html
           name: roundcube-data
     - name: database
-      image: docker.io/postgres:18-alpine
+      image: {{ roundcube_postgres_image }}
       env:
         - name: TZ
           value: Europe/Berlin
