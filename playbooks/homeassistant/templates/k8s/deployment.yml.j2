@@ -24,8 +24,18 @@ spec:
     env:
       - name: TZ
         value: Europe/Berlin
+      # Changing the node name makes EMQX start on a different mnesia
+      # directory - dashboard admins and built-in MQTT users included.
       - name: EMQX_NODE_NAME
         value: emqx@127.0.0.1
+      # Erlang distribution cookie: whoever holds it can attach to the node and
+      # run code in it (it is also what `emqx ctl` authenticates with). Without
+      # it EMQX falls back to a well-known default and warns at every start.
+      - name: EMQX_NODE__COOKIE
+        valueFrom:
+          secretKeyRef:
+            name: homeassistant
+            key: emqx_node_cookie
   - name: grafana
     image: {{ homeassistant_grafana_image }}
     ports:
