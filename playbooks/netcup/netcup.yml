@@ -15,7 +15,7 @@
         podman_user: "{{ NETCUP_USER }}"
         podman_user_password: "{{ NETCUP_USER_PASSWORD }}"
 
-      tags: ['podman-user-setup']
+      tags: ['podman-user-setup', 'deploy-app']
 
 - name: Propagate podman user facts to NFS servers
   hosts: nfs_servers
@@ -30,7 +30,7 @@
         podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
       # Every tag that reaches a play on the NFS server, or this runs only on an
       # untagged full run and the storage roles assert on facts nobody set.
-      tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts']
+      tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts', 'deploy-app']
 
   # ============================================================================
   # Create ZFS datasets and NFS shares for Netcup
@@ -70,6 +70,7 @@
         owner: "{{ NETCUP_USER }}"
         group: "{{ NETCUP_USER }}"
       become: yes
+      tags: ['deploy-app']
 
     - name: Ensure k8s manifest directory exists
       ansible.builtin.file:
@@ -79,7 +80,7 @@
       become_user: "{{ NETCUP_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['k8s-manifest']
+      tags: ['k8s-manifest', 'deploy-app']
 
     - name: Generate Kubernetes deployment manifest from template
       become_user: "{{ NETCUP_USER }}"
@@ -93,7 +94,7 @@
         k8s_nfs_mounts: "{{ NETCUP_DATASETS }}"
         webserver_mountpoint_root: "/{{ NETCUP_FAST_DATASET_ROOT }}"
         domain: "{{ NETCUP_DOMAIN }}"
-      tags: ['k8s-manifest']
+      tags: ['k8s-manifest', 'deploy-app']
 
     - name: Generate config.php file from template
       become_user: "{{ NETCUP_USER }}"
@@ -103,6 +104,7 @@
         src: templates/config.php.j2
         dest: "{{ NETCUP_DATASETS.config.nfs.client_mount_point }}/config.php"
         mode: '0644'
+      tags: ['deploy-app']
 
     - name: Change file permissions for config.php
       ansible.builtin.file:
@@ -111,6 +113,7 @@
         owner: "{{ podman_user_uid }}"
         group: "{{ podman_user_uid }}"
       become: yes
+      tags: ['deploy-app']
 
     # ============================================================================
     # Create systemd kube unit file
@@ -132,7 +135,7 @@
         # through podman/deploy-app, so it has to pass this on its own.
         kube_nfs_mounts: "{{ NETCUP_DATASETS }}"
 
-      tags: ['podman-kube-unit']
+      tags: ['podman-kube-unit', 'deploy-app']
 
     - name: Reload user systemd daemon
       ansible.builtin.systemd:
@@ -141,7 +144,7 @@
       become_user: "{{ NETCUP_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['podman-kube-unit']
+      tags: ['podman-kube-unit', 'deploy-app']
 
 - name: Run and verify Netcup deployment
   hosts: podman_servers
@@ -161,4 +164,4 @@
       become_user: "{{ NETCUP_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['podman-kube-start']
+      tags: ['podman-kube-start', 'deploy-app']
