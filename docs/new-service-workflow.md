@@ -151,6 +151,8 @@ playbook.
 apiVersion: v1
 kind: Pod
 metadata:
+  annotations:
+    io.containers.autoupdate: registry
   labels:
     app: {{ <service>_app_name }}
   name: {{ <service>_app_name }}
@@ -197,9 +199,13 @@ Notes:
   `<service>_datasets` directly in the template.
 - The `secretKeyRef` `name:` is always the app name, matching the secret created by
   `podman/secrets`.
-- Do **not** add `io.containers.autoupdate/<container>: registry`. Podman
-  auto-update is switched off across this homelab - when an image moves is an
-  operator decision, not a timer's.
+- `io.containers.autoupdate: registry` is set once for the whole pod and
+  covers every container in it. The `podman-auto-update.timer` that
+  `podman/kube-unit` enables pulls each one daily. Registry mode only follows
+  the digest behind the tag that is already there, so the tag decides how far
+  an image can move: pin every image to a release line (`postgres:18`,
+  `gotenberg:8`), never `:latest`. See
+  [image-update-strategy.md](image-update-strategy.md).
 - Drop the volumes loop entirely for stateless services.
 
 ## 7. Create the playbook

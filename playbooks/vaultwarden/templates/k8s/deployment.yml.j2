@@ -1,6 +1,8 @@
 apiVersion: v1
 kind: Pod
 metadata:
+  annotations:
+    io.containers.autoupdate: registry
   labels:
     app: {{ vaultwarden_app_name }}
   name: {{ vaultwarden_app_name }}

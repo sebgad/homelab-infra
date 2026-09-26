@@ -1,6 +1,12 @@
 apiVersion: v1
 kind: Pod
 metadata:
+  annotations:
+    # The tag is pinned to a release, so this does not follow new versions --
+    # it picks up upstream's in-place rebuilds of that tag, which is how the
+    # alpine base gets its security updates (their docker/rebuild_images.sh).
+    # Moving to a new FMD version stays a commit to fmd_image.
+    io.containers.autoupdate: registry
   labels:
     app: {{ fmd_app_name }}
   name: {{ fmd_app_name }}

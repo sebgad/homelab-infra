@@ -68,3 +68,15 @@
     enabled: yes
     state: started
     scope: user
+
+# The timer and its service ship with podman in /usr/lib/systemd/user. The
+# service moves every container annotated
+# io.containers.autoupdate/<container>: registry in the manifest, and only the
+# timer is enabled: it starts the service daily on its own. Enabling the service
+# as well would add a run at every boot, while the pods are still coming up.
+- name: Enable and start Podman auto-update timer
+  ansible.builtin.systemd:
+    name: "podman-auto-update.timer"
+    enabled: yes
+    state: started
+    scope: user
