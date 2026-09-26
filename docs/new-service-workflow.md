@@ -199,9 +199,7 @@ Notes:
   `podman/secrets`.
 - Do **not** add `io.containers.autoupdate/<container>: registry`. Podman
   auto-update is switched off across this homelab - when an image moves is an
-  operator decision, not a timer's. See
-  [container-image-update-monitoring.md](container-image-update-monitoring.md)
-  for how new upstream releases are surfaced instead.
+  operator decision, not a timer's.
 - Drop the volumes loop entirely for stateless services.
 
 ## 7. Create the playbook

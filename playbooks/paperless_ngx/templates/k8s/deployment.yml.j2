@@ -12,7 +12,7 @@ spec:
   restartPolicy: always
   containers:
     - name: backend
-      image: ghcr.io/paperless-ngx/paperless-ngx:latest
+      image: {{ paperless_image }}
       env:
         - name: PAPERLESS_AI_ENABLED
           value: {{ paperless_ai_enabled | default(true) }}
@@ -145,7 +145,7 @@ spec:
         - mountPath: /usr/src/paperless/consume
           name: backend-consume
     - name: redis
-      image: docker.io/library/redis
+      image: {{ paperless_redis_image }}
       env:
         - name: REDIS_PASSWORD
           valueFrom:
@@ -158,7 +158,7 @@ spec:
         - mountPath: /data
           name: redis-persistance
     - name: database
-      image: docker.io/library/postgres:17
+      image: {{ paperless_postgres_image }}
       env:
         - name: POSTGRES_DB
           value: paperless
@@ -172,12 +172,12 @@ spec:
         - name: TZ
           value: {{ paperless_time_zone | default('Europe/Berlin') }}
       volumeMounts:
-        - mountPath: /var/lib/postgresql/data
+        - mountPath: /var/lib/postgresql
           name: database
     - name: tika
-      image: docker.io/apache/tika:latest
+      image: {{ paperless_tika_image }}
     - name: gotenberg
-      image: docker.io/gotenberg/gotenberg:8.37.0
+      image: {{ paperless_gotenberg_image }}
       commands:
         - "gotenberg"
         - "--chromium-disable-javascript=true"
@@ -187,7 +187,7 @@ spec:
     # drops the tag afterwards. In the pod on purpose: it reaches the API on
     # localhost, so nginx and its proxy timeouts are out of the picture.
     - name: ai-suggest
-      image: docker.io/library/python:3.13-alpine
+      image: {{ paperless_python_image }}
       command: ["python3", "-u", "/app/paperless_ai_suggest.py"]
       env:
         - name: PAPERLESS_BASE_URL

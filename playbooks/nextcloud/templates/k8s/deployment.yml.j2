@@ -102,8 +102,46 @@ spec:
           value: Europe/Berlin
       resources:
         limits:
-          memory: 1Gi
+          # 1Gi was not enough and clamd was OOM-killed twice, the second time
+          # for good: the cgroup limit killed it mid-reload and nothing put it
+          # back, so the container sat there "Up" with a zombie clamd and a
+          # stale socket for three days while every upload went unscanned.
+          #
+          # The signature database is ~175M on disk (main.cvd plus daily.cld)
+          # and about 1.5G once clamd has it resident. freshclam's daily update
+          # is what actually breaks the budget: with ConcurrentDatabaseReload
+          # left at its default, clamd holds the old database while it builds
+          # the new one, so the peak is roughly twice the steady state. 3Gi is
+          # that peak plus room for the database to keep growing - it is a cap,
+          # not a reservation, and the idle container still sits near nothing.
+          memory: 3Gi
           cpu: 250m
+      # PID 1 in this image is `tail -f /dev/null`, so clamd can die without
+      # the container noticing - which is exactly how it stayed dead. These
+      # probes are what make a dead clamd visible and self-healing: podman
+      # turns them into healthchecks and, because restartPolicy above is
+      # always, acts on a failure by restarting the container.
+      #
+      # The startup budget is generous on purpose. clamd parses the whole
+      # signature database before it answers anything, and it does that on a
+      # quarter of a core, so it is minutes rather than seconds; the liveness
+      # check must not start counting until that has finished. Afterwards
+      # three misses in a row is the trigger, which leaves a database reload -
+      # during which clamd stops answering pings - room to finish.
+      startupProbe:
+        exec:
+          command:
+            - /usr/local/bin/clamdcheck.sh
+        periodSeconds: 10
+        timeoutSeconds: 10
+        failureThreshold: 60 # 10 minutes, the same budget postgres gets
+      livenessProbe:
+        exec:
+          command:
+            - /usr/local/bin/clamdcheck.sh
+        periodSeconds: 60
+        timeoutSeconds: 10
+        failureThreshold: 3
     - name: redis
       image: docker.io/library/redis:latest
       env:
