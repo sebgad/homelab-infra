@@ -25,7 +25,7 @@ spec:
       - name: TZ
         value: Europe/Berlin
       - name: EMQX_NODE_NAME
-        value: emqx@127.0.0.1^
+        value: emqx@127.0.0.1
   - name: grafana
     image: {{ homeassistant_grafana_image }}
     ports:
@@ -154,7 +154,10 @@ spec:
       - name: TZ
         value: Europe/Berlin
     volumeMounts:
-      - mountPath: /var/lib/postgresql/data
+      # The parent, not .../data: postgres 18 keeps PGDATA in
+      # /var/lib/postgresql/18/docker, so the next major needs no mount change.
+      # See docs/paperless-postgres-18-upgrade.md.
+      - mountPath: /var/lib/postgresql
         name: mosquitto-database
       - mountPath: /etc/localtime
         name: etc-localtime

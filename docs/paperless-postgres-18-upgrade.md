@@ -1,7 +1,8 @@
 # Upgrading Paperless from PostgreSQL 17 to 18
 
-Done 2026-09-25. Home Assistant is still on `postgres:17` and will need the same
-procedure, so this is written to be followed again rather than as a record.
+Done 2026-09-25, and written to be followed again rather than as a record.
+Home Assistant followed on 2026-09-26; how that one differs is at the
+[end](#home-assistant-emqx).
 
 Changing `paperless_postgres_image` from `postgres:17` to `postgres:18` looks
 like a one-line version bump. It is not. **PostgreSQL 18 cannot read a
@@ -230,3 +231,55 @@ and recovery was exactly step 5 and 6 above, into a side database.
 - `podman rmi docker.io/library/postgres:17` — keep it as long as the dump is
   kept, since it is the only thing that can read it.
 - The `@pre-pg18` snapshot, once the nightly rotation has covered the new cluster.
+
+## Home Assistant (EMQX)
+
+The same image and mount change, on a much smaller database. The `database`
+container in the Home Assistant pod belongs to **EMQX**, not to Home Assistant:
+database `homeassistant-emqx`, one table, `mqtt_user`, holding **0 rows**
+(2026-09-26). EMQX's Postgres authenticator is enabled and first in its chain,
+but with no users in it every login falls through to the built-in database
+authenticator behind it.
+
+That removes most of the care above:
+
+- **Nothing needs stopping.** Nothing writes to the database, and EMQX creates
+  no schema on startup, so there is no migration race.
+- **Restore straight into `homeassistant-emqx`.** The fresh cluster's
+  `POSTGRES_DB` creates it empty; a side database protects against an app that
+  builds its own schema, which EMQX does not. If `mqtt_user` already exists, the
+  restore says so loudly.
+- **Rollback is the `@pre-pg18` snapshot**, plus the dump. After the move the
+  dataset root held only `18/`: the 17 files were not left beside it, so putting
+  `postgres:17` and the old mount back would start an empty cluster. Take the
+  snapshot.
+
+Until the restore runs, EMQX logs errors for the missing table on every login
+attempt. Check that zigbee2mqtt and Home Assistant reconnect to MQTT afterwards.
+
+As the `homeassistant` user on the podman server, with
+`XDG_RUNTIME_DIR=/run/user/$(id -u homeassistant)`:
+
+```bash
+# on the NFS server
+zfs snapshot kubernetes-fast/homeassistant/emqx/database@pre-pg18
+
+# dump from 17
+podman exec homeassistant-database pg_dump -U homeassistant-emqx -Fc homeassistant-emqx \
+  > /home/homeassistant/homeassistant-emqx-pg17.dump
+
+# deploy postgres:18 with the parent mount
+ansible-playbook -i inventories/production/hosts.ini \
+  playbooks/homeassistant/homeassistant.yml \
+  --tags podman-user-setup,deploy-app,podman-kube-start --ask-vault-password
+
+# restore and check
+podman exec -i homeassistant-database pg_restore -U homeassistant-emqx \
+  -d homeassistant-emqx --no-owner --no-privileges < /home/homeassistant/homeassistant-emqx-pg17.dump
+podman exec homeassistant-database psql -U homeassistant-emqx -d homeassistant-emqx -Atc \
+  "SELECT version(); SELECT count(*) FROM mqtt_user;"
+ls ~/k8s/storage/emqx/database/18/docker/PG_VERSION
+```
+
+The last line is the check that matters most: it proves `PGDATA` landed on the
+NFS dataset, not in the container's writable layer.
