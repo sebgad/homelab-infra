@@ -56,6 +56,28 @@
       tags = ["Name"]
       included_keys = ["Name", "Status"]
 
+# Image update status per container: what the next podman-auto-update.timer
+# run would do. --dry-run only compares digests, it never pulls or restarts.
+# Updated is "false" (up to date), "pending" (a newer image exists inside the
+# tag) or "failed" (the registry check itself failed). Containers without the
+# io.containers.autoupdate annotation are not listed at all.
+# See docs/image-update-strategy.md#seeing-what-is-pending.
+[[inputs.exec]]
+  name_override = "podman_auto_update"
+  interval = "{{ telegraf_auto_update_interval }}"
+  timeout = "{{ telegraf_auto_update_timeout }}"
+  data_format = "json_v2"
+  ignore_error = true
+  commands = [["{{ telegraf_podman_binary }}","auto-update","--dry-run","--format","json"]]
+  [inputs.exec.tags]
+    podman_user = "{{ telegraf_user }}"
+
+  [[inputs.exec.json_v2]]
+    [[inputs.exec.json_v2.object]]
+      path = "@this"
+      tags = ["Unit", "ContainerName", "Image", "Policy"]
+      included_keys = ["Unit", "ContainerName", "Image", "Policy", "Updated"]
+
 # ── Output ────────────────────────────────────────────────────────────────────
 
 [[outputs.influxdb_v2]]

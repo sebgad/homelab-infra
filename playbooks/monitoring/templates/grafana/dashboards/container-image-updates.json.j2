@@ -1,0 +1,60 @@
+{
+  "uid": "container-image-updates",
+  "title": "Container image updates",
+  "description": "What the next podman-auto-update.timer run would do, per container. Managed by Ansible - playbooks/monitoring/templates/grafana/dashboards/. See docs/image-update-strategy.md.",
+  "tags": ["podman", "images"],
+  "editable": true,
+  "schemaVersion": 39,
+  "refresh": "5m",
+  "time": { "from": "now-3h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Image update status",
+      "description": "Last result of podman auto-update --dry-run from each service's Telegraf agent (hourly). A container missing here either has no io.containers.autoupdate annotation or has not reported for 3h.",
+      "gridPos": { "h": 24, "w": 24, "x": 0, "y": 0 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "import \"strings\"\n\n// Fixed lookback rather than the dashboard range: the collector runs\n// hourly, so 3h keeps the last result through two missed runs and drops\n// containers that have gone away.\nfrom(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -3h)\n  |> filter(fn: (r) => r._measurement == \"podman_auto_update\" and r._field == \"Updated\")\n  |> group(columns: [\"podman_user\", \"ContainerName\"])\n  |> last()\n  |> group()\n  // Container names are <pod>-<container>, and the pod is named after the service.\n  |> map(fn: (r) => ({\n      service: r.podman_user,\n      container: strings.trimPrefix(v: r.ContainerName, prefix: r.podman_user + \"-\"),\n      update_status: r._value,\n  }))\n  |> sort(columns: [\"service\", \"container\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "align": "auto", "cellOptions": { "type": "auto" }, "filterable": true }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "update_status" },
+            "properties": [
+              { "id": "displayName", "value": "update-status" },
+              { "id": "custom.cellOptions", "value": { "type": "color-background", "mode": "basic" } },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "false": { "index": 0, "text": "up to date", "color": "green" },
+                      "pending": { "index": 1, "text": "update pending", "color": "orange" },
+                      "failed": { "index": 2, "text": "check failed", "color": "red" },
+                      "true": { "index": 3, "text": "updated", "color": "blue" }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": { "show": false }
+      }
+    }
+  ]
+}

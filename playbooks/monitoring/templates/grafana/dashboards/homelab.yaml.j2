@@ -1,0 +1,22 @@
+# Grafana dashboard provider - managed by Ansible
+# (playbooks/monitoring/monitoring.yml). Loads every dashboard JSON the
+# playbook renders into json/ next to this file. Provisioned dashboards can be
+# changed in the browser but not saved: change the template and re-run the
+# playbook instead.
+#
+# Grafana reads providers only at startup, so adding or changing this file
+# needs a restart of the pod; the dashboards themselves are re-read every
+# updateIntervalSeconds without one.
+---
+apiVersion: 1
+
+providers:
+  - name: homelab
+    orgId: 1
+    folder: Homelab
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/provisioning/dashboards/json

@@ -284,6 +284,36 @@ To hold an app back for a while — a known-bad release inside the line — narr
 its tag to the exact version that works and redeploy. Widen it again when
 upstream has fixed it.
 
+### Seeing what is pending
+
+Grafana on the monitoring stack has a **Container image updates** dashboard
+(folder *Homelab*) with one row per container: `service | container |
+update-status`.
+
+| update-status | raw value | meaning |
+| --- | --- | --- |
+| up to date | `false` | the digest behind the tag is the one running |
+| update pending | `pending` | a newer image exists inside the tag; the next timer run pulls it |
+| check failed | `failed` | the registry lookup itself failed |
+
+The data comes from each service's own Telegraf agent, which runs
+`podman auto-update --dry-run --format json` hourly as that service's user and
+writes the measurement `podman_auto_update` (tags `podman_user`,
+`ContainerName`, `Image`, `Policy`, `Unit`; string field `Updated`). A dry run
+only compares digests — it never pulls or restarts.
+
+A container is missing from the table if it has no `io.containers.autoupdate`
+annotation deployed yet, or its agent has not reported for three hours.
+"Update pending" normally clears within a day, when the timer applies it. A row
+that stays pending for days means the update keeps failing and being rolled
+back: look at `journalctl --user -u podman-auto-update.service` as that user.
+
+- Agent input: [roles/podman/telegraf/templates/telegraf.conf.j2](../roles/podman/telegraf/templates/telegraf.conf.j2),
+  settings `telegraf_auto_update_*` in
+  [roles/podman/telegraf/defaults/main.yml](../roles/podman/telegraf/defaults/main.yml)
+- Dashboard: [playbooks/monitoring/templates/grafana/dashboards/](../playbooks/monitoring/templates/grafana/dashboards/),
+  provisioned by `monitoring.yml` — read-only in the browser, edit the template
+
 ### Moving to a new line: deliberate
 
 Majors — and minors, for images pinned to a minor line — are a normal change:

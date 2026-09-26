@@ -94,6 +94,32 @@
         mode: '0640'
       tags: ['copy-config-to-nfs', 'grafana-provisioning']
 
+    # Dashboards kept in the repo. The provider is read only at Grafana's
+    # startup, so the first rollout needs podman-kube-start as well; after that
+    # a changed dashboard JSON is picked up within a minute.
+    - name: Ensure the Grafana dashboard JSON directory exists
+      ansible.builtin.file:
+        path: "{{ monitoring_datasets['grafana-provisioning'].nfs.client_mount_point }}/dashboards/json"
+        state: directory
+        mode: '0755'
+      tags: ['copy-config-to-nfs', 'grafana-provisioning']
+
+    - name: Render Grafana dashboard provider
+      ansible.builtin.template:
+        src: grafana/dashboards/homelab.yaml.j2
+        dest: "{{ monitoring_datasets['grafana-provisioning'].nfs.client_mount_point }}/dashboards/homelab.yaml"
+        mode: '0640'
+      tags: ['copy-config-to-nfs', 'grafana-provisioning']
+
+    - name: Render Grafana dashboards
+      ansible.builtin.template:
+        src: "grafana/dashboards/{{ item }}.json.j2"
+        dest: "{{ monitoring_datasets['grafana-provisioning'].nfs.client_mount_point }}/dashboards/json/{{ item }}.json"
+        mode: '0640'
+      loop:
+        - container-image-updates
+      tags: ['copy-config-to-nfs', 'grafana-provisioning']
+
 - name: Configure nginx for the monitoring stack
   hosts: podman_servers
   become: yes

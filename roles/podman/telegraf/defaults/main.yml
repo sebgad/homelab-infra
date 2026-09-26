@@ -20,6 +20,14 @@ telegraf_pod_network_collector: /usr/local/bin/podman-pod-network-metrics
 # more room than the exec input's 5s default.
 telegraf_pod_network_timeout: "20s"
 
+# Image update status (podman auto-update --dry-run). Every run asks the
+# registry for the digest behind each container's tag - a manifest HEAD, which
+# Docker Hub does not count against the pull limit - so hourly is cheap. The
+# timeout covers the pods with many images (nextcloud has 8), checked in turn.
+# See docs/image-update-strategy.md#seeing-what-is-pending.
+telegraf_auto_update_interval: "1h"
+telegraf_auto_update_timeout: "120s"
+
 # Collection / flush cadence
 telegraf_interval: "60s"
 
