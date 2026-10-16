@@ -89,9 +89,12 @@
     # in the UI - the file is the source of truth.
     - name: Render Grafana alert provisioning
       ansible.builtin.template:
-        src: grafana/alerting/zfs-backup-alerts.yaml.j2
-        dest: "{{ monitoring_datasets['grafana-provisioning'].nfs.client_mount_point }}/alerting/zfs-backup-alerts.yaml"
+        src: "grafana/alerting/{{ item }}.yaml.j2"
+        dest: "{{ monitoring_datasets['grafana-provisioning'].nfs.client_mount_point }}/alerting/{{ item }}.yaml"
         mode: '0640'
+      loop:
+        - zfs-backup-alerts
+        - service-alerts
       tags: ['copy-config-to-nfs', 'grafana-provisioning']
 
     # Dashboards kept in the repo. The provider is read only at Grafana's

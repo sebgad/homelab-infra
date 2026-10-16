@@ -1,0 +1,114 @@
+# Grafana alert provisioning - managed by Ansible
+# (playbooks/monitoring/monitoring.yml). Read-only in the Grafana UI: change
+# this template and re-run the playbook, editing in the browser is not
+# possible for provisioned objects.
+#
+# Fires when a service's pod has not been `Running` for
+# monitoring_grafana_service_down_minutes. The signal is podman_pod_ps, written
+# every telegraf_interval by the per-user Telegraf agent
+# (roles/podman/telegraf), so the service identity is the podman_user tag.
+---
+apiVersion: 1
+
+# ── Contact point ────────────────────────────────────────────────────────────
+# Same address as the backup alerts, but a contact point of its own so either
+# can be redirected without touching the other.
+contactPoints:
+  - orgId: 1
+    name: service-down-email
+    receivers:
+      - uid: service-down-email
+        type: email
+        settings:
+          addresses: "{{ monitoring_grafana_alert_email }}"
+          singleEmail: true
+
+# ── Rules ────────────────────────────────────────────────────────────────────
+groups:
+  - orgId: 1
+    name: services
+    folder: Services
+    # Evaluated every minute so the mail goes out close to the 10 minute mark
+    # rather than up to one backup-group interval late.
+    interval: {{ monitoring_grafana_service_alert_interval }}
+    rules:
+      # One alert instance per service user. The lookback itself is the
+      # "for how long" - a service alerts once none of its pod_ps samples in
+      # the window said Running - so `for` stays at 0s.
+      #
+      # A stopped .kube unit tears its pod down (podman kube down), which
+      # leaves no podman_pod_ps row at all rather than one saying "Exited".
+      # So the query does not just count Running rows: it starts from the
+      # list of expected service users with 0, adds the Running count on top,
+      # and a service that vanished entirely still comes out as 0.
+      #
+      # "Degraded" (a container in the pod exited) counts as not running.
+      - uid: service-not-running
+        title: Service not running
+        condition: C
+        for: 0s
+        noDataState: Alerting
+        execErrState: Alerting
+        isPaused: false
+        labels:
+          severity: critical
+          component: podman
+        annotations:
+          summary: "Service {% raw %}{{ $labels.podman_user }}{% endraw %} has not been running for {{ monitoring_grafana_service_down_minutes }} minutes"
+          description: >-
+            No podman_pod_ps sample with Status=Running for the pod of
+            {% raw %}{{ $labels.podman_user }}{% endraw %} in the last {{ monitoring_grafana_service_down_minutes }} minutes.
+            Either the pod is down or degraded, or that user's Telegraf agent
+            stopped reporting. On the podman server, as that user:
+            podman pod ps, systemctl --user status {% raw %}{{ $labels.podman_user }}{% endraw %} telegraf.
+        notification_settings:
+          receiver: service-down-email
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: {{ monitoring_grafana_service_down_minutes * 60 }}
+              to: 0
+            datasourceUid: {{ monitoring_grafana_influxdb_datasource_uid }}
+            model:
+              refId: A
+              query: |
+                import "array"
+
+                expected = array.from(rows: [
+{% for user in podman_monitor_users | difference(monitoring_grafana_service_alert_exclude) %}
+                  {podman_user: "{{ user }}", _value: 0}{{ '' if loop.last else ',' }}
+{% endfor %}
+                ])
+
+                running = from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+                  |> range(start: -{{ monitoring_grafana_service_down_minutes }}m)
+                  |> filter(fn: (r) => r._measurement == "podman_pod_ps" and r._field == "Status")
+                  |> filter(fn: (r) => r._value == "Running")
+                  |> group(columns: ["podman_user"])
+                  |> count()
+                  |> keep(columns: ["podman_user", "_value"])
+
+                union(tables: [expected, running])
+                  |> group(columns: ["podman_user"])
+                  |> sum()
+                  |> map(fn: (r) => ({r with _time: now()}))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+              settings:
+                mode: dropNN
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1
