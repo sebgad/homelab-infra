@@ -10,18 +10,34 @@ spec:
   restartPolicy: always
   podManagementPolicy: OrderedReady
   # Resolve this instance's own name to the host rather than to the public
-  # address. Collabora is handed a callback URL built from the public name, and
-  # without this it follows that name out through the router and back in, so
-  # the request arrives at nginx from the WAN address. That address is dynamic
-  # here, which silently broke document editing every time the ISP reconnected:
-  # richdocuments checks the source against wopi_allowlist and rejected it.
-  # Through the host the source is the podman server's own LAN address, which
-  # does not move, and TLS still verifies because nginx serves the same
-  # certificate over that path.
+  # address, so the pod reaching itself by name does not go out through the
+  # router and back in from the dynamic WAN address. Through the host the
+  # source is the podman server's own LAN address, which does not move, and TLS
+  # still verifies because nginx serves the same certificate over that path.
+  #
+  # Collabora no longer uses this path. Since 26.04.5.1 coolwsd refuses to
+  # connect to link-local addresses ("Blocking connection to instance metadata
+  # address"), and the host gateway is 169.254.1.2, so every CheckFileInfo
+  # failed and no document opened. richdocuments instead hands Collabora
+  # wopi_callback_url=http://localhost/, the webserver container in this same
+  # pod. That needs 127.0.0.1 in wopi_allowlist and localhost in
+  # trusted_domains. It also needs overwritecondaddr to exempt 127.0.0.1 from
+  # overwriteprotocol=https, or the settings preset URL Nextcloud hands back
+  # becomes https://localhost/, which nothing in the pod serves, and Collabora
+  # fails with "No child available". User requests arrive with the real client
+  # address, so they still get https. All four are set live with occ, not by
+  # this playbook. The webserver's fastcgi HTTPS param is turned off for the
+  # same 127.0.0.1 peer in webserver/nginx.conf, for the same reason.
+  #
+  # The mail name gets the same treatment for the Mail app: it resolves to the
+  # podman server's LAN address, which from inside a pasta pod is the pod
+  # itself, so IMAP is refused. Through the host gateway it reaches dovecot's
+  # published ports, and IMAPS verifies against dovecot's mail.* certificate.
   hostAliases:
     - ip: {{ NEXTCLOUD_HOST_GATEWAY_IP }}
       hostnames:
         - {{ domain }}
+        - mail.{{ DNS_ZONE.internal.name }}
   containers:
     - name: webserver
       image: {{ nextcloud_webserver_image }}
