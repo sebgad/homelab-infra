@@ -1,0 +1,20 @@
+[Unit]
+Description=Retry NFS mounts that failed at boot
+Documentation=file://{{ nfs_mount_retry_script }}
+# After remote-fs.target so this only picks up what the first round left
+# behind; the target is reached (or fails) once every mount has had its try.
+After=network-online.target remote-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=NFS_MOUNT_RETRY_TIMEOUT={{ nfs_mount_retry_timeout }}
+Environment=NFS_MOUNT_RETRY_INTERVAL={{ nfs_mount_retry_interval }}
+ExecStart={{ nfs_mount_retry_script }}
+# The script gives up on its own deadline; leave it room to say which shares
+# are still missing instead of being killed by systemd first.
+TimeoutStartSec={{ (nfs_mount_retry_timeout | int) + 60 }}
+
+[Install]
+WantedBy=multi-user.target

@@ -16,3 +16,11 @@ nfs_default_mount_options: 'nfsvers=4.1,rw,async,hard,intr'
 nfs_ordering_mount_options:
   - '_netdev'
   - 'x-systemd.mount-timeout=30'
+
+# nfs-mount-retry.service keeps starting the fstab NFS mounts that failed at
+# boot until all are up or this many seconds have passed. The pods' mount guard
+# (kube_mount_guard_timeout in podman/kube-unit) must outlast it, or a pod gives
+# up while its share is still being retried.
+nfs_mount_retry_timeout: 600
+nfs_mount_retry_interval: 10
+nfs_mount_retry_script: /usr/local/sbin/nfs-mount-retry

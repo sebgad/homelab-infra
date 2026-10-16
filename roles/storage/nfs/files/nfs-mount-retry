@@ -1,0 +1,43 @@
+#!/bin/sh
+# Retry the NFS entries in /etc/fstab that did not mount at boot.
+#
+# systemd tries each fstab mount exactly once. When this host boots alongside
+# the NFS server, the first attempts land before the server has exported its
+# ZFS datasets: they fail with "No such file or directory" or hang until
+# x-systemd.mount-timeout kills them, and nothing tries again. The pods' mount
+# guards then wait for shares that never arrive.
+#
+# The missing mounts are started as their systemd .mount units rather than
+# with mount -a, so x-systemd.mount-timeout still bounds each attempt and the
+# units end up active instead of staying failed next to a working mount.
+
+timeout="${NFS_MOUNT_RETRY_TIMEOUT:-600}"
+interval="${NFS_MOUNT_RETRY_INTERVAL:-10}"
+deadline=$(( $(date +%s) + timeout ))
+
+while :; do
+    missing=""
+    for target in $(findmnt --fstab -n -o TARGET -t nfs,nfs4); do
+        findmnt -n --mountpoint "$target" >/dev/null || missing="$missing $target"
+    done
+
+    if [ -z "$missing" ]; then
+        echo "All NFS mounts are up."
+        exit 0
+    fi
+
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+        echo "Still not mounted after ${timeout}s:$missing" >&2
+        exit 1
+    fi
+
+    echo "Not mounted yet:$missing"
+    units=""
+    for target in $missing; do
+        units="$units $(systemd-escape --path --suffix=mount "$target")"
+    done
+    # One call so systemd runs the mount jobs in parallel. A failure here is
+    # expected while the server is still coming up; the loop checks again.
+    systemctl start $units || true
+    sleep "$interval"
+done

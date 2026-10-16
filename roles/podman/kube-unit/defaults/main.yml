@@ -7,6 +7,10 @@
 #                               The unit's TimeoutStartSec is derived from this, so the
 #                               guard's own timeout is the one that fires rather than
 #                               systemd's 90s default cutting it short.
+#                               It outlasts nfs-mount-retry.service (storage/nfs,
+#                               nfs_mount_retry_timeout: 600) with a minute to spare,
+#                               so a share that is still being retried at boot is
+#                               waited for rather than given up on.
 
 kube_nfs_mounts: {}
-kube_mount_guard_timeout: 120
+kube_mount_guard_timeout: 660
