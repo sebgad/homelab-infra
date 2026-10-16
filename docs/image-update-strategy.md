@@ -264,18 +264,18 @@ allowed it, checked to resolve to the running image.
 | app | line pins | exact (manual list) | still floating |
 | --- | --- | --- | --- |
 | authentik | server + ldap `2026.8`, `postgres:18-alpine` | | |
-| bentopdf | | `v2.8.8` — no line tags upstream | |
-| dovecot | `latest-2.4` | | |
+| bentopdf | | `2.8.8` — no line tags upstream | |
+| dovecot | | `2.4.5` — upstream abandoned `latest-2.4` in 2025-11, no `2.4` tag | |
 | fmd | | `0.16.0-alpine` — not checked, no fmd user on podman-server | |
-| homeassistant | `emqx:6`, `influxdb:2`, `postgres:18`, `zigbee2mqtt:2`, `home-assistant:2026.9` | | `grafana:latest-slim` |
+| homeassistant | `emqx:6`, `influxdb:2`, `postgres:18`, `zigbee2mqtt:2`, `home-assistant:2026.10` | | `grafana:latest-slim` |
 | homepage | `v2` | | |
 | immich | `v3` ×2, `redis:8` | vector Postgres | |
-| jellyfin | `10.11` | | |
+| jellyfin | `12` | | |
 | monitoring | `grafana:13.2`, `influxdb:2` | | |
 | netcup | | `v7.0.0` — no line tags upstream | |
 | nextcloud | `postgres:18`, `clamav:1.5`, `redis:8` | | `collabora/code`, `aio-talk`, 2× `sebgad/*` |
 | opencloud | | | both — pod not running, investigate first |
-| paperless | `3.2`, `gotenberg:8`, `redis:8-alpine`, `postgres:18`, `python:3.13-alpine` | `tika:4.0.0` | |
+| paperless | `3.3`, `gotenberg:8`, `redis:8-alpine`, `postgres:18`, `python:3.14-alpine` | `tika:4.1.0` | |
 | roundcube | `1.7.x-fpm-alpine-nonroot`, `postgres:18-alpine` | | `sebgad/*` |
 | rustdesk | `rustdesk-server:1` | | |
 | vaultwarden | `postgres:18` | | `sebgad/*` |
