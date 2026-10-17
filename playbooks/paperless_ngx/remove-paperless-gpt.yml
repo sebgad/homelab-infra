@@ -156,9 +156,11 @@
           exit 0
         fi
 
-        # zfs-autobackup holds its last sent snapshot as the next incremental's
-        # base, which blocks the destroy; see remove-opencloud.yml. Other holds
-        # are left alone and fail the destroy.
+        # zfs-autobackup holds its last sent snapshot as the base of the next
+        # incremental, which blocks the destroy; see remove-opencloud.yml.
+        # Other holds are left alone and fail the destroy.
+        # (No apostrophes in here: Ansible splits free-form shell arguments
+        # and takes a lone one, even in a comment, for an unclosed quote.)
         for SNAP in $(zfs list -H -t snapshot -o name -r "$ROOT"); do
           for TAG in $(zfs holds -H "$SNAP" | cut -f2 | grep '^zfs_autobackup:' || true); do
             zfs release "$TAG" "$SNAP"
