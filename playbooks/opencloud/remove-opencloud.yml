@@ -144,6 +144,7 @@
 
     - name: Unshare and destroy the OpenCloud datasets
       ansible.builtin.shell: |
+        set -eu
         ROOT={{ item | quote }}
 
         if ! zfs list -H "$ROOT" >/dev/null 2>&1; then
@@ -163,6 +164,18 @@
           echo "kept $ROOT (opencloud_remove_data is false)"
           exit 0
         fi
+
+        # zfs-autobackup holds the last snapshot it sent of each dataset as the
+        # base for the next incremental, and a held snapshot makes `zfs destroy
+        # -r` fail. With the source going away there is no next incremental;
+        # the copies on the target keep their own holds. Any other hold is not
+        # ours to drop, so it is left in place and the destroy fails on it.
+        for SNAP in $(zfs list -H -t snapshot -o name -r "$ROOT"); do
+          for TAG in $(zfs holds -H "$SNAP" | cut -f2 | grep '^zfs_autobackup:' || true); do
+            zfs release "$TAG" "$SNAP"
+            echo "released $TAG on $SNAP"
+          done
+        done
 
         # -r takes every child and snapshot with it. The replicated copies on
         # the backup pool are untouched.

@@ -135,6 +135,7 @@
 
     - name: Unshare and destroy the paperless-gpt datasets
       ansible.builtin.shell: |
+        set -eu
         ROOT={{ paperless_gpt_dataset_root | quote }}
 
         if ! zfs list -H "$ROOT" >/dev/null 2>&1; then
@@ -154,6 +155,16 @@
           echo "kept $ROOT (paperless_gpt_remove_data is false)"
           exit 0
         fi
+
+        # zfs-autobackup holds its last sent snapshot as the next incremental's
+        # base, which blocks the destroy; see remove-opencloud.yml. Other holds
+        # are left alone and fail the destroy.
+        for SNAP in $(zfs list -H -t snapshot -o name -r "$ROOT"); do
+          for TAG in $(zfs holds -H "$SNAP" | cut -f2 | grep '^zfs_autobackup:' || true); do
+            zfs release "$TAG" "$SNAP"
+            echo "released $TAG on $SNAP"
+          done
+        done
 
         zfs destroy -r "$ROOT"
         echo "destroyed $ROOT"
