@@ -3,6 +3,20 @@ default_cert_dir: "/etc/nginx/certs"
 nginx_ssl_enabled: true
 nginx_upstream_ssl: false
 client_body_buffer_size: "128k"
+
+# Sources a LAN-only vhost answers. Public DNS carries a wildcard for the root
+# domain, so every name under the internal zone also resolves to the WAN
+# address, and nginx picks a vhost by Host header alone -- without this, anyone
+# on the internet who guesses an internal name reaches it through the public
+# 443. Pods calling a vhost through the host arrive from the host's own LAN
+# address, so the subnet covers them too.
+#
+# A vhost is LAN-only when its domain sits under DNS_ZONE.internal.name; set
+# nginx_lan_only to true or false to override that.
+nginx_lan_allowed_sources:
+  - "{{ LAN_SUBNET }}"
+  - "127.0.0.1"
+  - "::1"
 proxy_headers: |
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;

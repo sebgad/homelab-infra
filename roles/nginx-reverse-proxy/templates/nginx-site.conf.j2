@@ -37,6 +37,14 @@ server {
     ssl_trusted_certificate {{ ssl_trusted_certificate_path }};
 {% endif %}
 
+{% if lan_only %}
+    # LAN-only: this name resolves publicly too (see nginx_lan_allowed_sources)
+{% for source in nginx_lan_allowed_sources %}
+    allow {{ source }};
+{% endfor %}
+    deny all;
+
+{% endif %}
     # Security Headers
     add_header Strict-Transport-Security "max-age={{ hsts_max_age | default('63072000') }}; includeSubDomains; preload" always;
 {% if x_content_type_options is defined %}
@@ -115,6 +123,14 @@ server {
     listen [::]:{{ listen_port | default('80') }};
     server_name {{ domain }};
 
+{% if lan_only %}
+    # LAN-only: this name resolves publicly too (see nginx_lan_allowed_sources)
+{% for source in nginx_lan_allowed_sources %}
+    allow {{ source }};
+{% endfor %}
+    deny all;
+
+{% endif %}
     # Buffer settings
     client_max_body_size {{ client_max_body_size | default('20M') }};
     client_body_buffer_size 128k;
