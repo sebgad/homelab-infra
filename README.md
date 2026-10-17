@@ -184,7 +184,7 @@ reflowing quote style and `yes`/`no` across the repo, and rewriting
 ## Services
 
 authentik · bentopdf · dovecot · fmd · homeassistant · homepage · immich ·
-jellyfin · monitoring · netcup · nextcloud · ollama · opencloud · paperless-ngx ·
+jellyfin · monitoring · netcup · nextcloud · ollama · paperless-ngx ·
 roundcube · rustdesk · spotify · vaultwarden
 
 ## License

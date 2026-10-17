@@ -8,7 +8,7 @@ Reference implementations:
 
 - **Stateless, internal domain** — [playbooks/bentopdf/bentopdf.yml](../playbooks/bentopdf/bentopdf.yml)
 - **Stateful + secrets + external domain** — [playbooks/vaultwarden/vaultwarden.yml](../playbooks/vaultwarden/vaultwarden.yml)
-- **Extra config files pushed into NFS mounts** — [playbooks/opencloud/opencloud.yml](../playbooks/opencloud/opencloud.yml)
+- **Extra config files pushed into NFS mounts** — [playbooks/homepage/deploy_config.yml](../playbooks/homepage/deploy_config.yml)
 
 Naming: `<service>` is the inventory group / `group_vars` directory name and uses
 snake_case (`paperless_ngx`). `<app>` is the podman/systemd unit name and uses kebab-case

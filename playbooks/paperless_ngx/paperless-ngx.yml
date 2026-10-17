@@ -157,22 +157,6 @@
       ignore_errors: yes
       tags: ['nginx-reverse-proxy']
 
-    - name: Generate nginx site configuration for Paperless
-      become: yes
-      ansible.builtin.import_role:
-        name: nginx-reverse-proxy
-        tasks_from: main
-      vars:
-        app_name: "{{ paperless_gpt_app_name }}"
-        nginx_upstream_server: "{{ paperless_gpt_upstream_server }}:{{ paperless_gpt_upstream_port }}"
-        nginx_domain: "{{ paperless_gpt_domain }}"
-        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
-        client_max_body_size: "10M"
-      ignore_errors: yes
-      tags: ['nginx-reverse-proxy', 'nginx-reverse-proxy-paperless-gpt']
-
 - name: Run and verify Paperless deployment
   hosts: podman_servers
   become: yes

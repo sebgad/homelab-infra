@@ -274,7 +274,6 @@ allowed it, checked to resolve to the running image.
 | monitoring | `grafana:13.2`, `influxdb:2` | | |
 | netcup | | `v7.0.0` — no line tags upstream | |
 | nextcloud | `postgres:18`, `clamav:1.5`, `redis:8` | | `collabora/code`, `aio-talk`, 2× `sebgad/*` |
-| opencloud | | | both — pod not running, investigate first |
 | paperless | `3.3`, `gotenberg:8`, `redis:8-alpine`, `postgres:18`, `python:3.14-alpine` | `tika:4.1.0` | |
 | roundcube | `1.7.x-fpm-alpine-nonroot`, `postgres:18-alpine` | | `sebgad/*` |
 | rustdesk | `rustdesk-server:1` | | |
@@ -297,8 +296,6 @@ What is left floating has no line tag upstream to pin to:
 - **`aio-talk`** only publishes date-stamped builds, and upstream ships it to
   follow Nextcloud AIO.
 - **Your own `sebgad/*` rebuilds** — see below.
-- **Opencloud** is not running; its rolling image has no line tags, while the
-  stable `opencloudeu/opencloud` has `:4`. Decide which one before pinning.
 
 ### Tag your own rebuilds
 
@@ -392,7 +389,7 @@ same cadence as line moves.
 
 | tier | apps | line moves |
 | --- | --- | --- |
-| internet-facing / auth / secrets | authentik, vaultwarden, nextcloud, opencloud, roundcube, dovecot, fmd, rustdesk | check monthly, move promptly when the current line reaches end of support |
+| internet-facing / auth / secrets | authentik, vaultwarden, nextcloud, roundcube, dovecot, fmd, rustdesk | check monthly, move promptly when the current line reaches end of support |
 | internal apps | jellyfin, paperless, immich, homeassistant, homepage, bentopdf, netcup | when there is a reason to |
 | stateful infrastructure | postgres, redis, influxdb | **majors only on purpose**, each with its own runbook |
 | your own rebuilds | `sebgad/*` | your build cadence |

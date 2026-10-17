@@ -1,0 +1,167 @@
+---
+# Remove what is left of paperless-gpt. The container itself was dropped from
+# the paperless pod long ago (paperless-ai-suggest replaced it); its vhost, its
+# prompts NFS share and that share's ZFS dataset outlived it.
+#
+# The ollama-backend route (add_paperless_gpt_route.yml) is NOT part of this:
+# despite the name, paperless-ai-suggest reaches the LLM through it.
+#
+# Run it AFTER redeploying paperless without the prompts dataset
+#   playbooks/paperless_ngx/paperless-ngx.yml
+#     --tags podman-user-setup,deploy-app,podman-kube-start
+# The pod bind-mounts every dataset in paperless_datasets and its unit waits
+# for each of them to be mounted, so unmounting the share under a pod that
+# still expects it would hold the next paperless start until the mount guard
+# times out. The first play checks for that and stops.
+#
+# DATA: paperless_gpt_remove_data defaults to true and destroys the prompts
+# dataset, snapshots included. Pass `-e paperless_gpt_remove_data=false` to keep
+# it (it is only unshared then). The replicated copies under
+# backup/zfs-autobackup are not touched.
+#
+# Every play is idempotent.
+
+- name: Check paperless no longer uses the paperless-gpt share
+  hosts: podman_servers
+  become: yes
+  gather_facts: no
+
+  vars:
+    paperless_gpt_mount_root: "{{ paperless_storage_root }}/paperless-gpt"
+
+  tasks:
+    - name: Look for the share in the paperless kube unit
+      ansible.builtin.command: >-
+        grep -l -F {{ paperless_gpt_mount_root | quote }}
+        {{ (paperless_user_home ~ '/.config/containers/systemd/' ~ paperless_app_name ~ '.kube') | quote }}
+      register: paperless_gpt_unit_ref
+      changed_when: false
+      failed_when: paperless_gpt_unit_ref.rc > 1
+      tags: ['remove-nfs-mounts']
+
+    - name: Fail if paperless still waits for the share
+      ansible.builtin.assert:
+        that:
+          - paperless_gpt_unit_ref.rc == 1
+        fail_msg: >-
+          The paperless kube unit still references {{ paperless_gpt_mount_root }}.
+          Redeploy paperless first (paperless-ngx.yml --tags
+          podman-user-setup,deploy-app,podman-kube-start), then run this again.
+      tags: ['remove-nfs-mounts']
+
+- name: Remove the paperless-gpt nginx vhost
+  hosts: podman_servers
+  become: yes
+  gather_facts: no
+
+  tasks:
+    - name: Remove the paperless-gpt nginx site
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/nginx/sites-enabled/paperless-gpt.conf
+        - /etc/nginx/sites-available/paperless-gpt.conf
+      register: paperless_gpt_nginx_removed
+      tags: ['nginx-reverse-proxy']
+
+    - name: Test nginx configuration
+      ansible.builtin.command: nginx -t
+      register: paperless_gpt_nginx_test
+      failed_when: "'successful' not in paperless_gpt_nginx_test.stderr"
+      changed_when: false
+      when: paperless_gpt_nginx_removed is changed
+      tags: ['nginx-reverse-proxy']
+
+    - name: Reload nginx
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+      when: paperless_gpt_nginx_removed is changed
+      tags: ['nginx-reverse-proxy']
+
+- name: Unmount the paperless-gpt NFS share
+  hosts: podman_servers
+  become: yes
+  gather_facts: no
+
+  vars:
+    paperless_gpt_mount_root: "{{ paperless_storage_root }}/paperless-gpt"
+
+  tasks:
+    # By path rather than from paperless_datasets: the dataset is gone from
+    # group_vars, and this also catches anything else mounted under the root.
+    - name: Find paperless-gpt mounts and fstab entries
+      ansible.builtin.shell: |
+        {
+          findmnt -rn -o TARGET
+          awk '$1 !~ /^#/ { print $2 }' /etc/fstab
+        } | awk -v root={{ paperless_gpt_mount_root | quote }} \
+              '$0 == root || index($0, root "/") == 1' | sort -u
+      register: paperless_gpt_mounts
+      changed_when: false
+      tags: ['remove-nfs-mounts']
+
+    # state: absent unmounts and drops the fstab entry in one go.
+    - name: Unmount the paperless-gpt shares and remove their fstab entries
+      ansible.posix.mount:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ paperless_gpt_mounts.stdout_lines }}"
+      tags: ['remove-nfs-mounts']
+
+    - name: Remove the empty paperless-gpt mount point directories
+      ansible.builtin.file:
+        path: "{{ paperless_gpt_mount_root }}"
+        state: absent
+      tags: ['remove-nfs-mounts']
+
+- name: Unshare and destroy the paperless-gpt ZFS dataset
+  hosts: nfs_servers
+  become: yes
+  gather_facts: no
+
+  vars:
+    paperless_gpt_remove_data: true
+    paperless_gpt_dataset_root: "{{ paperless_fast_dataset_root }}/paperless-gpt"
+
+  tasks:
+    - name: Check the dataset root is the paperless-gpt one
+      ansible.builtin.assert:
+        that:
+          - paperless_gpt_dataset_root is match('^[^/]+/[^/]+/paperless-gpt$')
+        fail_msg: "Refusing to touch {{ paperless_gpt_dataset_root }}."
+      tags: ['remove-zfs-datasets']
+
+    - name: Unshare and destroy the paperless-gpt datasets
+      ansible.builtin.shell: |
+        ROOT={{ paperless_gpt_dataset_root | quote }}
+
+        if ! zfs list -H "$ROOT" >/dev/null 2>&1; then
+          echo "$ROOT does not exist"
+          exit 0
+        fi
+
+        # Drops the NFS exports immediately, whether or not the data goes.
+        for DATASET in $(zfs list -H -r -o name "$ROOT"); do
+          if [ "$(zfs get -H -o source sharenfs "$DATASET")" = "local" ]; then
+            zfs set sharenfs=off "$DATASET"
+            echo "unshared $DATASET"
+          fi
+        done
+
+        if [ "{{ paperless_gpt_remove_data | bool }}" != "True" ]; then
+          echo "kept $ROOT (paperless_gpt_remove_data is false)"
+          exit 0
+        fi
+
+        zfs destroy -r "$ROOT"
+        echo "destroyed $ROOT"
+      register: paperless_gpt_zfs
+      changed_when: "'unshared' in paperless_gpt_zfs.stdout or 'destroyed' in paperless_gpt_zfs.stdout"
+      tags: ['remove-zfs-datasets']
+
+    - name: Show the ZFS result
+      ansible.builtin.debug:
+        msg: "{{ paperless_gpt_zfs.stdout_lines }}"
+      tags: ['remove-zfs-datasets']

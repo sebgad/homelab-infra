@@ -16,7 +16,7 @@ service as a reference and mirror its structure:
 
 - stateless, internal domain → `playbooks/bentopdf/` + `inventories/production/group_vars/bentopdf/`
 - persistent storage + secrets + external domain → `playbooks/vaultwarden/` + `inventories/production/group_vars/vaultwarden/`
-- config files pushed into NFS mounts before start → `playbooks/opencloud/`
+- config files pushed into NFS mounts before start → `playbooks/homepage/` (`deploy_config.yml`)
 
 Consistency with the existing services beats any improvement you might have in mind.
 Match their play order, tag names, variable naming and comment style.

@@ -1,0 +1,264 @@
+---
+# Remove OpenCloud from the homelab. Modelled on playbooks/fmd/remove-fmd.yml,
+# with one difference: it works from paths and dataset roots, not from
+# opencloud_datasets. The live deployment has ldap/* datasets and mounts that
+# group_vars no longer lists, and a per-dataset loop would leave them behind.
+#
+# It reads inventories/<env>/group_vars/opencloud/env.yml, so run this BEFORE
+# deleting that directory or the [opencloud:children] group from hosts.ini.
+#
+# Order is load-bearing: the NFS shares are mounted inside the podman user's
+# home, so they are unmounted before `userdel -r`, or the recursive delete walks
+# into the NFS exports and wipes the data on the NFS server. The user play
+# checks for that and stops.
+#
+# DATA: opencloud_remove_data defaults to true and destroys both dataset roots
+# (opencloud_fast_dataset_root and opencloud_dataset_root), snapshots included.
+# Pass `-e opencloud_remove_data=false` to keep them (they are only unshared
+# then). The replicated copies under backup/zfs-autobackup are not touched.
+#
+# Every play is idempotent.
+
+- name: Stop OpenCloud and remove its podman objects
+  hosts: podman_servers
+  become: yes
+  gather_facts: no
+
+  tasks:
+    - name: Look up the OpenCloud podman user
+      ansible.builtin.command: "id -u {{ opencloud_user }}"
+      register: opencloud_id
+      changed_when: false
+      failed_when: false
+      tags: ['stop-app', 'remove-app']
+
+    - name: Record whether the OpenCloud podman user still exists
+      ansible.builtin.set_fact:
+        opencloud_user_exists: "{{ opencloud_id.rc == 0 }}"
+        podman_user_uid: "{{ opencloud_id.stdout | trim }}"
+      tags: ['stop-app', 'remove-app']
+
+    # Quadlet units are enabled by the .kube file's [Install] section; removing
+    # the user's home below is the disable. Stopping is enough here.
+    - name: Stop the OpenCloud kube unit
+      ansible.builtin.systemd:
+        name: "{{ opencloud_app_name }}"
+        state: stopped
+        scope: user
+      become_user: "{{ opencloud_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid | default('') }}"
+      when: opencloud_user_exists
+      failed_when: false
+      tags: ['stop-app', 'remove-app']
+
+    # Pods, containers, secrets, images and volumes in one go. Not fatal:
+    # `userdel -r` below deletes this storage with the home anyway.
+    - name: Reset the OpenCloud user's podman storage
+      ansible.builtin.command: podman system reset --force
+      args:
+        chdir: "{{ opencloud_user_home }}"
+      become_user: "{{ opencloud_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid | default('') }}"
+      when: opencloud_user_exists
+      failed_when: false
+      tags: ['remove-app']
+
+- name: Remove the OpenCloud nginx vhost
+  hosts: podman_servers
+  become: yes
+  gather_facts: no
+
+  tasks:
+    - name: Remove the OpenCloud nginx site
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/etc/nginx/sites-enabled/{{ opencloud_app_name }}.conf"
+        - "/etc/nginx/sites-available/{{ opencloud_app_name }}.conf"
+      register: opencloud_nginx_removed
+      tags: ['nginx-reverse-proxy']
+
+    - name: Test nginx configuration
+      ansible.builtin.command: nginx -t
+      register: opencloud_nginx_test
+      failed_when: "'successful' not in opencloud_nginx_test.stderr"
+      changed_when: false
+      when: opencloud_nginx_removed is changed
+      tags: ['nginx-reverse-proxy']
+
+    - name: Reload nginx
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+      when: opencloud_nginx_removed is changed
+      tags: ['nginx-reverse-proxy']
+
+- name: Unmount the OpenCloud NFS shares on the podman servers
+  hosts: podman_servers
+  become: yes
+  gather_facts: no
+
+  tasks:
+    - name: Find OpenCloud mounts and fstab entries under its home
+      ansible.builtin.shell: |
+        {
+          findmnt -rn -o TARGET
+          awk '$1 !~ /^#/ { print $2 }' /etc/fstab
+        } | awk -v home={{ opencloud_user_home | quote }} \
+              '$0 == home || index($0, home "/") == 1' | sort -u
+      register: opencloud_mounts
+      changed_when: false
+      tags: ['remove-nfs-mounts']
+
+    # state: absent unmounts and drops the fstab entry in one go.
+    - name: Unmount the OpenCloud shares and remove their fstab entries
+      ansible.posix.mount:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ opencloud_mounts.stdout_lines }}"
+      tags: ['remove-nfs-mounts']
+
+- name: Unshare and destroy the OpenCloud ZFS datasets
+  hosts: nfs_servers
+  become: yes
+  gather_facts: no
+
+  vars:
+    opencloud_remove_data: true
+    opencloud_dataset_roots:
+      - "{{ opencloud_fast_dataset_root }}"
+      - "{{ opencloud_dataset_root }}"
+
+  tasks:
+    # zfs destroy -r on a root is only safe if the root is OpenCloud's own.
+    - name: Check both dataset roots are OpenCloud's
+      ansible.builtin.assert:
+        that:
+          - item is match('^[^/]+/opencloud$')
+        fail_msg: "Refusing to touch {{ item }}: not a <pool>/opencloud root."
+      loop: "{{ opencloud_dataset_roots }}"
+      tags: ['remove-zfs-datasets']
+
+    - name: Unshare and destroy the OpenCloud datasets
+      ansible.builtin.shell: |
+        ROOT={{ item | quote }}
+
+        if ! zfs list -H "$ROOT" >/dev/null 2>&1; then
+          echo "$ROOT does not exist"
+          exit 0
+        fi
+
+        # Drops the NFS exports immediately, whether or not the data goes.
+        for DATASET in $(zfs list -H -r -o name "$ROOT"); do
+          if [ "$(zfs get -H -o source sharenfs "$DATASET")" = "local" ]; then
+            zfs set sharenfs=off "$DATASET"
+            echo "unshared $DATASET"
+          fi
+        done
+
+        if [ "{{ opencloud_remove_data | bool }}" != "True" ]; then
+          echo "kept $ROOT (opencloud_remove_data is false)"
+          exit 0
+        fi
+
+        # -r takes every child and snapshot with it. The replicated copies on
+        # the backup pool are untouched.
+        zfs destroy -r "$ROOT"
+        echo "destroyed $ROOT"
+      loop: "{{ opencloud_dataset_roots }}"
+      register: opencloud_zfs
+      changed_when: "'unshared' in opencloud_zfs.stdout or 'destroyed' in opencloud_zfs.stdout"
+      tags: ['remove-zfs-datasets']
+
+    - name: Show the ZFS result
+      ansible.builtin.debug:
+        msg: "{{ opencloud_zfs.results | map(attribute='stdout_lines') | list }}"
+      tags: ['remove-zfs-datasets']
+
+- name: Remove the OpenCloud podman user
+  hosts: podman_servers
+  become: yes
+  gather_facts: no
+
+  tasks:
+    - name: Look up the OpenCloud podman user
+      ansible.builtin.command: "id -u {{ opencloud_user }}"
+      register: opencloud_id
+      changed_when: false
+      failed_when: false
+      tags: ['remove-podman-user']
+
+    - name: Record whether the OpenCloud podman user still exists
+      ansible.builtin.set_fact:
+        opencloud_user_exists: "{{ opencloud_id.rc == 0 }}"
+        podman_user_uid: "{{ opencloud_id.stdout | trim }}"
+      tags: ['remove-podman-user']
+
+    # The last line of defence for the data: `userdel -r` deletes the home
+    # recursively, and the NFS shares are mounted inside it.
+    - name: Check nothing is still mounted under the OpenCloud home
+      ansible.builtin.shell: |
+        findmnt -rn -o TARGET |
+          awk -v home={{ opencloud_user_home | quote }} '$0 == home || index($0, home "/") == 1'
+      register: opencloud_home_mounts
+      changed_when: false
+      tags: ['remove-podman-user']
+
+    - name: Fail if the OpenCloud home still has mounts under it
+      ansible.builtin.assert:
+        that:
+          - opencloud_home_mounts.stdout | trim | length == 0
+        fail_msg: >-
+          Still mounted under {{ opencloud_user_home }}:
+          {{ opencloud_home_mounts.stdout_lines | join(', ') }}. Unmount these
+          (run this playbook with --tags remove-nfs-mounts) before deleting the
+          user, or userdel -r would delete the data on the NFS server.
+      tags: ['remove-podman-user']
+
+    - name: Disable linger for the OpenCloud user
+      ansible.builtin.command: "loginctl disable-linger {{ opencloud_user }}"
+      register: opencloud_disable_linger
+      changed_when: opencloud_disable_linger.rc == 0
+      failed_when: false
+      when: opencloud_user_exists
+      tags: ['remove-podman-user']
+
+    # Without this user@<uid>.service keeps running -- with its podman-monitor
+    # and image-prune timers -- after the account is gone.
+    - name: Stop the OpenCloud systemd user instance
+      ansible.builtin.systemd:
+        name: "user@{{ podman_user_uid }}.service"
+        state: stopped
+      when: opencloud_user_exists
+      failed_when: false
+      tags: ['remove-podman-user']
+
+    - name: Remove the OpenCloud user and its home directory
+      ansible.builtin.user:
+        name: "{{ opencloud_user }}"
+        state: absent
+        remove: yes
+        force: yes
+      when: opencloud_user_exists
+      tags: ['remove-podman-user']
+
+    # userdel drops these on current shadow-utils, but not on every version the
+    # hosts have run, and a stale range would be handed out twice.
+    - name: Remove the OpenCloud subuid and subgid ranges
+      ansible.builtin.lineinfile:
+        path: "{{ item }}"
+        regexp: "^{{ opencloud_user }}:"
+        state: absent
+      loop:
+        - /etc/subuid
+        - /etc/subgid
+      tags: ['remove-podman-user']
+
+    - name: Remove any leftover OpenCloud home directory
+      ansible.builtin.file:
+        path: "{{ opencloud_user_home }}"
+        state: absent
+      tags: ['remove-podman-user']
