@@ -1,4 +1,8 @@
 ---
+# No -proposed pocket: that is Ubuntu's pre-release staging area, and with
+# Automatic-Reboot below its packages would install and reboot unattended.
+# Tagged so the role can run alone -- the setup-system playbooks that include
+# it also dist-upgrade and reboot.
 - name: Create unattended-upgrades configuration
   ansible.builtin.copy:
     content: |
@@ -8,7 +12,6 @@
         "${distro_id}ESMApps:${distro_codename}-apps-security";
         "${distro_id}ESM:${distro_codename}-infra-security";
         "${distro_id}:${distro_codename}-updates";
-        "${distro_id}:${distro_codename}-proposed";
       };
       Unattended-Upgrade::Remove-Unused-Dependencies "true";
       Unattended-Upgrade::Automatic-Reboot "true";
@@ -16,18 +19,22 @@
     owner: root
     group: root
     mode: '0644'
+  tags: ['unattended-upgrades']
 
 - name: Ensure unattended-upgrades is installed
   ansible.builtin.apt:
     name: unattended-upgrades
     state: present
+  tags: ['unattended-upgrades']
 
 - name: Enable unattended-upgrades
   ansible.builtin.systemd:
     name: unattended-upgrades
     state: started
     enabled: yes
+  tags: ['unattended-upgrades']
 
 - name: Set Timezone to Europe/Berlin
   community.general.timezone:
     name: Europe/Berlin
+  tags: ['unattended-upgrades']
