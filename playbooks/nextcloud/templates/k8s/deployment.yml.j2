@@ -84,6 +84,13 @@ spec:
       # 18 is the newest this Nextcloud accepts (settings' SupportedDatabase
       # check allows 14 to 18).
       image: {{ nextcloud_postgres_image }}
+      # The image's postgresql.conf leaves shared_buffers at 128MB, against a
+      # 2.7G database, and serverinfo's pg.cache_hit_ratio check warned below
+      # 99%. 256MB is its recommendation; the "25% of RAM" rule of thumb is for
+      # a dedicated database host, not one sharing 14G with every pod. Only
+      # read at startup, so it takes a pod restart. The entrypoint hands args
+      # starting with "-" to postgres.
+      args: ["-c", "shared_buffers=256MB"]
       env:
         - name: POSTGRES_DB
           value: nextcloud
