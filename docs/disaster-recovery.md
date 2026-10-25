@@ -307,8 +307,10 @@ Ranked by how likely each is to hurt.
    `wg0.conf` and the ZFS key. Until it is assembled and verified, a workstation loss and
    an NFS server loss on the same day is unrecoverable.
 3. **The ZFS encryption key is unmanaged and undocumented** (see above).
-4. **Proxmox host configuration is not captured** — bridges, storage definitions,
-   `/etc/pve`. The VMs can be rebuilt from scripts; the hypervisor underneath them cannot.
+4. **Proxmox host configuration is barely captured** — only the internal storage bridge
+   (`playbooks/proxmox_servers/setup-network.yml`). `vmbr0`, the storage definitions and
+   `/etc/pve` are not. The VMs can be rebuilt from scripts; the hypervisor underneath them
+   cannot.
 5. **The restore has never been tested.** Everything above is reasoning about the system,
    not a transcript of a drill that worked.
 

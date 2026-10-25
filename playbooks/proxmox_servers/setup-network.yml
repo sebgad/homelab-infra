@@ -1,0 +1,78 @@
+---
+# The host-internal storage bridge on the Proxmox host. Attaching it to the
+# VMs (`qm set <id> --net1 virtio,bridge=vmbr1`) and addressing it inside them
+# is a separate step.
+#
+# The bridge lives in its own file under /etc/network/interfaces.d/ rather than
+# in /etc/network/interfaces: the Proxmox GUI rewrites the main file whenever a
+# network change is applied there, and would drop or duplicate a managed block.
+#
+# Applying is `ifreload -a` (ifupdown2), which only touches interfaces whose
+# config changed -- vmbr0 and the running VMs are left alone.
+
+- name: Configure the Proxmox host-internal storage bridge
+  hosts: proxmox_servers
+  become: no
+  gather_facts: no
+
+  vars:
+    storage_bridge_file: "/etc/network/interfaces.d/{{ STORAGE_NETWORK.bridge }}"
+
+  tasks:
+    - name: Check this is a Proxmox host with ifupdown2
+      ansible.builtin.command: dpkg-query -W -f='${Status}' pve-manager ifupdown2
+      register: proxmox_packages
+      changed_when: false
+      failed_when: proxmox_packages.stdout.count('install ok installed') != 2
+      tags: ['storage-bridge']
+
+    # Without this line a file in interfaces.d is silently ignored, and the
+    # bridge would only appear after someone adds it by hand.
+    - name: Check /etc/network/interfaces sources interfaces.d
+      ansible.builtin.command: grep -Eq '^\s*source(-directory)?\s+/etc/network/interfaces\.d' /etc/network/interfaces
+      changed_when: false
+      tags: ['storage-bridge']
+
+    - name: Check the bridge is not already defined elsewhere
+      ansible.builtin.shell: >-
+        grep -lE '^\s*(auto|iface)\s+{{ STORAGE_NETWORK.bridge }}(\s|$)'
+        /etc/network/interfaces /etc/network/interfaces.d/* 2>/dev/null
+        | grep -vx {{ storage_bridge_file | quote }}
+      register: storage_bridge_elsewhere
+      changed_when: false
+      failed_when: storage_bridge_elsewhere.rc == 0
+      tags: ['storage-bridge']
+
+    - name: Write the storage bridge definition
+      ansible.builtin.template:
+        src: storage-bridge.j2
+        dest: "{{ storage_bridge_file }}"
+        owner: root
+        group: root
+        mode: '0644'
+      register: storage_bridge_config
+      tags: ['storage-bridge']
+
+    # Parse the whole configuration before applying it: a broken file here
+    # would otherwise surface as a host without networking.
+    - name: Syntax-check the network configuration
+      ansible.builtin.command: ifup --all --syntax-check
+      changed_when: false
+      when: storage_bridge_config is changed
+      tags: ['storage-bridge']
+
+    - name: Apply the network configuration
+      ansible.builtin.command: ifreload -a
+      when: storage_bridge_config is changed
+      tags: ['storage-bridge']
+
+    - name: Show the storage bridge
+      ansible.builtin.command: "ip -br addr show dev {{ STORAGE_NETWORK.bridge }}"
+      register: storage_bridge_state
+      changed_when: false
+      tags: ['storage-bridge']
+
+    - name: Report the storage bridge
+      ansible.builtin.debug:
+        msg: "{{ storage_bridge_state.stdout }}"
+      tags: ['storage-bridge']
