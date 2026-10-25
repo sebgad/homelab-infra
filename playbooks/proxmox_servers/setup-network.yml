@@ -271,8 +271,33 @@
   become: no
   gather_facts: no
 
+  vars:
+    storage_peer_address: "{{ STORAGE_NETWORK.addresses.nfs_server | split('/') | first }}"
+    storage_peer_mac: "{{ hostvars[groups['proxmox_servers'][0]].storage_nic_macs.nfs_server }}"
+
   tasks:
-    - name: Ping nfs-server on its storage address
-      ansible.builtin.command: "ping -c 3 -W 2 {{ STORAGE_NETWORK.addresses.nfs_server | split('/') | first }}"
+    # Neighbour resolution rather than ping: the cloud images ship without
+    # iputils-ping, and TCP is still closed -- the firewalls only admit
+    # LAN_SUBNET until the NFS move. ARP sits below the firewall, and getting
+    # back the MAC Proxmox gave nfs-server's storage NIC proves the right VM
+    # answered. The UDP datagram only exists to make the kernel resolve.
+    - name: Resolve nfs-server's storage address to its NIC
+      ansible.builtin.shell: |
+        timeout 2 bash -c 'echo > /dev/udp/{{ storage_peer_address }}/9' || true
+        sleep 1
+        ip neigh show {{ storage_peer_address }}
+      args:
+        executable: /bin/bash
+      register: storage_peer_neigh
+      until: >-
+        (storage_peer_neigh.stdout | lower) is search('lladdr ' ~ storage_peer_mac)
+        and storage_peer_neigh.stdout is not search('FAILED|INCOMPLETE')
+      retries: 5
+      delay: 2
       changed_when: false
+      tags: ['storage-guest']
+
+    - name: Report the storage link
+      ansible.builtin.debug:
+        msg: "{{ storage_peer_neigh.stdout }}"
       tags: ['storage-guest']
