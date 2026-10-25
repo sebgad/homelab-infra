@@ -1,7 +1,14 @@
 ---
-# The host-internal storage bridge on the Proxmox host. Attaching it to the
-# VMs (`qm set <id> --net1 virtio,bridge=vmbr1`) and addressing it inside them
-# is a separate step.
+# The host-internal storage network (STORAGE_NETWORK in group_vars/all), in
+# three steps, each with its own tag:
+#
+#   storage-bridge  the bridge on the Proxmox host
+#   storage-nic     a NIC on that bridge for every VM in STORAGE_NETWORK.vms,
+#                   hot-plugged, so the VMs keep running
+#   storage-guest   that NIC's address inside each VM, then a ping across
+#
+# storage-guest needs the MAC addresses storage-nic reads back, so its tasks
+# run under both tags.
 #
 # The bridge lives in its own file under /etc/network/interfaces.d/ rather than
 # in /etc/network/interfaces: the Proxmox GUI rewrites the main file whenever a
@@ -102,3 +109,170 @@
       ansible.builtin.debug:
         msg: "{{ storage_bridge_state.stdout }}"
       tags: ['storage-bridge']
+
+- name: Attach the storage NIC to the VMs
+  hosts: proxmox_servers
+  become: no
+  gather_facts: no
+
+  tasks:
+    # Idempotent per VM: a NIC already on the bridge is reported, not doubled.
+    # A new one goes into the first free netN slot. If the VM cannot take it
+    # live (hotplug without `network`), qm parks it as a pending change, and
+    # the task fails rather than leave a NIC that only appears after a restart.
+    - name: Attach a NIC on the storage bridge to each VM
+      ansible.builtin.shell: |
+        set -eu
+        VMID={{ item.value | int }}
+        BRIDGE={{ STORAGE_NETWORK.bridge | quote }}
+        on_bridge() { qm config "$VMID" --current | grep -E "^net[0-9]+: .*bridge=$BRIDGE(,|$)" || true; }
+
+        if [ -z "$(on_bridge)" ]; then
+          for i in $(seq 1 31); do
+            if ! qm config "$VMID" | grep -q "^net$i:"; then
+              qm set "$VMID" --net$i "virtio,bridge=$BRIDGE"
+              echo "attached net$i"
+              break
+            fi
+          done
+        fi
+
+        NIC=$(on_bridge)
+        if [ -z "$NIC" ]; then
+          echo "VM $VMID has no live NIC on $BRIDGE (pending hot-plug?): $(qm pending "$VMID" | grep -E "net[0-9]+" | tr '\n' ' ')" >&2
+          exit 1
+        fi
+        echo "$NIC"
+      loop: "{{ STORAGE_NETWORK.vms | dict2items }}"
+      loop_control:
+        label: "{{ item.key }} ({{ item.value }})"
+      register: storage_nics
+      changed_when: "'attached' in storage_nics.stdout"
+      tags: ['storage-nic', 'storage-guest']
+
+    - name: Record each VM's storage NIC MAC address
+      ansible.builtin.set_fact:
+        storage_nic_macs: >-
+          {{ storage_nic_macs | default({}) | combine({
+               item.item.key: (item.stdout_lines[-1] | regex_search('=([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5})', '\\1') | first | lower)
+             }) }}
+      loop: "{{ storage_nics.results }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+      tags: ['storage-nic', 'storage-guest']
+
+    - name: Report the storage NICs
+      ansible.builtin.debug:
+        msg: "{{ storage_nic_macs }}"
+      tags: ['storage-nic', 'storage-guest']
+
+# cloud-init keeps running in these VMs, but no longer writes their network:
+# Proxmox puts every netN into the cloud-init data, and without this cloud-init
+# would configure the new NIC itself (DHCP, which vmbr1 does not have) beside
+# the netplan file below. eth0 stays as cloud-init last wrote it, in
+# 50-cloud-init.yaml -- ipconfig0 changes in Proxmox no longer reach the VM.
+#
+# Proxmox derives cloud-init's instance-id from that data, so the next VM start
+# counts as a new instance and regenerates the SSH host keys -- accepted; clear
+# the old ones with `ssh-keygen -R <host>` afterwards.
+- name: Address the storage NIC inside the VMs
+  hosts: nfs_servers:podman_servers
+  become: yes
+  gather_facts: no
+
+  vars:
+    storage_network_member: "{{ 'nfs_server' if 'nfs_servers' in group_names else 'podman_server' }}"
+    storage_nic_mac: "{{ hostvars[groups['proxmox_servers'][0]].storage_nic_macs[storage_network_member] | default('') }}"
+    storage_nic_address: "{{ STORAGE_NETWORK.addresses[storage_network_member] }}"
+
+  tasks:
+    - name: Check the storage NIC MAC address is known
+      ansible.builtin.assert:
+        that:
+          - storage_nic_mac is match('^([0-9a-f]{2}:){5}[0-9a-f]{2}$')
+        fail_msg: >-
+          No storage NIC MAC for {{ storage_network_member }}. Run this
+          playbook with the storage-nic tasks included (tag storage-guest
+          covers them), and check STORAGE_NETWORK.vms.
+      tags: ['storage-guest']
+
+    - name: Stop cloud-init from writing the network configuration
+      ansible.builtin.copy:
+        dest: /etc/cloud/cloud.cfg.d/99-homelab-network.cfg
+        content: |
+          # Managed by Ansible (playbooks/proxmox_servers/setup-network.yml).
+          # Network is netplan's, managed by playbooks/proxmox_servers/setup-network.yml.
+          network: {config: disabled}
+        owner: root
+        group: root
+        mode: '0644'
+      tags: ['storage-guest']
+
+    - name: Wait for the hot-plugged NIC to appear
+      ansible.builtin.shell: |
+        ip -br link | awk -v mac={{ storage_nic_mac | quote }} 'tolower($3) == mac { print $1 }'
+      register: storage_nic_name
+      until: storage_nic_name.stdout | trim | length > 0
+      retries: 15
+      delay: 2
+      changed_when: false
+      tags: ['storage-guest']
+
+    # Matched by MAC, no set-name: the interface keeps its kernel name, so
+    # nothing has to be renamed on a running system.
+    - name: Write the storage NIC netplan configuration
+      ansible.builtin.copy:
+        dest: /etc/netplan/60-storage.yaml
+        content: |
+          # Managed by Ansible (playbooks/proxmox_servers/setup-network.yml).
+          network:
+            version: 2
+            ethernets:
+              storage0:
+                match:
+                  macaddress: "{{ storage_nic_mac }}"
+                addresses:
+                  - "{{ storage_nic_address }}"
+                mtu: {{ STORAGE_NETWORK.mtu | default(1500) }}
+                dhcp4: false
+                dhcp6: false
+                accept-ra: false
+                optional: true
+        owner: root
+        group: root
+        mode: '0600'
+      register: storage_netplan
+      tags: ['storage-guest']
+
+    - name: Validate the netplan configuration
+      ansible.builtin.command: netplan generate
+      changed_when: false
+      when: storage_netplan is changed
+      tags: ['storage-guest']
+
+    - name: Apply the netplan configuration
+      ansible.builtin.command: netplan apply
+      when: storage_netplan is changed
+      tags: ['storage-guest']
+
+    - name: Show the storage NIC
+      ansible.builtin.command: "ip -br addr show dev {{ storage_nic_name.stdout | trim }}"
+      register: storage_nic_state
+      changed_when: false
+      tags: ['storage-guest']
+
+    - name: Report the storage NIC
+      ansible.builtin.debug:
+        msg: "{{ storage_nic_state.stdout }}"
+      tags: ['storage-guest']
+
+- name: Check podman-server reaches nfs-server over the storage network
+  hosts: podman_servers
+  become: no
+  gather_facts: no
+
+  tasks:
+    - name: Ping nfs-server on its storage address
+      ansible.builtin.command: "ping -c 3 -W 2 {{ STORAGE_NETWORK.addresses.nfs_server | split('/') | first }}"
+      changed_when: false
+      tags: ['storage-guest']
