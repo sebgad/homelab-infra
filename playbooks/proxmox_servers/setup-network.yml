@@ -154,7 +154,7 @@
       ansible.builtin.set_fact:
         storage_nic_macs: >-
           {{ storage_nic_macs | default({}) | combine({
-               item.item.key: (item.stdout_lines[-1] | regex_search('=([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5})', '\\1') | first | lower)
+               item.item.key: (item.stdout_lines[-1] | regex_search('([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}') | lower)
              }) }}
       loop: "{{ storage_nics.results }}"
       loop_control:
