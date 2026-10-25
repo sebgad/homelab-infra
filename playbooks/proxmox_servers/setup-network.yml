@@ -43,6 +43,16 @@
       failed_when: storage_bridge_elsewhere.rc == 0
       tags: ['storage-bridge']
 
+    # A run that wrote the file but failed before ifreload leaves nothing for
+    # the template task to change next time, so apply whenever the bridge is
+    # not up yet as well.
+    - name: Check whether the storage bridge exists
+      ansible.builtin.command: "ip link show dev {{ STORAGE_NETWORK.bridge }}"
+      register: storage_bridge_link
+      changed_when: false
+      failed_when: false
+      tags: ['storage-bridge']
+
     - name: Write the storage bridge definition
       ansible.builtin.template:
         src: storage-bridge.j2
@@ -54,16 +64,32 @@
       tags: ['storage-bridge']
 
     # Parse the whole configuration before applying it: a broken file here
-    # would otherwise surface as a host without networking.
+    # would otherwise surface as a host without networking. The check exits
+    # non-zero on warnings too, and Proxmox's own vmbr0 always draws one
+    # (`bridge-fd 0` is out of ifupdown2's 2-255 range), so only a line that
+    # is not a warning counts as a failure.
     - name: Syntax-check the network configuration
       ansible.builtin.command: ifup --all --syntax-check
+      register: storage_bridge_syntax
       changed_when: false
-      when: storage_bridge_config is changed
+      failed_when: >-
+        storage_bridge_syntax.rc != 0 and
+        (storage_bridge_syntax.stderr_lines | reject('match', '^warning:') | list | length > 0
+         or storage_bridge_syntax.stderr_lines | length == 0)
+      when: storage_bridge_config is changed or storage_bridge_link.rc != 0
+      tags: ['storage-bridge']
+
+    - name: Show syntax-check warnings
+      ansible.builtin.debug:
+        msg: "{{ storage_bridge_syntax.stderr_lines }}"
+      when:
+        - storage_bridge_config is changed or storage_bridge_link.rc != 0
+        - storage_bridge_syntax.stderr_lines | default([]) | length > 0
       tags: ['storage-bridge']
 
     - name: Apply the network configuration
       ansible.builtin.command: ifreload -a
-      when: storage_bridge_config is changed
+      when: storage_bridge_config is changed or storage_bridge_link.rc != 0
       tags: ['storage-bridge']
 
     - name: Show the storage bridge
