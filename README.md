@@ -51,8 +51,10 @@ Every service playbook is the same five-stage pipeline, composed from roles:
    the dataset on the other machine has to be chowned to the mapped ID, not the
    one the container thinks it is using.
 3. **`storage/zfs-nfs`** on the NFS server — creates the datasets with that
-   ownership and sets `sharenfs` scoped to the podman server.
-4. **`storage/nfs`** on the podman server — mounts them.
+   ownership and sets `sharenfs` scoped to the podman server's address on the
+   host-internal storage network.
+4. **`storage/nfs`** on the podman server — mounts them from the NFS server's
+   address on that network ([docs/storage-network.md](docs/storage-network.md)).
 5. **`podman/deploy-app`** — renders a Kubernetes pod manifest, creates any
    Podman secrets from the vault, and starts it as a systemd **user** unit via
    `podman kube play` (`podman/kube-unit`).
@@ -131,6 +133,7 @@ it is stored only inside the homelab it describes — is
 | --- | --- |
 | [disaster-recovery.md](docs/disaster-recovery.md) | what has to survive, and the order to rebuild in |
 | [new-service-workflow.md](docs/new-service-workflow.md) | adding a service, step by step |
+| [storage-network.md](docs/storage-network.md) | NFS over the host-internal bridge, and why the client keeps one connection |
 | [zfs-snapshot-monitoring.md](docs/zfs-snapshot-monitoring.md) | snapshot age as a metric |
 | [zfs-backup-job-monitoring.md](docs/zfs-backup-job-monitoring.md) | whether the backup jobs actually ran |
 | [podman-pod-network-monitoring.md](docs/podman-pod-network-monitoring.md) | per-pod network counters |

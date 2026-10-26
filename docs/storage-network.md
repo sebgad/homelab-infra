@@ -1,0 +1,156 @@
+# Storage Network
+
+NFS between the NFS server and the podman server runs over a network that exists only
+inside the Proxmox host: a bridge with no physical port. Nothing on the LAN can reach
+it or join it. The NFS server exports each podman share to the podman server's address
+on that bridge and to nothing else, and the podman server mounts every share by the
+NFS server's address there. Neither side uses DNS for this.
+
+- Network: [playbooks/proxmox_servers/setup-network.yml](../playbooks/proxmox_servers/setup-network.yml)
+- Exports: [roles/storage/zfs-nfs](../roles/storage/zfs-nfs), mounts: [roles/storage/nfs](../roles/storage/nfs)
+- Firewall rule: [playbooks/nfs_servers/setup-services.yml](../playbooks/nfs_servers/setup-services.yml) (tag `ufw`)
+- Addresses: `STORAGE_NETWORK` in `inventories/<env>/group_vars/all/env.yml`
+
+## Why
+
+- **`sec=sys` trusts the client's IP address.** An export to the podman server's LAN
+  name is open to any LAN machine that claims that address. On the internal bridge,
+  that address can only belong to the VM Proxmox put there.
+- **Name-based exports depend on the NFS server's DNS.** `exportfs` resolves every
+  hostname each time the exports are reloaded, and every `zfs set sharenfs` reloads
+  them. An export whose name doesn't resolve at that moment simply drops out. See
+  [What went wrong during the move](#what-went-wrong-during-the-move).
+
+## Layout
+
+```yaml
+# inventories/<env>/group_vars/all/env.yml
+STORAGE_NETWORK:
+  bridge: vmbr1
+  cidr: <subnet>
+  mtu: 1500
+  addresses:
+    proxmox: <host>/24        # the Proxmox host itself; drop it to keep the host off
+    nfs_server: <a>/24
+    podman_server: <b>/24
+  vms:                        # Proxmox VM IDs that get a NIC on the bridge
+    nfs_server: <vmid>
+    podman_server: <vmid>
+
+STORAGE_NFS_SERVER: "{{ STORAGE_NETWORK.addresses.nfs_server | split('/') | first }}"
+STORAGE_NFS_CLIENT: "{{ STORAGE_NETWORK.addresses.podman_server | split('/') | first }}"
+```
+
+Every dataset in a service's group vars uses the two plain addresses:
+
+```yaml
+<service>_datasets:
+  <volume>:
+    server: "{{ STORAGE_NFS_SERVER }}"
+    nfs:
+      allowed_hosts: ["{{ STORAGE_NFS_CLIENT }}"]
+```
+
+The only other NFS clients are the desktop (paperless's export share) and the Proxmox
+host (the `kubernetes/proxmox` storage, which holds VM disks). Both stay on the LAN.
+
+## Building it
+
+`setup-network.yml` has three tags, one per step:
+
+| Tag | What it does |
+| --- | --- |
+| `storage-bridge` | writes the bridge to `/etc/network/interfaces.d/<bridge>` on the Proxmox host and applies it with `ifreload -a`, which leaves vmbr0 and the running VMs alone |
+| `storage-nic` | hot-plugs a virtio NIC on the bridge into each VM in `STORAGE_NETWORK.vms` (`qm set --netN`) and reads its MAC back |
+| `storage-guest` | addresses that NIC inside each VM with `/etc/netplan/60-storage.yaml`, matched by MAC; turns off cloud-init's network config; checks the link by ARP |
+
+`storage-guest` needs the MACs that `storage-nic` reads, so those tasks run under both
+tags. The Proxmox host's SSH key needs a touch, so this is only ever run interactively.
+
+Things to expect inside the VMs:
+
+- **The NIC's name can change.** It was `ens19` at first and `eth1` after a reboot.
+  Netplan matches the NIC by MAC, and nothing refers to the name.
+- **cloud-init keeps running**, with `network: {config: disabled}` in
+  `/etc/cloud/cloud.cfg.d/99-homelab-network.cfg`, so it leaves both NICs alone.
+- **New SSH host keys.** Adding a NIC changes the Proxmox cloud-init instance ID, so
+  the next full start of the VM counts as a new instance and regenerates the SSH host
+  keys. Run `ssh-keygen -R` for the name and the IP.
+
+## How the NFS client behaves
+
+**The podman server keeps one NFSv4 connection to the NFS server, whatever address a
+share was mounted by.** The Linux client recognises the server by its identity, not its
+address (session trunking), so a share mounted by the storage address joins an existing
+LAN connection rather than opening a new one.
+
+The first NFS mount at boot decides which address that connection uses. Hence:
+
+- Moving one service at a time doesn't work. Unmounting a share and mounting it again
+  by the new address keeps it on the old connection.
+- Every `fstab` entry has to name `STORAGE_NFS_SERVER` before the podman server boots.
+  An entry left on the LAN name either pulls every mount onto the LAN, where the
+  exports refuse them, or is refused itself.
+- Changing addresses means changing every dataset's `server:`, running each service's
+  `create-zfs-datasets` and `create-nfs-mounts`, and then rebooting the podman server
+  once.
+
+Check it on the podman server. This should list only `STORAGE_NFS_SERVER`, once per mount:
+
+```bash
+findmnt -t nfs4 -n -o SOURCE | cut -d: -f1 | sort | uniq -c
+```
+
+And this should show a single server, whose `SERVER` column is the NFS server's
+storage address in hex:
+
+```bash
+cat /proc/fs/nfsfs/servers
+```
+
+`findmnt` alone isn't enough, because it shows the source each share was mounted by.
+The address actually in use is `addr=` in `findmnt -o OPTIONS`.
+
+## Changing exports safely
+
+Each `zfs set sharenfs` on the NFS server reloads **all** exports, not just the one
+being set. Exports listing only `STORAGE_NFS_CLIENT` are immune to DNS problems. A
+reload can still slow everyone down while `exportfs` waits on any hostname that doesn't
+resolve. Keep stale hostnames out of `sharenfs`.
+
+To re-apply exports without touching ownership, run each service playbook with
+`--tags podman-user-setup,create-zfs-datasets -e set_ownership=false -e set_permissions=false`.
+Without those two flags the role runs `chown -R` and `chmod` over the whole dataset.
+That is slow on the large ones, and wrong for roundcube's database share, which belongs
+to container uid 70 while the inventory says 999.
+
+## What went wrong during the move
+
+The move on 2026-10-26 caused an outage of about 40 minutes. It is written down here
+because the same failure can come back for anything that still exports by name.
+
+1. The NFS server's `systemd-resolved` had fallen back from the internal DNS server to
+   its public fallback, which doesn't know internal names.
+2. Preparing the services re-ran `zfs set sharenfs` for every dataset. Each reload
+   re-resolved the podman server's LAN name, which failed, so that entry dropped out of
+   every export. The kernel's client table (`/proc/net/rpc/auth.unix.ip/content`)
+   showed the podman server with `-no-domain-`.
+3. The podman server's NFSv4 lease renewals failed with error 13 (access denied). The
+   server revoked the client's state, and processes holding files got stuck in `D` state.
+4. `systemctl restart systemd-resolved` and `exportfs -ra` on the NFS server restored
+   access. The stuck processes only cleared with a reboot of the podman server, which
+   was the planned last step of the move anyway.
+
+At the next boot three pods failed with `conmon exited prematurely` and
+`rootless netns: kill network process: permission denied`. That was podman under heavy
+boot load, not NFS; a restart of their user units fixed it.
+
+## Still open
+
+- **Backup copies.** zfs-autobackup copies the `sharenfs` property to the copies under
+  `backup/zfs-autobackup`, so they get exported too. Those naming the podman server are
+  now `off`. Four are still exported, to the desktop, the Proxmox host and two old LAN
+  clients. The backup job should drop the property on receive.
+- **DNS fallback.** The NFS server still has a public DNS fallback configured.
+- **Old datasets.** `kubernetes-fast/roundcube/roundcube-temp` and
+  `kubernetes-fast/stirling` are no longer shared or mounted, but still exist.

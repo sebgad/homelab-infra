@@ -5,7 +5,8 @@
 #   storage-bridge  the bridge on the Proxmox host
 #   storage-nic     a NIC on that bridge for every VM in STORAGE_NETWORK.vms,
 #                   hot-plugged, so the VMs keep running
-#   storage-guest   that NIC's address inside each VM, then a ping across
+#   storage-guest   that NIC's address inside each VM, then a check across
+#                   by ARP (podman-server has no ping)
 #
 # storage-guest needs the MAC addresses storage-nic reads back, so its tasks
 # run under both tags.
