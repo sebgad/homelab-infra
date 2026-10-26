@@ -92,18 +92,17 @@ play targets that group.
 # Only for services with persistent storage
 <service>_fast_dataset_root: kubernetes-fast/<app>
 <service>_dataset_root: kubernetes/<app>
-<service>_nfs_allowed_host: "podman-server.{{ DNS_ZONE.internal.name }}"
 
 <service>_datasets:
   <volume-name>:
-    server: nfs-server.{{ DNS_ZONE.internal.name }}
+    server: "{{ STORAGE_NFS_SERVER }}"
     zfs:
       dataset: "{{ <service>_fast_dataset_root }}/<path>"
       owner: 0
       group: 0
     nfs:
       client_mount_point: "{{ <service>_storage_root }}/<volume-name>"
-      allowed_hosts: ["{{ <service>_nfs_allowed_host }}"]
+      allowed_hosts: ["{{ STORAGE_NFS_CLIENT }}"]
       options: rw,noatime
       dump: '0'
       pass: '0'
@@ -113,6 +112,13 @@ Dataset rules:
 
 - **Pool choice** — `kubernetes-fast/…` (SSD) for databases, indexes and app state;
   `kubernetes/…` for bulk media and archives.
+- **`server` and `allowed_hosts`** are the storage network's two addresses
+  (`STORAGE_NFS_SERVER` and `STORAGE_NFS_CLIENT`, in `group_vars/all`), never
+  hostnames: an export that names a host stops matching whenever nfs-server
+  cannot resolve it. podman-server keeps a single NFSv4 connection to
+  nfs-server, so one dataset mounted by name over the LAN either fails to mount
+  or, if it is the first at boot, drags every other mount onto the LAN, where
+  their exports refuse it.
 - **`zfs.owner` / `zfs.group`** are the UID/GID *inside the container*. The
   `storage/zfs-nfs` and `storage/nfs` roles translate them to host UIDs via
   `podman_subuid_start + uid - 1`. `0` is a special case and maps to the podman user's own
