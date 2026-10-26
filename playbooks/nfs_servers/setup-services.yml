@@ -8,10 +8,13 @@
     # ============================================================================
     # UFW Firewall Configuration
     # ============================================================================
+    # Tagged so the firewall can be applied alone; the rest of this playbook
+    # re-clones cockpit-zfs-manager and touches vsftpd on every run.
     - name: Set UFW default incoming policy to deny
       community.general.ufw:
         direction: incoming
         policy: deny
+      tags: ['ufw']
 
     - name: Configure UFW firewall rules
       community.general.ufw:
@@ -26,10 +29,25 @@
         - "111"   # NFS portmapper
         - "21"    # FTP
         - "50000:50100"  # VSFTP passive mode
+      tags: ['ufw']
+
+    # NFS over the host-internal storage network (vmbr1). Only NFS: SSH and
+    # the rest stay on the LAN.
+    - name: Allow NFS from the storage network
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ STORAGE_NETWORK.cidr }}"
+        to_port: "{{ item }}"
+        proto: tcp
+      loop:
+        - "2049"  # NFS
+        - "111"   # NFS portmapper
+      tags: ['ufw']
 
     - name: Enable UFW
       community.general.ufw:
         state: enabled
+      tags: ['ufw']
 
     # ============================================================================
     # vsftpd Configuration

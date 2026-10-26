@@ -1,0 +1,165 @@
+---
+# Move one service's live NFS mounts to the source its fstab entries now name.
+#
+# Changing a dataset's `server:` and running the service playbook with
+# --tags create-nfs-mounts rewrites fstab, but leaves the share mounted from
+# the old server: ansible.posix.mount answers a changed entry on a mounted path
+# with `mount -o remount`, which cannot change an NFS server. This playbook does
+# the rest: stop the pod, unmount, mount from fstab, check, start the pod.
+#
+#   ansible-playbook -i inventories/production/hosts.ini \
+#     playbooks/podman_servers/remount-nfs.yml -e remount_service=homepage
+#
+# remount_service is the variable prefix: <prefix>_datasets, <prefix>_user and
+# <prefix>_app_name. Services that name them differently pass them directly:
+#   -e remount_datasets_var=NEXTCLOUD_DATASETS -e remount_user=... -e remount_unit=...
+#
+# Idempotent: mounts already on their fstab source are left alone, and with
+# nothing to move the pod is not stopped at all.
+
+- name: Move a service's NFS mounts to their fstab source
+  hosts: podman_servers
+  become: yes
+  gather_facts: no
+
+  vars:
+    remount_datasets: "{{ lookup('vars', remount_datasets_var | default(remount_service ~ '_datasets')) }}"
+    remount_user: "{{ lookup('vars', remount_service ~ '_user') }}"
+    remount_unit: "{{ lookup('vars', remount_service ~ '_app_name') }}"
+    remount_mounts: >-
+      {{ remount_datasets | dict2items | map(attribute='value')
+         | selectattr('nfs.client_mount_point', 'defined') | list }}
+
+  tasks:
+    - name: Check what to remount is known
+      ansible.builtin.assert:
+        that:
+          - remount_service is defined or remount_datasets_var is defined
+          - remount_datasets is mapping
+          - remount_mounts | length > 0
+        fail_msg: >-
+          Pass -e remount_service=<prefix> (and remount_datasets_var,
+          remount_user, remount_unit where the names differ).
+
+    # Two lines per mount: "live=<source>" and "fstab=<source>", empty when
+    # not mounted or not in fstab.
+    - name: Read each mount's live and fstab source
+      ansible.builtin.shell: |
+        P={{ item.nfs.client_mount_point | quote }}
+        echo "live=$(findmnt -n -o SOURCE --mountpoint "$P")"
+        echo "fstab=$(findmnt -n -s -o SOURCE --mountpoint "$P")"
+      loop: "{{ remount_mounts }}"
+      loop_control:
+        label: "{{ item.nfs.client_mount_point }}"
+      register: remount_sources
+      changed_when: false
+
+    # This playbook moves mounts; where they go is the service playbook's
+    # business. fstab has to name the dataset's source already.
+    - name: Check fstab already names each dataset's source
+      ansible.builtin.assert:
+        that:
+          - item.stdout_lines[1][6:] == item.item.server ~ ':/' ~ item.item.zfs.dataset
+        fail_msg: >-
+          fstab for {{ item.item.nfs.client_mount_point }} says
+          '{{ item.stdout_lines[1][6:] }}', the dataset wants
+          '{{ item.item.server }}:/{{ item.item.zfs.dataset }}'. Run the service
+          playbook with --tags podman-user-setup,create-nfs-mounts first.
+      loop: "{{ remount_sources.results }}"
+      loop_control:
+        label: "{{ item.item.nfs.client_mount_point }}"
+
+    - name: Pick the mounts not on their fstab source yet
+      ansible.builtin.set_fact:
+        remount_paths: "{{ remount_paths | default([]) + [item.item.nfs.client_mount_point] }}"
+      loop: "{{ remount_sources.results }}"
+      loop_control:
+        label: "{{ item.item.nfs.client_mount_point }}"
+      when: item.stdout_lines[0][5:] != item.stdout_lines[1][6:]
+
+    - name: Report what moves
+      ansible.builtin.debug:
+        msg: "{{ remount_paths | default([]) or 'every mount is already on its fstab source' }}"
+
+    - name: Move the mounts
+      when: remount_paths | default([]) | length > 0
+      block:
+        - name: Look up the service user's UID
+          ansible.builtin.command: "id -u {{ remount_user }}"
+          register: remount_uid
+          changed_when: false
+
+        - name: Stop the service's pod
+          ansible.builtin.systemd:
+            name: "{{ remount_unit }}"
+            state: stopped
+            scope: user
+          become_user: "{{ remount_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ remount_uid.stdout }}"
+
+        # Deepest first, so a share mounted inside another comes off before
+        # its parent. No lazy unmount: something still holding the share is a
+        # reason to stop, not to detach it from under that process.
+        # A path in fstab that is not mounted at all has nothing to unmount.
+        - name: Unmount the old shares
+          ansible.builtin.shell: |
+            P={{ item | quote }}
+            if findmnt -n --mountpoint "$P" >/dev/null; then umount "$P"; fi
+          loop: "{{ remount_paths | sort | reverse }}"
+
+        # Shallowest first, from the fstab entry the service playbook wrote.
+        - name: Mount them from fstab
+          ansible.builtin.command: "mount {{ item | quote }}"
+          loop: "{{ remount_paths | sort }}"
+
+        - name: Read the new live sources
+          ansible.builtin.command: "findmnt -n -o SOURCE --mountpoint {{ item.item.nfs.client_mount_point | quote }}"
+          loop: "{{ remount_sources.results }}"
+          loop_control:
+            label: "{{ item.item.nfs.client_mount_point }}"
+          register: remount_after
+          changed_when: false
+
+        - name: Check every mount is on its new source
+          ansible.builtin.assert:
+            that:
+              - item.stdout == item.item.item.server ~ ':/' ~ item.item.item.zfs.dataset
+            fail_msg: "{{ item.item.item.nfs.client_mount_point }} is mounted from '{{ item.stdout }}'."
+          loop: "{{ remount_after.results }}"
+          loop_control:
+            label: "{{ item.item.item.nfs.client_mount_point }}"
+
+        - name: Start the service's pod
+          ansible.builtin.systemd:
+            name: "{{ remount_unit }}"
+            state: started
+            scope: user
+          become_user: "{{ remount_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ remount_uid.stdout }}"
+
+      # Whatever failed, do not leave the service down with its shares off:
+      # mount what fstab lists, start the pod, then report the failure.
+      rescue:
+        - name: Mount whatever is still missing from fstab
+          ansible.builtin.command: "mount {{ item | quote }}"
+          loop: "{{ remount_paths | sort }}"
+          failed_when: false
+
+        - name: Start the service's pod again
+          ansible.builtin.systemd:
+            name: "{{ remount_unit }}"
+            state: started
+            scope: user
+          become_user: "{{ remount_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ remount_uid.stdout | default('') }}"
+          failed_when: false
+
+        - name: Report the failed remount
+          ansible.builtin.fail:
+            msg: >-
+              Moving the mounts failed at '{{ ansible_failed_task.name }}':
+              {{ ansible_failed_result.msg | default(ansible_failed_result.stderr | default('')) }}.
+              The pod was started again; check its mounts with findmnt.
