@@ -72,12 +72,12 @@
     zfs set sharenfs="$SHARENFS" "$DATASET"
 
 
-    {% if set_ownership | default(true) %}
+    {% if set_ownership | default(true) | bool %}
       echo "Setting owner $OWNER for $MOUNTPOINT"
       chown -R "$OWNER:$GROUP" "$MOUNTPOINT"
     {% endif %}
 
-    {% if set_permissions | default(true) %}
+    {% if set_permissions | default(true) | bool %}
       echo "Setting permissions for $MOUNTPOINT"
     {% if item.value.zfs.mode is defined and item.value.zfs.mode.file is defined %}
       MODE_FILE="{{ item.value.zfs.mode.file | default(zfs_mode_file) }}"
