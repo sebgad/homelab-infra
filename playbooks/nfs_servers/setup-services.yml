@@ -146,6 +146,88 @@
         daemon_reload: yes
 
     # ============================================================================
+    # Scan-to-paperless
+    # ============================================================================
+    # The scanner uploads to brotherscan's scans folder over FTP. Every minute
+    # document-mover moves what arrived into paperless's consume folder, owned
+    # by paperless's container user, and merges the front and back passes of
+    # files named double-sided*. It shares root's venv with zfs-autobackup
+    # (setup-storage.yml). The brotherscan user and its FTP password are not
+    # managed here.
+    - name: Create the scans folder
+      ansible.builtin.file:
+        path: "{{ NFS_SERVER_SCAN_MOVER.source_dir }}"
+        state: directory
+        owner: brotherscan
+        group: network-share-homelab
+        mode: '0755'
+      tags: ['move-scans']
+
+    - name: Create Python virtual environment
+      ansible.builtin.shell: |
+        python3 -m venv /root/.venv
+      args:
+        creates: /root/.venv/bin/activate
+      tags: ['move-scans']
+
+    - name: Install document-mover via pip
+      ansible.builtin.pip:
+        name: "document-mover=={{ NFS_SERVER_SCAN_MOVER.version }}"
+        virtualenv: /root/.venv
+      tags: ['move-scans']
+
+    # RequiresMountsFor: after a reboot the timer fired before ZFS had mounted
+    # the consume dataset, and every run logged that it did not exist.
+    - name: Create move-scans service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/move-scans.service
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Move PDFs from scan folder to paperless consume folder. Merge PDFs if double-sided.
+          RequiresMountsFor={{ NFS_SERVER_SCAN_MOVER.dest_dir }}
+
+          [Service]
+          Type=oneshot
+          ExecStart=/root/.venv/bin/document-mover \
+            --source-dir {{ NFS_SERVER_SCAN_MOVER.source_dir }} \
+            --dest-dir {{ NFS_SERVER_SCAN_MOVER.dest_dir }} \
+            --user-id {{ NFS_SERVER_SCAN_MOVER.uid }} \
+            --group-id {{ NFS_SERVER_SCAN_MOVER.gid }} \
+            --dual-side-prefix "double-sided"
+      notify: restart move-scans timer
+      tags: ['move-scans']
+
+    - name: Create move-scans timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/move-scans.timer
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=timer for Move Scans
+
+          [Timer]
+          OnCalendar=*:0/1
+          Unit=move-scans.service
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: restart move-scans timer
+      tags: ['move-scans']
+
+    - name: Enable and start move-scans timer
+      ansible.builtin.systemd:
+        name: move-scans.timer
+        state: started
+        enabled: yes
+        daemon_reload: yes
+      tags: ['move-scans']
+
+    # ============================================================================
     # Samba
     # ============================================================================
     # Nothing shares over SMB: the firewall never let it through, and nmbd only
@@ -185,4 +267,11 @@
         name: cockpit
         state: started
         enabled: yes
+        daemon_reload: yes
+
+  handlers:
+    - name: restart move-scans timer
+      ansible.builtin.systemd:
+        name: move-scans.timer
+        state: restarted
         daemon_reload: yes
