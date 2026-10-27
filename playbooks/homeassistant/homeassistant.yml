@@ -238,6 +238,25 @@
       ignore_errors: yes
       tags: ['nginx-reverse-proxy']
 
+    # MQTT for the devices on the LAN. It is plain TCP; the old rule without a
+    # protocol opened udp as well.
+    - name: Create ufw allow rule for MQTT from the LAN
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ LAN_SUBNET }}"
+        to_port: "1883"
+        proto: tcp
+      tags: ['ufw-setup']
+
+    - name: Remove the protocol-less MQTT rule
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ LAN_SUBNET }}"
+        to_port: "1883"
+        proto: any
+        delete: true
+      tags: ['ufw-setup']
+
 - name: Run and verify Homeassistant deployment
   hosts: podman_servers
   become: yes

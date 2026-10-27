@@ -10,38 +10,93 @@
     # ============================================================================
     # Tagged so the firewall can be applied alone; the rest of this playbook
     # re-clones cockpit-zfs-manager and touches vsftpd on every run.
+    #
+    # Every rule names its clients; nothing is open to the whole LAN. The new
+    # rules go in before the old LAN-wide ones come out, so a run never cuts
+    # off its own SSH connection.
     - name: Set UFW default incoming policy to deny
       community.general.ufw:
         direction: incoming
         policy: deny
       tags: ['ufw']
 
-    - name: Configure UFW firewall rules
+    - name: Check the scanner's address is set
+      ansible.builtin.assert:
+        that: NFS_SERVER_SCANNER_HOST | default('') | length > 0
+        fail_msg: >-
+          Set NFS_SERVER_SCANNER_HOST in group_vars/nfs_servers/env.yml to the
+          scanner's IP; scan-to-FTP is only allowed from there.
+      tags: ['ufw']
+
+    - name: Allow SSH and Cockpit from the admin hosts
       community.general.ufw:
         rule: allow
-        from_ip: "{{ NFS_SERVER_SUBNET }}"
+        from_ip: "{{ item.0 }}"
+        to_port: "{{ item.1 }}"
+        proto: tcp
+      loop: "{{ ADMIN_HOSTS | product(['22', '9090']) | list }}"
+      tags: ['ufw']
+
+    - name: Allow NFS from the LAN clients
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ item }}"
+        to_port: "2049"
+        proto: tcp
+      loop: "{{ NFS_SERVER_LAN_CLIENTS }}"
+      tags: ['ufw']
+
+    - name: Allow rpcbind from the clients that probe it
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ item }}"
+        to_port: "111"
+        proto: tcp
+      loop: "{{ NFS_SERVER_RPCBIND_CLIENTS }}"
+      tags: ['ufw']
+
+    # NFS over the host-internal storage network (vmbr1): podman-server to
+    # nfs-server's address there, and nothing else. NFSv4 needs no rpcbind.
+    - name: Allow NFS from podman-server over the storage network
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ STORAGE_NFS_CLIENT }}"
+        to_ip: "{{ STORAGE_NFS_SERVER }}"
+        to_port: "2049"
+        proto: tcp
+      tags: ['ufw']
+
+    - name: Allow scan-to-FTP from the scanner
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ NFS_SERVER_SCANNER_HOST }}"
         to_port: "{{ item }}"
         proto: tcp
       loop:
-        - "22"    # SSH
-        - "2049"  # NFS
-        - "9090"  # Cockpit
-        - "111"   # NFS portmapper
-        - "21"    # FTP
-        - "50000:50100"  # VSFTP passive mode
+        - "21"           # FTP
+        - "50000:50100"  # vsftpd passive mode
       tags: ['ufw']
 
-    # NFS over the host-internal storage network (vmbr1). Only NFS: SSH and
-    # the rest stay on the LAN.
-    - name: Allow NFS from the storage network
+    # Removing a rule from the lists above does not remove it from the host.
+    # These are the broader rules this playbook used to add.
+    - name: Remove the LAN-wide rules
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ LAN_SUBNET }}"
+        to_port: "{{ item }}"
+        proto: tcp
+        delete: true
+      loop: ['22', '2049', '9090', '111', '21', '50000:50100']
+      tags: ['ufw']
+
+    - name: Remove the storage-network-wide rules
       community.general.ufw:
         rule: allow
         from_ip: "{{ STORAGE_NETWORK.cidr }}"
         to_port: "{{ item }}"
         proto: tcp
-      loop:
-        - "2049"  # NFS
-        - "111"   # NFS portmapper
+        delete: true
+      loop: ['2049', '111']
       tags: ['ufw']
 
     - name: Enable UFW
@@ -89,6 +144,18 @@
         state: started
         enabled: yes
         daemon_reload: yes
+
+    # ============================================================================
+    # Samba
+    # ============================================================================
+    # Nothing shares over SMB: the firewall never let it through, and nmbd only
+    # announced the server on the LAN and the storage network. Installed by
+    # setup-system.yml in the past; removed rather than just stopped.
+    - name: Remove Samba
+      ansible.builtin.apt:
+        name: samba
+        state: absent
+      tags: ['samba']
 
     # ============================================================================
     # NFS Configuration

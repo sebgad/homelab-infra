@@ -20,46 +20,70 @@
         policy: allow
       tags: ['ufw']
 
-    - name: Configure UFW firewall rules for SSH, HTTP, HTTPS
+    # The base rules. Services that publish ports of their own open them in
+    # their playbooks: dovecot (IMAP), nextcloud (Talk TURN), rustdesk,
+    # homeassistant (MQTT). The new rules go in before the old broader ones
+    # come out, so a run never cuts off its own SSH connection.
+    - name: Allow SSH and Cockpit from the admin hosts
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ item.0 }}"
+        to_port: "{{ item.1 }}"
+        proto: tcp
+      loop: "{{ ADMIN_HOSTS | product(['22', '9090']) | list }}"
+      tags: ['ufw']
+
+    - name: Allow HTTP and Authentik LDAPS from the LAN
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ LAN_SUBNET }}"
+        to_port: "{{ item }}"
+        proto: tcp
+      loop:
+        - "80"   # HTTP, redirects to HTTPS
+        - "636"  # Authentik LDAPS
+      tags: ['ufw']
+
+    - name: Allow HTTPS from anywhere
+      community.general.ufw:
+        rule: allow
+        to_port: "443"
+        proto: tcp
+      tags: ['ufw']
+
+    # Removing a rule from the lists above does not remove it from the host,
+    # so the rules this host no longer wants are deleted explicitly:
+    # - SSH and Cockpit from the whole LAN, now the admin hosts only.
+    # - HTTPS and RustDesk from the LAN, which the rules from anywhere cover.
+    #   21114 is RustDesk Pro's web console, which this server doesn't run.
+    # - Plain LDAP (389), no longer published (LDAPS only), and the
+    #   protocol-less 636 that duplicated 636/tcp.
+    # - Direct ports that bypassed nginx and its TLS: 2283 (Immich), 8082
+    #   (Vaultwarden), 8096 (Jellyfin), and 8780, where nothing listens.
+    # proto 'any' is the form of a rule added without a protocol.
+    - name: Remove UFW rules this host no longer wants
       community.general.ufw:
         rule: allow
         from_ip: "{{ LAN_SUBNET }}"
         to_port: "{{ item.port }}"
-        proto: "{{ item.protocol }}"
-      loop:
-        - { port: "22", protocol: "tcp" }      # SSH
-        - { port: "80", protocol: "tcp" }      # HTTP
-        - { port: "443", protocol: "tcp" }     # HTTPS
-        - { port: "9090", protocol: "tcp" }     # Cockpit
-        - { port: "21114", protocol: "tcp" }    # Rustdesk
-        - { port: "21115", protocol: "tcp" }    # Rustdesk TCP
-        - { port: "21116", protocol: "udp" }    # Rustdesk
-        - { port: "21116", protocol: "tcp" }    # Rustdesk TCP
-        - { port: "21117", protocol: "tcp" }    # Rustdesk
-        - { port: "636", protocol: "tcp" }     # Authentik LDAPS
-      tags: ['ufw']
-
-    # Plain LDAP is no longer published (LDAPS only). Removing a port from the
-    # list above does not remove its rule from the host, so delete it
-    # explicitly -- both the protocol-less form it was originally added with
-    # and the tcp form this playbook used to add.
-    - name: Remove UFW rules for unencrypted Authentik LDAP
-      community.general.ufw:
-        rule: allow
-        from_ip: "{{ LAN_SUBNET }}"
-        to_port: "389"
-        proto: "{{ item }}"
+        proto: "{{ item.proto }}"
         delete: true
-      loop: ['any', 'tcp']
-      tags: ['ufw']
-
-    - name: Configure UFW firewall rules for SSH, HTTP, HTTPS
-      community.general.ufw:
-        rule: allow
-        to_port: "{{ item.port }}"
-        proto: "{{ item.protocol }}"
       loop:
-        - { port: "443", protocol: "tcp" }     # HTTPS
+        - { port: "22", proto: "tcp" }
+        - { port: "9090", proto: "tcp" }
+        - { port: "443", proto: "tcp" }
+        - { port: "21114", proto: "tcp" }
+        - { port: "21115", proto: "tcp" }
+        - { port: "21116", proto: "tcp" }
+        - { port: "21116", proto: "udp" }
+        - { port: "21117", proto: "tcp" }
+        - { port: "389", proto: "any" }
+        - { port: "389", proto: "tcp" }
+        - { port: "636", proto: "any" }
+        - { port: "2283", proto: "tcp" }
+        - { port: "8082", proto: "tcp" }
+        - { port: "8096", proto: "tcp" }
+        - { port: "8780", proto: "any" }
       tags: ['ufw']
 
     - name: Enable UFW

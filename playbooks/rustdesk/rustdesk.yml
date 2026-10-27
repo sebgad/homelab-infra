@@ -61,6 +61,22 @@
         app_k8s_manifest_path: "{{ rustdesk_k8s_manifest_path }}"
       tags: ['deploy-app']
 
+    # Open to the internet, not just the LAN: remote support reaches the
+    # server from outside, through the same ports forwarded on the router.
+    # 21116 is the ID server on tcp and udp, 21115 the NAT test, 21117 the
+    # relay. The web client ports (21118, 21119) stay closed.
+    - name: Create ufw allow rules for the RustDesk ports
+      community.general.ufw:
+        rule: allow
+        to_port: "{{ item.port }}"
+        proto: "{{ item.proto }}"
+      loop:
+        - { port: "{{ rustdesk_tcp_connection_port }}", proto: "tcp" }
+        - { port: "{{ rustdesk_udp_connection_port }}", proto: "tcp" }
+        - { port: "{{ rustdesk_udp_connection_port }}", proto: "udp" }
+        - { port: "{{ rustdesk_relay_port }}", proto: "tcp" }
+      tags: ['ufw-setup']
+
 - name: Run and verify Rustdesk deployment
   hosts: podman_servers
   become: yes
