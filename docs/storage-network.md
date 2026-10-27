@@ -51,7 +51,7 @@ Every dataset in a service's group vars uses the two plain addresses:
       allowed_hosts: ["{{ STORAGE_NFS_CLIENT }}"]
 ```
 
-The only other NFS clients are the desktop (paperless's export share) and the Proxmox
+The only other NFS clients are the desktop (paperless's consume share) and the Proxmox
 host (the `kubernetes/proxmox` storage, which holds VM disks). Both stay on the LAN.
 
 ## Building it
