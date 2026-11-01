@@ -247,20 +247,3 @@ if __name__ == "__main__":
         users={{ podman_monitor_users | to_json }},
     )
     monitor.run()
-
-    def run(self):
-        """Connect to the broker, publish all sensors and push metrics, then disconnect."""
-        self.connect()
-        self.client.loop_start()
-        self.publish_all()
-        self.client.loop_stop()
-
-
-if __name__ == "__main__":
-    monitor = PodmanMonitor(
-        broker="{{ PODMAN_MONITOR_MQTT_BROKER }}",
-        port={{ PODMAN_MONITOR_MQTT_PORT }},
-        username="{{ PODMAN_MONITOR_MQTT_USERNAME }}",
-        password="{{ PODMAN_MONITOR_MQTT_PASSWORD }}"
-    )
-    monitor.run()
