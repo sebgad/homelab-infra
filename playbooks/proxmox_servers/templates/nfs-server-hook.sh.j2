@@ -1,0 +1,46 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# Proxmox hookscript for the nfs-server VM ({{ nfs_server_vmid }}), from
+# playbooks/proxmox_servers/nfs-server-hook.yml.
+#
+# The Proxmox host mounts storages that this VM serves. On a host shutdown
+# pve-guests stops the VM before systemd unmounts them, and a hard NFS mount
+# whose server is gone holds the shutdown until systemd's stop timeout. So:
+#
+#   pre-stop    (host shutting down only) disable the storages, so pvestatd
+#               stops remounting them, and unmount them while the server is
+#               still up
+#   post-start  enable them again
+#
+# Stopping the VM by hand leaves the storages alone.
+
+vmid="$1"
+phase="$2"
+
+storages=({% for s in nfs_server_storages %}"{{ s.storage }}" {% endfor %})
+mounts=({% for s in nfs_server_storages %}"{{ s.path }}" {% endfor %})
+
+log() { logger -t nfs-server-hook "$*"; echo "nfs-server-hook: $*"; }
+
+case "$phase" in
+    pre-stop)
+        [ "$(systemctl is-system-running)" = "stopping" ] || exit 0
+        for s in "${storages[@]}"; do
+            pvesm set "$s" --disable 1 && log "disabled storage $s"
+        done
+        for m in "${mounts[@]}"; do
+            mountpoint -q "$m" || continue
+            if umount "$m"; then
+                log "unmounted $m"
+            else
+                umount -f -l "$m" && log "lazily unmounted $m (it was busy)"
+            fi
+        done
+        ;;
+    post-start)
+        for s in "${storages[@]}"; do
+            pvesm set "$s" --disable 0 && log "enabled storage $s"
+        done
+        ;;
+esac
+exit 0

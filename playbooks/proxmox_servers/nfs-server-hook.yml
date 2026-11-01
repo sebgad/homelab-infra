@@ -1,0 +1,185 @@
+---
+# Fast host shutdown with storages served by the nfs-server VM.
+#
+# The Proxmox host mounts NFS storages from nfs-server, a VM on that same
+# host. On shutdown pve-guests stops the VM first and systemd unmounts the
+# storages afterwards -- against a server that is gone, so the hard mount
+# stalls the shutdown until systemd's stop timeout.
+#
+# Fix, all under the tag nfs-server-hook:
+#
+#   - a hookscript on nfs-server (templates/nfs-server-hook.sh.j2) that, when
+#     the host is shutting down, disables those storages and unmounts them in
+#     pre-stop, while the server is still up, and enables them in post-start
+#   - nfs-server gets the lowest startup order, so it starts first and stops
+#     last: every guest with disks on its storages is already down when the
+#     hook runs. The play fails if one of them is ordered at or before it.
+#
+# Disabling rather than stopping pvestatd: during shutdown pvestatd's stop
+# job is queued behind pve-guests, so stopping it from the hook would
+# deadlock until a timeout. A disabled storage is skipped by pvestatd, so
+# nothing remounts it while the VM shuts down.
+#
+# The storages are found, not configured: every `nfs` storage whose server
+# resolves to the same address as nfs-server.
+
+- name: Unmount nfs-server's storages before nfs-server stops
+  hosts: proxmox_servers
+  become: no
+  gather_facts: no
+
+  vars:
+    nfs_server_vmid: "{{ STORAGE_NETWORK.vms.nfs_server }}"
+    nfs_server_names:
+      - "{{ hostvars[groups['nfs_servers'][0]].ansible_host }}"
+      - "{{ STORAGE_NFS_SERVER }}"
+    # Lowest order, so it starts first and stops last; up= gives NFS time to
+    # come up before the guests that need it start.
+    nfs_server_startup: "order=1,up=60"
+    nfs_server_order: "{{ nfs_server_startup | regex_search('order=[0-9]+') | split('=') | last | int }}"
+    hook_storage: local
+    hook_name: nfs-server-hook.sh
+
+  tasks:
+    - name: Check this is a Proxmox host
+      ansible.builtin.command: dpkg-query -W -f=${Status} pve-manager
+      register: proxmox_package
+      changed_when: false
+      failed_when: "'install ok installed' not in proxmox_package.stdout"
+      tags: ['nfs-server-hook']
+
+    - name: Read the storage configuration
+      ansible.builtin.command: pvesh get /storage --output-format json
+      register: pve_storages
+      changed_when: false
+      tags: ['nfs-server-hook']
+
+    - name: Resolve the NFS servers and nfs-server
+      ansible.builtin.command: "getent ahostsv4 {{ item }}"
+      loop: >-
+        {{ (pve_storages.stdout | from_json | selectattr('type', 'eq', 'nfs')
+            | map(attribute='server') | list + nfs_server_names) | unique }}
+      register: nfs_resolved
+      changed_when: false
+      failed_when: false
+      tags: ['nfs-server-hook']
+
+    - name: Pick the storages nfs-server serves
+      ansible.builtin.set_fact:
+        nfs_server_storages: >-
+          {%- set addrs = {} -%}
+          {%- for r in nfs_resolved.results -%}
+            {%- set _ = addrs.update({r.item: ([r.item] + (r.stdout_lines | map('split') | map('first') | list)) | unique}) -%}
+          {%- endfor -%}
+          {%- set mine = [] -%}
+          {%- for n in nfs_server_names -%}{%- set _ = mine.extend(addrs[n]) -%}{%- endfor -%}
+          {%- set picked = [] -%}
+          {%- for s in pve_storages.stdout | from_json | selectattr('type', 'eq', 'nfs') -%}
+            {%- if addrs[s.server] | intersect(mine) | length > 0 -%}
+              {%- set _ = picked.append({'storage': s.storage, 'path': s.path | default('/mnt/pve/' ~ s.storage)}) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ picked }}
+      tags: ['nfs-server-hook']
+
+    - name: Check nfs-server serves at least one storage
+      ansible.builtin.assert:
+        that: nfs_server_storages | length > 0
+        fail_msg: >-
+          No nfs storage in /etc/pve/storage.cfg resolves to nfs-server
+          ({{ nfs_server_names | join(', ') }}). Nothing for the hook to do.
+      tags: ['nfs-server-hook']
+
+    - name: Report the storages
+      ansible.builtin.debug:
+        msg: "{{ nfs_server_storages }}"
+      tags: ['nfs-server-hook']
+
+    # Guests with a disk on those storages, with their startup line. Matches
+    # current config and snapshot sections alike, which is fine for -l.
+    - name: Find the guests with disks on those storages
+      ansible.builtin.shell: |
+        set -o pipefail
+        shopt -s nullglob
+        grep -lE "^(rootfs|[a-z]+[0-9]+): ({{ nfs_server_storages | map(attribute='storage') | join('|') }}):" \
+          /etc/pve/qemu-server/*.conf /etc/pve/lxc/*.conf </dev/null | while read -r f; do
+          printf "%s|%s\n" "$(basename "$f" .conf)" "$(sed -n "s/^startup: *//p" "$f" | head -n1)"
+        done
+      args:
+        executable: /bin/bash
+      register: nfs_guests
+      changed_when: false
+      failed_when: nfs_guests.rc not in [0, 1]
+      tags: ['nfs-server-hook']
+
+    - name: Check those guests stop before nfs-server
+      ansible.builtin.assert:
+        that: >-
+          (item.split('|')[1] | regex_search('order=[0-9]+') | default('order=0', true) | split('=') | last | int) == 0
+          or (item.split('|')[1] | regex_search('order=[0-9]+') | split('=') | last | int) > (nfs_server_order | int)
+        fail_msg: >-
+          Guest {{ item.split('|')[0] }} has disks on nfs-server's storage but
+          startup "{{ item.split('|')[1] }}", which does not stop it before
+          nfs-server ({{ nfs_server_startup }}). Give it a higher order, or none.
+        quiet: true
+      loop: "{{ nfs_guests.stdout_lines }}"
+      tags: ['nfs-server-hook']
+
+    - name: Read the snippet storage
+      ansible.builtin.command: "pvesh get /storage/{{ hook_storage }} --output-format json"
+      register: hook_storage_cfg
+      changed_when: false
+      tags: ['nfs-server-hook']
+
+    - name: Allow snippets on the snippet storage
+      ansible.builtin.command: >-
+        pvesm set {{ hook_storage }} --content
+        {{ ((hook_storage_cfg.stdout | from_json).content.split(',') + ['snippets']) | unique | join(',') }}
+      when: "'snippets' not in (hook_storage_cfg.stdout | from_json).content.split(',')"
+      tags: ['nfs-server-hook']
+
+    - name: Create the snippets directory
+      ansible.builtin.file:
+        path: "{{ (hook_storage_cfg.stdout | from_json).path }}/snippets"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      tags: ['nfs-server-hook']
+
+    - name: Write the hookscript
+      ansible.builtin.template:
+        src: nfs-server-hook.sh.j2
+        dest: "{{ (hook_storage_cfg.stdout | from_json).path }}/snippets/{{ hook_name }}"
+        owner: root
+        group: root
+        mode: '0755'
+      tags: ['nfs-server-hook']
+
+    - name: Check the hookscript parses
+      ansible.builtin.command: "bash -n {{ (hook_storage_cfg.stdout | from_json).path }}/snippets/{{ hook_name }}"
+      changed_when: false
+      tags: ['nfs-server-hook']
+
+    # Only these two lines: the rest of a VM config is not needed here.
+    - name: Read nfs-server's hookscript and startup order
+      ansible.builtin.shell: |
+        set -o pipefail
+        qm config {{ nfs_server_vmid }} | grep -E "^(hookscript|startup): " || true
+      args:
+        executable: /bin/bash
+      register: nfs_server_vm
+      changed_when: false
+      tags: ['nfs-server-hook']
+
+    - name: Attach the hookscript to nfs-server
+      ansible.builtin.command: "qm set {{ nfs_server_vmid }} --hookscript {{ hook_storage }}:snippets/{{ hook_name }}"
+      when: >-
+        ('hookscript: ' ~ hook_storage ~ ':snippets/' ~ hook_name) not in nfs_server_vm.stdout_lines
+      tags: ['nfs-server-hook']
+
+    - name: Give nfs-server the lowest startup order
+      ansible.builtin.command: "qm set {{ nfs_server_vmid }} --startup {{ nfs_server_startup }}"
+      when: >-
+        ('startup: ' ~ nfs_server_startup) not in nfs_server_vm.stdout_lines
+      tags: ['nfs-server-hook']
