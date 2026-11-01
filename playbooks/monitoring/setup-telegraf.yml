@@ -43,6 +43,17 @@
         state: present
         update_cache: yes
 
+    # The package enables a root-level telegraf.service with its sample config,
+    # which has no outputs and fails at every boot. Only the per-user agents
+    # run; masked so a package upgrade does not enable it again. The user
+    # units of the same name are not affected.
+    - name: Stop and mask the package's root-level Telegraf service
+      ansible.builtin.systemd:
+        name: telegraf.service
+        state: stopped
+        enabled: no
+        masked: yes
+
     - name: Deploy Podman stats normalizer script
       ansible.builtin.copy:
         src: podman-stats-normalize.py

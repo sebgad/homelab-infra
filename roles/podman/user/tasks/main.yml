@@ -125,10 +125,15 @@
 # ============================================================================
 # Extend ipv4 port range for unprivileged containers
 # ============================================================================
+# In sysctl.d, not the module's default /etc/sysctl.conf: since Ubuntu 26.10
+# no 99-sysctl.conf link points systemd-sysctl at that file, so the value was
+# only live until the next reboot (dovecot's 143 and authentik's 636 then
+# failed to bind).
 - name: Extend ipv4 port start range for unprivileged containers
   ansible.posix.sysctl:
     name: "net.ipv4.ip_unprivileged_port_start"
     value: "{{ podman_unprivileged_port_start }}"
+    sysctl_file: /etc/sysctl.d/60-podman-unprivileged-ports.conf
     state: present
     reload: yes
   tags: ['podman-user-setup']
