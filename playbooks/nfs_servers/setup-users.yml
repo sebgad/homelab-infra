@@ -20,7 +20,9 @@
         shell: /bin/bash
         state: present
         createhome: yes
-        password: "{{ NFS_SERVER_USER.nfs_server.password_hash }}"
+        # cloud-init creates this user (it is ansible_user), so with on_create
+        # the hash is never applied; omit it when the vault does not carry it.
+        password: "{{ NFS_SERVER_USER.nfs_server.password_hash | default(omit) }}"
         update_password: on_create
 
     - name: Add nfs-server user to sudoers

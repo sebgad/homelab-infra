@@ -152,8 +152,19 @@
     # document-mover moves what arrived into paperless's consume folder, owned
     # by paperless's container user, and merges the front and back passes of
     # files named double-sided*. It shares root's venv with zfs-autobackup
-    # (setup-storage.yml). The brotherscan user and its FTP password are not
-    # managed here.
+    # (setup-storage.yml). The brotherscan user is created here, its FTP
+    # password is not: set it by hand with `sudo passwd brotherscan` to what
+    # the scanner's FTP profile holds. vsftpd's PAM stack runs pam_shells, so
+    # the user needs a shell listed in /etc/shells, not nologin.
+    - name: Create the brotherscan user
+      ansible.builtin.user:
+        name: brotherscan
+        shell: /bin/bash
+        home: /home/brotherscan
+        create_home: yes
+        state: present
+      tags: ['move-scans']
+
     - name: Create the scans folder
       ansible.builtin.file:
         path: "{{ NFS_SERVER_SCAN_MOVER.source_dir }}"
@@ -226,18 +237,6 @@
         enabled: yes
         daemon_reload: yes
       tags: ['move-scans']
-
-    # ============================================================================
-    # Samba
-    # ============================================================================
-    # Nothing shares over SMB: the firewall never let it through, and nmbd only
-    # announced the server on the LAN and the storage network. Installed by
-    # setup-system.yml in the past; removed rather than just stopped.
-    - name: Remove Samba
-      ansible.builtin.apt:
-        name: samba
-        state: absent
-      tags: ['samba']
 
     # ============================================================================
     # NFS Configuration

@@ -6,10 +6,5 @@
 - import_playbook: reverse-proxy.yml
 - import_playbook: setup-podman-monitor.yml
 
-# Storage configuration
-- name: Configure Storage
-  hosts: podman_servers
-  become: yes
-  gather_facts: yes
-  roles:
-    - ../../roles/storage/nfs
+# NFS mounts are not set up here: roles/storage/nfs needs one app's user and
+# datasets, so every app playbook runs it under its create-nfs-mounts tag.

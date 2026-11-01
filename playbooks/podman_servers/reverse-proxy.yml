@@ -197,6 +197,16 @@
         group: root
         mode: '0755'
 
+    # Created by hand on the old system; a fresh one has only /var/www/html.
+    - name: Create the impressum directory
+      ansible.builtin.file:
+        path: /var/www/html/impressum
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      tags: ['impressum']
+
     - name: Make impressum.html available
       ansible.builtin.template:
         src: impressum.html.j2
@@ -204,13 +214,6 @@
         owner: www-data
         group: www-data
         mode: '0644'
-      tags: ['impressum']
-
-    - name: Make symlink for impressum in sites-enabled
-      ansible.builtin.file:
-        src: /etc/nginx/sites-available/impressum.conf
-        dest: /etc/nginx/sites-enabled/impressum.conf
-        state: link
       tags: ['impressum']
 
     - name: Apply nginx site configuration for impressum
@@ -225,6 +228,17 @@
         ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
         ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
         ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
+      notify:
+        - validate and restart nginx
+        - restart nginx after validation
+      tags: ['impressum']
+
+    # After the template: the link must point at a file that exists.
+    - name: Make symlink for impressum in sites-enabled
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/impressum.conf
+        dest: /etc/nginx/sites-enabled/impressum.conf
+        state: link
       notify:
         - validate and restart nginx
         - restart nginx after validation
