@@ -1,7 +1,6 @@
 ---
-# Remove OpenCloud from the homelab. Modelled on playbooks/fmd/remove-fmd.yml,
-# with one difference: it works from paths and dataset roots, not from
-# opencloud_datasets. The live deployment has ldap/* datasets and mounts that
+# Remove OpenCloud from the homelab. It works from paths and dataset roots,
+# not from opencloud_datasets. The live deployment has ldap/* datasets and mounts that
 # group_vars no longer lists, and a per-dataset loop would leave them behind.
 #
 # It reads inventories/<env>/group_vars/opencloud/env.yml, so run this BEFORE

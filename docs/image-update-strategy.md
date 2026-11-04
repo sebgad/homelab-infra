@@ -64,7 +64,7 @@ at, so the shape of the tag decides everything:
 | floating | `:latest`, `:stable`, `:main`, untagged | follows upstream **across majors** |
 | major line | `postgres:18`, `gotenberg:8`, `redis:8-alpine` | minors and patches inside the major |
 | minor line | `paperless-ngx:3.2`, `python:3.13-alpine` | patches inside the minor |
-| exact version | `tika:4.0.0`, `fmd-server:0.16.0-alpine` | only upstream rebuilds of that exact tag |
+| exact version | `tika:4.0.0`, `bentopdf-simple:2.8.8` | only upstream rebuilds of that exact tag |
 | digest | `…@sha256:…` | **check fails** — see below |
 
 **The target is a line pin.** A floating tag lets a breaking major arrive
@@ -266,7 +266,6 @@ allowed it, checked to resolve to the running image.
 | authentik | server + ldap `2026.8`, `postgres:18-alpine` | | |
 | bentopdf | | `2.8.8` — no line tags upstream | |
 | dovecot | | `2.4.5` — upstream abandoned `latest-2.4` in 2025-11, no `2.4` tag | |
-| fmd | | `0.16.0-alpine` — not checked, no fmd user on podman-server | |
 | homeassistant | `emqx:6`, `influxdb:2`, `postgres:18`, `zigbee2mqtt:2`, `home-assistant:2026.10` | | `grafana:latest-slim` |
 | homepage | `v2` | | |
 | immich | `v3` ×2, `redis:8` | vector Postgres | |
@@ -389,7 +388,7 @@ same cadence as line moves.
 
 | tier | apps | line moves |
 | --- | --- | --- |
-| internet-facing / auth / secrets | authentik, vaultwarden, nextcloud, roundcube, dovecot, fmd, rustdesk | check monthly, move promptly when the current line reaches end of support |
+| internet-facing / auth / secrets | authentik, vaultwarden, nextcloud, roundcube, dovecot, rustdesk | check monthly, move promptly when the current line reaches end of support |
 | internal apps | jellyfin, paperless, immich, homeassistant, homepage, bentopdf, netcup | when there is a reason to |
 | stateful infrastructure | postgres, redis, influxdb | **majors only on purpose**, each with its own runbook |
 | your own rebuilds | `sebgad/*` | your build cadence |
