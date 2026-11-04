@@ -10,9 +10,14 @@ spec:
   restartPolicy: always
   podManagementPolicy: OrderedReady
   containers:
+    # `-k _` on both: only clients configured with this server's public key
+    # (id_ed25519.pub in rustdesk-root, the working directory of both) may
+    # register, look up peers or relay. Spelled out rather than left to the
+    # image's default; without it the ports open to the internet would also
+    # serve as a free ID server and relay for anyone who finds them.
     - name: hbbr
       image: {{ rustdesk_image }}
-      command: ["hbbr"]
+      command: ["hbbr", "-k", "_"]
       env:
         - name: TZ
           value: "Europe/Berlin"
@@ -28,7 +33,7 @@ spec:
           name: etc-localtime
     - name: hbbs
       image: {{ rustdesk_image }}
-      command: ["hbbs", "-r", "localhost:21117"]
+      command: ["hbbs", "-r", "localhost:21117", "-k", "_"]
       ports:
         - containerPort: 21115
           hostPort: {{ rustdesk_tcp_connection_port }}
