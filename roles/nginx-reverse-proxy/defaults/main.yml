@@ -17,6 +17,12 @@ nginx_lan_allowed_sources:
   - "{{ LAN_SUBNET }}"
   - "127.0.0.1"
   - "::1"
+
+# Path prefixes on an otherwise public vhost that only nginx_lan_allowed_sources
+# may reach, e.g. ['/admin'] for an admin panel. Each one is an nginx prefix
+# location proxied to the same upstream. HTTPS vhosts only.
+nginx_lan_only_locations: []
+
 proxy_headers: |
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;

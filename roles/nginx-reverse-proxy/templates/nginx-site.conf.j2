@@ -115,6 +115,29 @@ server {
 {% endfor %}
 {% endif %}
     }
+{% for path in nginx_lan_only_locations %}
+
+    # LAN-only path on a public vhost (nginx_lan_only_locations)
+    location {{ path }} {
+{% for source in nginx_lan_allowed_sources %}
+        allow {{ source }};
+{% endfor %}
+        deny all;
+
+{% if upstream_ssl %}
+        proxy_pass https://{{ site_name }}-upstream;
+{% else %}
+        proxy_pass http://{{ site_name }}-upstream;
+{% endif %}
+{{ proxy_headers | indent(8) }}
+
+{% if custom_headers is defined %}
+{% for header in custom_headers %}
+        proxy_set_header {{ header }};
+{% endfor %}
+{% endif %}
+    }
+{% endfor %}
 }
 {% else %}
 # HTTP server (no SSL)

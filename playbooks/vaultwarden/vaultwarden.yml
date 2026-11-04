@@ -83,6 +83,9 @@
         nginx_ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
         nginx_ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
         nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
+        # The admin panel (and its API, all under /admin) is guarded only by
+        # ADMIN_TOKEN; keep it off the internet.
+        nginx_lan_only_locations: ['/admin']
         client_max_body_size: "525M"
         extra_definitions: |
           # Needed to support websocket connections

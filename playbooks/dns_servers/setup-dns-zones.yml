@@ -4,7 +4,9 @@
   become: yes
   gather_facts: yes
   vars:
-    dns_zones: "{{ ([DNS_ZONE.internal] if DNS_ZONE.internal is defined and DNS_ZONE.internal else []) }}"
+    # The internal zone plus the split-horizon overrides of single public
+    # names (DNS_SPLIT_HORIZON_ZONES in group_vars/all/env.yml).
+    dns_zones: "{{ ([DNS_ZONE.internal] if DNS_ZONE.internal is defined and DNS_ZONE.internal else []) + (DNS_SPLIT_HORIZON_ZONES | default([])) }}"
 
   tasks:
     # ============================================================================
