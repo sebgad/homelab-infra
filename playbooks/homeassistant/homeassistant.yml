@@ -63,6 +63,43 @@
       tags: ['deploy-app']
 
     # ========================================================================
+    # Zigbee dongle access
+    # ========================================================================
+    # The kernel creates /dev/ttyACM0 as root:dialout 0660, which the rootless
+    # pod cannot open: zigbee2mqtt crash-loops on "Permission denied". Group
+    # membership would not help - rootless podman drops the user's
+    # supplementary groups unless keep-groups is set. Owning the device does:
+    # the host uid of homeassistant_user is root inside the user namespace,
+    # which is what zigbee2mqtt runs as. This used to be a manual fix on the
+    # host and was lost when podman-server was rebuilt.
+    - name: Hand the Zigbee dongle to the homeassistant user
+      ansible.builtin.copy:
+        dest: /etc/udev/rules.d/70-zigbee-dongle.rules
+        content: |
+          # Managed by ansible (playbooks/homeassistant) - {{ homeassistant_zigbee_dongle_name }}
+          SUBSYSTEM=="tty", ATTRS{idVendor}=="{{ homeassistant_zigbee_dongle_vendor_id }}", ATTRS{idProduct}=="{{ homeassistant_zigbee_dongle_product_id }}", OWNER="{{ homeassistant_user }}", MODE="0600"
+        owner: root
+        group: root
+        mode: '0644'
+      register: zigbee_dongle_udev_rule
+      when: homeassistant_zigbee_dongle_name is defined
+      tags: ['deploy-app', 'zigbee-dongle']
+
+    - name: Reload udev rules
+      ansible.builtin.command:
+        argv: [udevadm, control, --reload-rules]
+      when: zigbee_dongle_udev_rule is changed
+      tags: ['deploy-app', 'zigbee-dongle']
+
+    # Applies the rule to the dongle that is already plugged in. The running
+    # container binds the same device node, so it sees the new owner at once.
+    - name: Apply the udev rule to the plugged-in dongle
+      ansible.builtin.command:
+        argv: [udevadm, trigger, --action=change, --subsystem-match=tty, --settle]
+      when: zigbee_dongle_udev_rule is changed
+      tags: ['deploy-app', 'zigbee-dongle']
+
+    # ========================================================================
     # Grafana provisioning tree
     # ========================================================================
     # The mount replaces the image's own /etc/grafana/provisioning, so the
