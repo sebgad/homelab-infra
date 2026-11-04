@@ -186,6 +186,18 @@ spec:
     - mountPath: /dev/ttyACM0
       name: zigbee-dongle
 {% endif %}
+    # The frontend only listens once zigbee-herdsman has the adapter, so a
+    # closed 8080 means "no Zigbee" - a dongle it cannot open, a hang at
+    # startup. Under restartPolicy always podman turns a failed liveness probe
+    # into a restart, which the container alerts in playbooks/monitoring then
+    # count. The delay covers the 15s sleep above plus the adapter start.
+    livenessProbe:
+      exec:
+        command: ["nc", "-z", "127.0.0.1", "8080"]
+      initialDelaySeconds: 60
+      periodSeconds: 30
+      timeoutSeconds: 5
+      failureThreshold: 3
     ports:
     - containerPort: 8080
       hostPort: {{ homeassistant_zigbee2mqtt_upstream_port }}

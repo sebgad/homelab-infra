@@ -72,6 +72,16 @@
         group: root
         mode: '0755'
 
+    # Restart counter and healthcheck result per container, which the pod
+    # status hides. Same unprivileged model as the network collector.
+    - name: Deploy Podman container health collector
+      ansible.builtin.copy:
+        src: podman-container-health-metrics.py
+        dest: /usr/local/bin/podman-container-health-metrics
+        owner: root
+        group: root
+        mode: '0755'
+
     # ============================================================================
     # Roll out per-user agents
     # ============================================================================

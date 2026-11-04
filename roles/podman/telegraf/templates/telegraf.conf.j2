@@ -56,6 +56,20 @@
       tags = ["Name"]
       included_keys = ["Name", "Status"]
 
+# Per-container health and restart counter. podman_pod_ps above cannot see a
+# container that crash-loops under restartPolicy always, or one that runs but
+# fails its healthcheck - the pod stays Running in both cases. Read by the
+# container alerts in playbooks/monitoring/templates/grafana/alerting/
+# service-alerts.yaml.j2.
+[[inputs.exec]]
+  interval = "{{ telegraf_interval }}"
+  timeout = "{{ telegraf_container_health_timeout }}"
+  data_format = "influx"
+  ignore_error = true
+  commands = [["{{ telegraf_container_health_collector }}", "--podman", "{{ telegraf_podman_binary }}"]]
+  [inputs.exec.tags]
+    podman_user = "{{ telegraf_user }}"
+
 # Image update status per container: what the next podman-auto-update.timer
 # run would do. --dry-run only compares digests, it never pulls or restarts.
 # Updated is "false" (up to date), "pending" (a newer image exists inside the

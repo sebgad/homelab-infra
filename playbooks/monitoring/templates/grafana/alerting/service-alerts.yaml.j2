@@ -112,3 +112,142 @@ groups:
                     type: lt
                     params:
                       - 1
+
+      # ── Per-container rules ──────────────────────────────────────────────
+      # The pod status above only turns Degraded while a container is stopped.
+      # Under restartPolicy always a crash-looping container is restarted at
+      # once and reads Running nearly every sample, and one that hangs or fails
+      # its healthcheck never stops at all - the pod stays Running. These two
+      # read podman_container_health (playbooks/monitoring/files/
+      # podman-container-health-metrics.py) instead, one alert instance per
+      # container. No data is OK here: a pod that vanished is the rule above's
+      # job, not theirs.
+
+      # Restart counter growth inside the window. The counter starts at 0 for
+      # every new container, so a pod recreated by kube down/up would read as a
+      # negative step; nonNegative takes it as counting up from 0 instead.
+      - uid: container-restarting
+        title: Container restarting
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Alerting
+        isPaused: false
+        labels:
+          severity: critical
+          component: podman
+        annotations:
+          summary: "Container {% raw %}{{ $labels.container }}{% endraw %} restarted more than {{ monitoring_grafana_container_restart_max }} times in {{ monitoring_grafana_container_restart_minutes }} minutes"
+          description: >-
+            The restart counter of {% raw %}{{ $labels.container }}{% endraw %} (pod
+            {% raw %}{{ $labels.pod }}{% endraw %}, user {% raw %}{{ $labels.podman_user }}{% endraw %})
+            went up {% raw %}{{ $values.B.Value }}{% endraw %} times in the last
+            {{ monitoring_grafana_container_restart_minutes }} minutes - it crash-loops, or
+            its liveness probe keeps failing. The pod itself still reads Running.
+            On the podman server, as that user: podman logs --tail 50
+            {% raw %}{{ $labels.container }}{% endraw %}.
+        notification_settings:
+          receiver: service-down-email
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: {{ monitoring_grafana_container_restart_minutes * 60 }}
+              to: 0
+            datasourceUid: {{ monitoring_grafana_influxdb_datasource_uid }}
+            model:
+              refId: A
+              query: |
+                from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+                  |> range(start: -{{ monitoring_grafana_container_restart_minutes }}m)
+                  |> filter(fn: (r) => r._measurement == "podman_container_health" and r._field == "restarts")
+{% if monitoring_grafana_service_alert_exclude | length > 0 %}
+                  |> filter(fn: (r) => not contains(value: r.podman_user, set: {{ monitoring_grafana_service_alert_exclude | to_json }}))
+{% endif %}
+                  |> group(columns: ["podman_user", "pod", "container"])
+                  |> sort(columns: ["_time"])
+                  |> difference(nonNegative: true)
+                  |> sum()
+                  |> map(fn: (r) => ({r with _time: now()}))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+              settings:
+                mode: dropNN
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - {{ monitoring_grafana_container_restart_max }}
+
+      # Healthcheck never passed in the window: every sample said unhealthy or
+      # starting. Containers without a healthcheck report health_ok 1 and
+      # never fire here.
+      - uid: container-unhealthy
+        title: Container unhealthy
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Alerting
+        isPaused: false
+        labels:
+          severity: critical
+          component: podman
+        annotations:
+          summary: "Container {% raw %}{{ $labels.container }}{% endraw %} has not been healthy for {{ monitoring_grafana_service_down_minutes }} minutes"
+          description: >-
+            No podman_container_health sample of {% raw %}{{ $labels.container }}{% endraw %}
+            (pod {% raw %}{{ $labels.pod }}{% endraw %}, user {% raw %}{{ $labels.podman_user }}{% endraw %})
+            had a passing healthcheck in the last {{ monitoring_grafana_service_down_minutes }} minutes.
+            The pod itself still reads Running. On the podman server, as that
+            user: podman healthcheck run {% raw %}{{ $labels.container }}{% endraw %},
+            podman logs --tail 50 {% raw %}{{ $labels.container }}{% endraw %}.
+        notification_settings:
+          receiver: service-down-email
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: {{ monitoring_grafana_service_down_minutes * 60 }}
+              to: 0
+            datasourceUid: {{ monitoring_grafana_influxdb_datasource_uid }}
+            model:
+              refId: A
+              query: |
+                from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+                  |> range(start: -{{ monitoring_grafana_service_down_minutes }}m)
+                  |> filter(fn: (r) => r._measurement == "podman_container_health" and r._field == "health_ok")
+{% if monitoring_grafana_service_alert_exclude | length > 0 %}
+                  |> filter(fn: (r) => not contains(value: r.podman_user, set: {{ monitoring_grafana_service_alert_exclude | to_json }}))
+{% endif %}
+                  |> group(columns: ["podman_user", "pod", "container"])
+                  |> max()
+                  |> map(fn: (r) => ({r with _time: now()}))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+              settings:
+                mode: dropNN
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1

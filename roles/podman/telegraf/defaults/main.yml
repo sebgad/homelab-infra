@@ -20,6 +20,10 @@ telegraf_pod_network_collector: /usr/local/bin/podman-pod-network-metrics
 # more room than the exec input's 5s default.
 telegraf_pod_network_timeout: "20s"
 
+# Per-container health collector - also forks podman twice.
+telegraf_container_health_collector: /usr/local/bin/podman-container-health-metrics
+telegraf_container_health_timeout: "20s"
+
 # Image update status (podman auto-update --dry-run). Every run asks the
 # registry for the digest behind each container's tag - a manifest HEAD, which
 # Docker Hub does not count against the pull limit - so hourly is cheap. The
