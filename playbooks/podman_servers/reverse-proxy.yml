@@ -22,7 +22,8 @@
 
     # The base rules. Services that publish ports of their own open them in
     # their playbooks: dovecot (IMAP), nextcloud (Talk TURN), rustdesk,
-    # homeassistant (MQTT). The new rules go in before the old broader ones
+    # homeassistant (MQTT), under the same `ufw` tag, so a firewall-only run
+    # has to include those playbooks too. The new rules go in before the old broader ones
     # come out, so a run never cuts off its own SSH connection.
     - name: Allow SSH and Cockpit from the admin hosts
       community.general.ufw:

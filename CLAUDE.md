@@ -60,6 +60,7 @@ Most app playbooks under `playbooks/` follow the same shape and expose:
 | `podman-kube-unit` | Just the quadlet unit (subset of `deploy-app`) |
 | `nginx-reverse-proxy` | The vhost in front of the app |
 | `podman-kube-start` | Restarts the app's user systemd unit |
+| `ufw` | Firewall rules: the base set in `podman_servers/reverse-proxy.yml`, plus the ports dovecot, homeassistant, nextcloud and rustdesk publish themselves |
 
 `deploy-app` runs the shared `roles/podman/deploy-app` role, so uncommitted
 changes to that role or to `roles/podman/kube-unit` ship along with any app

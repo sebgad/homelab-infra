@@ -75,7 +75,7 @@
         - { port: "{{ rustdesk_udp_connection_port }}", proto: "tcp" }
         - { port: "{{ rustdesk_udp_connection_port }}", proto: "udp" }
         - { port: "{{ rustdesk_relay_port }}", proto: "tcp" }
-      tags: ['ufw-setup']
+      tags: ['ufw', 'ufw-setup']
 
 - name: Run and verify Rustdesk deployment
   hosts: podman_servers

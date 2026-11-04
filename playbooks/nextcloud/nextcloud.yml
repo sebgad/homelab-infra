@@ -187,7 +187,7 @@
       loop:
         - tcp
         - udp
-      tags: ['ufw-setup']
+      tags: ['ufw', 'ufw-setup']
 
   # ============================================================================
   # Start Nextcloud kube service

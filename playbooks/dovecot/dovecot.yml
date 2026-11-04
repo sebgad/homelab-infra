@@ -76,7 +76,7 @@
       loop:
         - "{{ dovecot_imap_port }}"
         - "{{ dovecot_imaps_port }}"
-      tags: ['ufw-setup']
+      tags: ['ufw', 'ufw-setup']
 
     - name: create ufw allow rules for dovecot ports from localhost
       community.general.ufw:
@@ -87,7 +87,7 @@
       loop:
         - "{{ dovecot_imap_port }}"
         - "{{ dovecot_imaps_port }}"
-      tags: ['ufw-setup']
+      tags: ['ufw', 'ufw-setup']
 
     - name: Create certificate for mailserver service
       ansible.builtin.import_role:

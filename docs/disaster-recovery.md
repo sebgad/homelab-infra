@@ -269,6 +269,13 @@ Run each service playbook, or use the `podman-kube-start` tag. Start one service
 verify it fully before starting the rest — a systematic problem (wrong mount point, wrong
 UID, unloaded key) is far cheaper to find once than twenty times.
 
+`reverse-proxy.yml` only opens the base ports (SSH, Cockpit, 80, 443, LDAPS).
+Services that publish ports of their own open them in their own playbooks, under
+the `ufw` tag: dovecot (IMAP), homeassistant (MQTT), nextcloud (Talk TURN) and
+rustdesk. A run scoped to `deploy-app` and `podman-kube-start` skips them, and the
+service comes up but nobody can reach it — UFW drops the traffic silently. Run
+each of those playbooks with `--tags ufw` as well.
+
 ### Phase 7 — verify
 
 - `monitoring` → `monitoring.yml`, then check the ZFS snapshot and backup-job dashboards
