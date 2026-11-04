@@ -20,43 +20,84 @@
     mode: '0755'
   when: app_name is defined
 
-- name: Generate nginx reverse proxy site configuration
-  ansible.builtin.template:
-    src: nginx-site.conf.j2
-    dest: "/etc/nginx/sites-available/{{ app_name }}.conf"
-    mode: '0644'
-  vars:
-    default_cert_path: "/etc/nginx/certs/{{ app_name }}.fullchain.pem"
-    default_cert_key_path: "/etc/nginx/certs/{{ app_name }}.key"
-
-    site_name: "{{ app_name }}"
-    domain: "{{ nginx_domain | default('localhost') }}"
-    ssl_enabled: "{{ nginx_ssl_enabled }}"
-    ssl_certificate_path: "{{ nginx_ssl_certificate_path | default(default_cert_path) }}"
-    ssl_certificate_key_path: "{{ nginx_ssl_certificate_key_path | default(default_cert_key_path) }}"
-    ssl_trusted_certificate_path: "{{ nginx_ssl_trusted_certificate_path | default(default_cert_path) }}"
-    upstream_ssl: "{{ nginx_upstream_ssl | default(false) }}"
-    lan_only: "{{ nginx_lan_only | default(domain is search('\\.' ~ (DNS_ZONE.internal.name | regex_escape) ~ '$')) | bool }}"
+# The vhost is live on disk as soon as it is rendered and linked, even before
+# nginx reloads: the next reload from anywhere (a certificate renewal hook, a
+# reboot) picks it up. So a vhost nginx rejects is rolled back to the previous
+# one - or removed if it is new - and the run fails, instead of leaving a
+# config behind that takes every site down at the next reload.
+- name: Render, enable and test the vhost, rolling back if nginx rejects it
   when: app_name is defined
+  block:
+    - name: Generate nginx reverse proxy site configuration
+      ansible.builtin.template:
+        src: nginx-site.conf.j2
+        dest: "/etc/nginx/sites-available/{{ app_name }}.conf"
+        mode: '0644'
+        backup: true
+      register: nginx_site_template
+      vars:
+        default_cert_path: "/etc/nginx/certs/{{ app_name }}.fullchain.pem"
+        default_cert_key_path: "/etc/nginx/certs/{{ app_name }}.key"
 
-- name: Enable nginx site
-  ansible.builtin.file:
-    src: "/etc/nginx/sites-available/{{ app_name }}.conf"
-    dest: "/etc/nginx/sites-enabled/{{ app_name }}.conf"
-    state: link
-  when: app_name is defined
+        site_name: "{{ app_name }}"
+        domain: "{{ nginx_domain | default('localhost') }}"
+        ssl_enabled: "{{ nginx_ssl_enabled }}"
+        ssl_certificate_path: "{{ nginx_ssl_certificate_path | default(default_cert_path) }}"
+        ssl_certificate_key_path: "{{ nginx_ssl_certificate_key_path | default(default_cert_key_path) }}"
+        ssl_trusted_certificate_path: "{{ nginx_ssl_trusted_certificate_path | default(default_cert_path) }}"
+        upstream_ssl: "{{ nginx_upstream_ssl | default(false) }}"
+        lan_only: "{{ nginx_lan_only | default(domain is search('\\.' ~ (DNS_ZONE.internal.name | regex_escape) ~ '$')) | bool }}"
 
-- name: Test nginx configuration
-  ansible.builtin.command: nginx -t
-  register: nginx_test_result
-  failed_when: "'successful' not in nginx_test_result.stderr"
-  changed_when: false
-  when: app_name is defined
+    - name: Enable nginx site
+      ansible.builtin.file:
+        src: "/etc/nginx/sites-available/{{ app_name }}.conf"
+        dest: "/etc/nginx/sites-enabled/{{ app_name }}.conf"
+        state: link
 
-- name: Reload nginx to apply new configuration
-  ansible.builtin.systemd:
-    name: nginx
-    state: reloaded
-  when:
-    - app_name is defined
-    - nginx_test_result is defined and 'successful' in nginx_test_result.stderr
+    - name: Test nginx configuration
+      ansible.builtin.command: nginx -t
+      register: nginx_test_result
+      failed_when: "'successful' not in nginx_test_result.stderr"
+      changed_when: false
+
+    - name: Reload nginx to apply new configuration
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+
+  rescue:
+    - name: Put the previous vhost back
+      ansible.builtin.copy:
+        src: "{{ nginx_site_template.backup_file }}"
+        dest: "/etc/nginx/sites-available/{{ app_name }}.conf"
+        remote_src: true
+        mode: '0644'
+      when: nginx_site_template.backup_file is defined
+
+    # Changed without a backup means the file did not exist before this run.
+    - name: Remove a new vhost nginx rejected
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/etc/nginx/sites-enabled/{{ app_name }}.conf"
+        - "/etc/nginx/sites-available/{{ app_name }}.conf"
+      when:
+        - nginx_site_template is changed
+        - nginx_site_template.backup_file is not defined
+
+    - name: Fail the run
+      ansible.builtin.fail:
+        msg: >-
+          The {{ app_name }} vhost was not applied and the previous state is
+          restored. {{ ansible_failed_task.name }}:
+          {{ ansible_failed_result.stderr | default(ansible_failed_result.msg | default('n/a')) }}
+
+  always:
+    - name: Remove the vhost backup
+      ansible.builtin.file:
+        path: "{{ nginx_site_template.backup_file }}"
+        state: absent
+      when:
+        - nginx_site_template is defined
+        - nginx_site_template.backup_file is defined

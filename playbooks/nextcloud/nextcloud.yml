@@ -164,7 +164,6 @@
         nginx_ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
         nginx_ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
         nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
-      ignore_errors: yes
       tags: ['nginx-reverse-proxy']
 
 - name: Run and verify Nextcloud deployment

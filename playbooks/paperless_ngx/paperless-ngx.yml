@@ -154,7 +154,6 @@
           # gzip_types covers the frontend's js and css).
           - "Accept-Encoding \"\""
 
-      ignore_errors: yes
       tags: ['nginx-reverse-proxy']
 
 - name: Run and verify Paperless deployment

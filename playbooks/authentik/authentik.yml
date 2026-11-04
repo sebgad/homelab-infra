@@ -121,7 +121,6 @@
           # go missing and every page would stop running its scripts.
           - "Accept-Encoding \"\""
         nginx_upstream_ssl: true
-      ignore_errors: yes
       tags: ['nginx-reverse-proxy']
 
     - name: Install acme.sh certificate for Authentik LDAPS

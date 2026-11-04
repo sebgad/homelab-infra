@@ -290,10 +290,12 @@
     # Notify both of these, in this order: the first only validates, the second
     # is guarded by its result. A handler cannot notify another handler, so
     # "restart nginx after validation" has to be named by the task itself.
+    # A failed validation fails the run: the broken file is already on disk and
+    # would take nginx down at its next restart from anywhere.
     - name: validate and restart nginx
       ansible.builtin.command: nginx -t
       register: nginx_test
-      ignore_errors: yes
+      changed_when: false
 
     - name: restart nginx after validation
       ansible.builtin.systemd:
