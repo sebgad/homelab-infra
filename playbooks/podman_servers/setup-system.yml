@@ -45,6 +45,25 @@
           - pcp
         state: present
 
+    # Listeners on every interface that nothing uses. UFW blocks them, but
+    # they need not run at all:
+    # - rpcbind (111) comes with nfs-common and enables itself. Every mount
+    #   from nfs-server is NFSv4.2, which needs neither rpcbind nor rpc-statd.
+    # - pmproxy (44322/44323) is PCP's gateway for remote clients. pmcd and
+    #   pmlogger keep collecting locally; nothing reads PCP over the network.
+    # The socket goes first, or it would start the service again.
+    - name: Stop and mask daemons nothing on this host uses
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+        masked: true
+      loop:
+        - rpcbind.socket
+        - rpcbind.service
+        - pmproxy.service
+      tags: ['unused-daemons']
+
     # ============================================================================
     # System Configuration
     # ============================================================================
