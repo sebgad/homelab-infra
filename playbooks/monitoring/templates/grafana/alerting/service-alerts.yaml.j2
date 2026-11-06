@@ -230,6 +230,12 @@ groups:
 {% endif %}
                   |> group(columns: ["podman_user", "pod", "container"])
                   |> max()
+                  // max() is a selector and keeps the whole row - host, _field
+                  // and _measurement too. Grafana reads a frame with string
+                  // columns that are not labels as long data, and the reduce
+                  // below then fails ("input data must be a wide series"),
+                  // which execErrState turns into a permanent firing alert.
+                  |> keep(columns: ["_time", "_value", "podman_user", "pod", "container"])
                   |> map(fn: (r) => ({r with _time: now()}))
           - refId: B
             datasourceUid: __expr__
