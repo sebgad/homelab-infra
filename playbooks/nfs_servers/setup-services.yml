@@ -110,6 +110,7 @@
     - name: Configure vsftpd passive mode and user access
       ansible.builtin.blockinfile:
         path: /etc/vsftpd.conf
+        mode: '0644'
         block: |
           pasv_enable=YES
           pasv_min_port=50000
@@ -129,6 +130,7 @@
     - name: Add brotherscan to vsftpd userlist
       ansible.builtin.lineinfile:
         path: /etc/vsftpd.userlist
+        mode: '0600'
         line: brotherscan
         create: yes
         state: present
@@ -208,7 +210,7 @@
             --user-id {{ NFS_SERVER_SCAN_MOVER.uid }} \
             --group-id {{ NFS_SERVER_SCAN_MOVER.gid }} \
             --dual-side-prefix "double-sided"
-      notify: restart move-scans timer
+      notify: Restart move-scans timer
       tags: ['move-scans']
 
     - name: Create move-scans timer
@@ -227,7 +229,7 @@
 
           [Install]
           WantedBy=multi-user.target
-      notify: restart move-scans timer
+      notify: Restart move-scans timer
       tags: ['move-scans']
 
     - name: Enable and start move-scans timer
@@ -258,7 +260,7 @@
         version: master
 
     - name: Copy cockpit-zfs-manager to system directory
-      ansible.builtin.shell: cp -r /tmp/cockpit-zfs-manager/zfs /usr/share/cockpit
+      ansible.builtin.command: cp -r /tmp/cockpit-zfs-manager/zfs /usr/share/cockpit
       changed_when: true
 
     - name: Enable and start Cockpit
@@ -269,7 +271,7 @@
         daemon_reload: yes
 
   handlers:
-    - name: restart move-scans timer
+    - name: Restart move-scans timer
       ansible.builtin.systemd:
         name: move-scans.timer
         state: restarted

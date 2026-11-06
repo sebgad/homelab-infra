@@ -34,9 +34,12 @@
     DATASET="{{ item.value.zfs.dataset | regex_replace('^/', '') }}"
     if ! zfs list -H "$DATASET" >/dev/null 2>&1; then
       zfs create -p "$DATASET"
+      echo created
     fi
   loop: "{{ datasets | dict2items }}"
   when: datasets is defined
+  register: zfs_dataset_created
+  changed_when: "'created' in zfs_dataset_created.stdout_lines"
 
 # ============================================================================
 # Create ZFS datasets from datasets
@@ -57,8 +60,10 @@
     done
 
     # Set ownership and permissions
-    OWNER="{{ podman_user_uid if (item.value.zfs.owner | default(0) | int) == 0 else (podman_subuid_start | int + item.value.zfs.owner | int - 1) }}"
-    GROUP="{{ podman_user_uid if (item.value.zfs.group | default(0) | int) == 0 else (podman_subuid_start | int + item.value.zfs.group | int - 1) }}"
+    OWNER="{{ podman_user_uid if (item.value.zfs.owner | default(0) | int) == 0
+      else (podman_subuid_start | int + item.value.zfs.owner | int - 1) }}"
+    GROUP="{{ podman_user_uid if (item.value.zfs.group | default(0) | int) == 0
+      else (podman_subuid_start | int + item.value.zfs.group | int - 1) }}"
 
     SHARENFS=$SHARENFS,{{ nfs_share_options }},anonuid=$OWNER,anongid=$GROUP
 
@@ -90,6 +95,7 @@
   when: datasets is defined
   ignore_errors: no
   register: zfs_create_result
+  changed_when: true
 
 - name: Display ZFS creation output
   ansible.builtin.debug:
@@ -101,6 +107,7 @@
     echo "Reloading ZFS shares..."
     zfs share -a
   when: zfs_create_result is defined and zfs_create_result.results | length > 0
+  changed_when: true
 
 # ============================================================================
 # Enable and start NFS server

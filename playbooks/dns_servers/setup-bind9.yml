@@ -43,10 +43,10 @@
         line: '	listen-on { any; };'
         state: present
         insertafter: 'options {'
-      notify: restart bind9
+      notify: Restart bind9
 
   handlers:
-    - name: restart bind9
+    - name: Restart bind9
       ansible.builtin.systemd:
         name: bind9
         state: restarted

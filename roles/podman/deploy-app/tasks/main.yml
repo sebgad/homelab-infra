@@ -77,6 +77,7 @@
     src: k8s/deployment.yml.j2
     dest: "{{ app_k8s_manifest_path }}"
     mode: '0644'
+  become: true
   become_user: "{{ app_user }}"
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -91,6 +92,7 @@
   ansible.builtin.import_role:
     name: podman/secrets
     tasks_from: main
+  become: true
   become_user: "{{ app_user }}"
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -107,6 +109,7 @@
   ansible.builtin.import_role:
     name: podman/kube-unit
     tasks_from: main
+  become: true
   become_user: "{{ app_user }}"
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -123,6 +126,7 @@
   ansible.builtin.systemd:
     daemon_reload: yes
     scope: user
+  become: true
   become_user: "{{ app_user }}"
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -135,6 +139,7 @@
   ansible.builtin.import_role:
     name: podman/telegraf
     tasks_from: main
+  become: true
   become_user: "{{ app_user }}"
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -152,6 +157,7 @@
     state: "{{ app_systemd_state }}"
     enabled: yes
     scope: user
+  become: true
   become_user: "{{ app_user }}"
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"

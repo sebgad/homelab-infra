@@ -14,6 +14,7 @@
         state: stopped
         enabled: yes
         scope: user
+      become: true
       become_user: "{{ homepage_user }}"
       tags: ['podman-kube-start']
 
@@ -27,7 +28,8 @@
     - name: Render configuration files to Podman server with correct permissions
       ansible.builtin.template:
         src: "{{ item }}"
-        dest: "{{ homepage_datasets['homepage-config'].nfs.client_mount_point }}/{{ item | basename | replace('.j2', '') }}"
+        dest: >-
+          {{ homepage_datasets['homepage-config'].nfs.client_mount_point }}/{{ item | basename | replace('.j2', '') }}
         owner: "{{ homepage_user }}"
         group: "{{ homepage_user }}"
         mode: '0644'
@@ -44,5 +46,6 @@
         state: restarted
         enabled: yes
         scope: user
+      become: true
       become_user: "{{ homepage_user }}"
       tags: ['podman-kube-start']

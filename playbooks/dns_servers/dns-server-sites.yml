@@ -1,6 +1,10 @@
 ---
 # Main playbook that orchestrates all DNS server configuration playbooks
-- import_playbook: setup-system.yml
-- import_playbook: setup-bind9.yml
-- import_playbook: setup-services.yml
-- import_playbook: setup-dns-zones.yml
+- name: System
+  ansible.builtin.import_playbook: setup-system.yml
+- name: BIND9
+  ansible.builtin.import_playbook: setup-bind9.yml
+- name: Services
+  ansible.builtin.import_playbook: setup-services.yml
+- name: DNS zones
+  ansible.builtin.import_playbook: setup-dns-zones.yml

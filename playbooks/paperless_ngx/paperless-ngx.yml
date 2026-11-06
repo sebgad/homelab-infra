@@ -127,7 +127,9 @@
         # out: the login page posts to /accounts/oidc/authentik/login/, which
         # redirects to authentik, and Chrome applies form-action across that
         # redirect - 'self' would break SSO login.
-        content_security_policy: "default-src 'self'; script-src 'self' 'nonce-$request_id'; style-src 'self' 'unsafe-inline'; img-src data: 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; upgrade-insecure-requests"
+        content_security_policy: >-
+          default-src 'self'; script-src 'self' 'nonce-$request_id'; style-src 'self' 'unsafe-inline'; img-src data:
+          'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; upgrade-insecure-requests
         # /api/documents/<pk>/ai_suggestions/ blocks on the LLM: one call to
         # classify, a second to localize the result. Two calls do not fit into
         # nginx's default 60s read timeout, and the browser gets a 504 while the
@@ -171,6 +173,7 @@
         state: restarted
         enabled: yes
         scope: user
+      become: true
       become_user: "{{ paperless_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"

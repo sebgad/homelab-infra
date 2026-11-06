@@ -25,6 +25,7 @@
         path: "{{ NEXTCLOUD_K8S_MANIFEST_PATH | dirname }}"
         state: directory
         mode: '0755'
+      become: true
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -35,6 +36,7 @@
         path: "{{ NEXTCLOUD_STORAGE_ROOT_PATH }}"
         state: directory
         mode: '0755'
+      become: true
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -197,6 +199,7 @@
         state: started
         enabled: yes
         scope: user
+      become: true
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -217,6 +220,7 @@
     - name: Check whether the running backend container has NC_dbpassword
       ansible.builtin.command:
         cmd: podman exec {{ NEXTCLOUD_APP_NAME }}-backend printenv NC_dbpassword
+      become: true
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -231,6 +235,7 @@
         cmd: >-
           podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend
           grep -c "'dbpassword'" /var/www/html/config/config.php
+      become: true
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -244,6 +249,7 @@
         cmd: >-
           podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend
           php occ config:system:delete dbpassword
+      become: true
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -264,6 +270,7 @@
         cmd: >-
           podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend
           php occ talk:signaling:list --output json
+      become: true
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -281,6 +288,7 @@
           {{ NEXTCLOUD_PODMAN_SECRETS.talk_signaling_secret | quote }} --verify
       # Guarded by the `when` below: if it runs, it changes the configuration.
       changed_when: true
+      become: true
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -295,6 +303,7 @@
         cmd: >-
           podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend
           php occ talk:turn:list --output json
+      become: true
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -312,6 +321,7 @@
           --secret={{ NEXTCLOUD_PODMAN_SECRETS.talk_turn_secret | quote }}
       # Guarded by the `when` below: if it runs, it changes the configuration.
       changed_when: true
+      become: true
       become_user: "{{ NEXTCLOUD_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"

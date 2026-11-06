@@ -77,12 +77,14 @@
         path: "{{ NETCUP_K8S_MANIFEST_PATH | dirname }}"
         state: directory
         mode: '0744'
+      become: true
       become_user: "{{ NETCUP_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['k8s-manifest', 'deploy-app']
 
     - name: Generate Kubernetes deployment manifest from template
+      become: true
       become_user: "{{ NETCUP_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -97,6 +99,7 @@
       tags: ['k8s-manifest', 'deploy-app']
 
     - name: Generate config.php file from template
+      become: true
       become_user: "{{ NETCUP_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -123,6 +126,7 @@
       ansible.builtin.import_role:
         name: podman/kube-unit
         tasks_from: main
+      become: true
       become_user: "{{ NETCUP_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -141,6 +145,7 @@
       ansible.builtin.systemd:
         daemon_reload: yes
         scope: user
+      become: true
       become_user: "{{ NETCUP_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
@@ -161,6 +166,7 @@
         state: started
         enabled: yes
         scope: user
+      become: true
       become_user: "{{ NETCUP_USER }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"

@@ -35,26 +35,7 @@ skip_list:
   - var-naming[no-role-prefix]
 
 # ---------------------------------------------------------------------------
-# Real findings, but pre-existing across the whole repo. Reported on every run
-# without failing it, so new code gets flagged while the first run stays green.
-# Clear a category, then delete its line here to start enforcing it.
-#
-# Counts as of the run that introduced this file. `fqcn` is fully enforced:
-# the ansible.builtin.* migration is done.
+# Every rule not skipped above is enforced: the pre-existing findings that
+# used to sit in a warn_list here have all been fixed. The few deliberate
+# exceptions are marked in place with `# noqa: <rule>` and a reason above.
 # ---------------------------------------------------------------------------
-warn_list:
-  - partial-become           #  40 - become_user: without become: on the task
-  - ignore-errors            #  29 - mostly on the nginx/cert plays
-  - yaml[line-length]        #  21 - long single-line Jinja in the ZFS/NFS roles
-  - no-changed-when          #  20 - shell/command tasks that always report changed
-  - name[play]               #  18 - unnamed plays
-  - name[casing]             #  18
-  - risky-file-permissions   #   8 - file/copy tasks that leave mode to the umask
-  - no-handler               #   7 - `when: x.changed` that should be a handler
-  - risky-shell-pipe         #   6 - shell pipelines without `set -o pipefail`
-  - command-instead-of-shell #   5
-  - command-instead-of-module  # 3 - systemctl/git/mount shelled out to
-  - literal-compare          #   2 - `== True` in acme-certificate
-  - package-latest           #   1 - setup-storage.yml
-  - name[template]           #   1
-  - key-order[task]          #   1

@@ -65,7 +65,8 @@
       register: paperless_gpt_nginx_removed
       tags: ['nginx-reverse-proxy']
 
-    - name: Test nginx configuration
+    # Inline, not handlers: test, then reload, right after the site is removed.
+    - name: Test nginx configuration  # noqa: no-handler
       ansible.builtin.command: nginx -t
       register: paperless_gpt_nginx_test
       failed_when: "'successful' not in paperless_gpt_nginx_test.stderr"
@@ -73,7 +74,7 @@
       when: paperless_gpt_nginx_removed is changed
       tags: ['nginx-reverse-proxy']
 
-    - name: Reload nginx
+    - name: Reload nginx  # noqa: no-handler
       ansible.builtin.systemd:
         name: nginx
         state: reloaded
@@ -93,11 +94,14 @@
     # group_vars, and this also catches anything else mounted under the root.
     - name: Find paperless-gpt mounts and fstab entries
       ansible.builtin.shell: |
+        set -o pipefail
         {
           findmnt -rn -o TARGET
           awk '$1 !~ /^#/ { print $2 }' /etc/fstab
         } | awk -v root={{ paperless_gpt_mount_root | quote }} \
               '$0 == root || index($0, root "/") == 1' | sort -u
+      args:
+        executable: /bin/bash
       register: paperless_gpt_mounts
       changed_when: false
       tags: ['remove-nfs-mounts']
@@ -135,7 +139,7 @@
 
     - name: Unshare and destroy the paperless-gpt datasets
       ansible.builtin.shell: |
-        set -eu
+        set -euo pipefail
         ROOT={{ paperless_gpt_dataset_root | quote }}
 
         if ! zfs list -H "$ROOT" >/dev/null 2>&1; then
@@ -170,6 +174,8 @@
 
         zfs destroy -r "$ROOT"
         echo "destroyed $ROOT"
+      args:
+        executable: /bin/bash
       register: paperless_gpt_zfs
       changed_when: "'unshared' in paperless_gpt_zfs.stdout or 'destroyed' in paperless_gpt_zfs.stdout"
       tags: ['remove-zfs-datasets']

@@ -82,7 +82,8 @@
     # ========================================================================
     # Bare repository
     # ========================================================================
-    - name: Create the bare repository
+    # ansible.builtin.git only clones; it cannot initialise a bare repository.
+    - name: Create the bare repository  # noqa: command-instead-of-module
       ansible.builtin.command: "git init --bare --initial-branch=main {{ inv_repo_path }}"
       args:
         creates: "{{ inv_repo_path }}/HEAD"

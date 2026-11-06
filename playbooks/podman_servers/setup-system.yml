@@ -72,7 +72,9 @@
         name: "{{ podman_timezone }}"
 
     - name: Set sudo to sudo.ws
-      ansible.builtin.shell: update-alternatives --set sudo /usr/bin/sudo.ws
+      community.general.alternatives:
+        name: sudo
+        path: /usr/bin/sudo.ws
 
 
     - name: Create podman socket activation service
@@ -91,7 +93,8 @@
     # ============================================================================
     # Reboot if required
     # ============================================================================
-    - name: Reboot if required
+    # Inline, not a handler: a later failure would drop the pending reboot.
+    - name: Reboot if required  # noqa: no-handler
       ansible.builtin.reboot:
         msg: "System rebooting after package upgrades"
       when: apt_upgrade.changed

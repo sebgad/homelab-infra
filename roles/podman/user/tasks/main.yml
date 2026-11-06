@@ -60,8 +60,8 @@
 # Detect subuid range - use existing or calculate next available
 # ============================================================================
 - name: Get existing subuid start for podman user
-  ansible.builtin.shell: |
-    grep "^{{ podman_user }}:" /etc/subuid | head -1 | awk -F: '{print $2}'
+  ansible.builtin.command:
+    argv: [awk, -F, ':', -v, 'user={{ podman_user }}', '$1 == user { print $2; exit }', /etc/subuid]
   register: existing_subuid_start
   changed_when: false
   when: podman_subuid_check.rc == 0
@@ -69,11 +69,14 @@
 
 - name: Read /etc/subuid to find next available range
   ansible.builtin.shell: |
+    set -o pipefail
     if [ -f /etc/subuid ]; then
       tail -1 /etc/subuid | awk -F: '{print $2 + $3}'
     else
       echo "100000"
     fi
+  args:
+    executable: /bin/bash
   register: next_subuid_start
   changed_when: false
   when: podman_subuid_check.rc != 0
@@ -81,7 +84,8 @@
 
 - name: Set dynamic subuid_start fact
   ansible.builtin.set_fact:
-    podman_subuid_start: "{{ (existing_subuid_start.stdout | int) if (podman_subuid_check.rc == 0) else (next_subuid_start.stdout | int) }}"
+    podman_subuid_start: >-
+      {{ (existing_subuid_start.stdout | int) if (podman_subuid_check.rc == 0) else (next_subuid_start.stdout | int) }}
   tags: ['podman-user-setup']
 
 - name: Calculate subuid range end
@@ -103,12 +107,14 @@
   ansible.builtin.shell: |
     usermod --add-subuids {{ podman_subuid_start }}-{{ podman_subuid_end }} {{ podman_user }}
   when: podman_subuid_check.rc != 0
+  changed_when: true
   tags: ['podman-user-setup']
 
 - name: Configure subgid mapping for podman user
   ansible.builtin.shell: |
     usermod --add-subgids {{ podman_subuid_start }}-{{ podman_subuid_end }} {{ podman_user }}
   when: podman_subgid_check.rc != 0
+  changed_when: true
   tags: ['podman-user-setup']
 
 # ============================================================================

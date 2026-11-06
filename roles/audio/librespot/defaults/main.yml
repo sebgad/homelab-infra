@@ -102,7 +102,8 @@ librespot_wifi_interface: wlan0
 # ============================================================================
 librespot_apt_key_url: https://dtcooper.github.io/raspotify/key.asc
 librespot_apt_keyring: /usr/share/keyrings/raspotify_key.asc
-librespot_apt_repo: "deb [signed-by=/usr/share/keyrings/raspotify_key.asc] https://dtcooper.github.io/raspotify raspotify main"
+librespot_apt_repo: >-
+  deb [signed-by=/usr/share/keyrings/raspotify_key.asc] https://dtcooper.github.io/raspotify raspotify main
 
 # Spotify Connect is announced over mDNS. Pi OS ships avahi-daemon; make sure
 # it is actually running, or the endpoint never appears in the app.

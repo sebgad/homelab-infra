@@ -44,6 +44,7 @@
         name: "{{ opencloud_app_name }}"
         state: stopped
         scope: user
+      become: true
       become_user: "{{ opencloud_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid | default('') }}"
@@ -57,11 +58,13 @@
       ansible.builtin.command: podman system reset --force
       args:
         chdir: "{{ opencloud_user_home }}"
+      become: true
       become_user: "{{ opencloud_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid | default('') }}"
       when: opencloud_user_exists
       failed_when: false
+      changed_when: true
       tags: ['remove-app']
 
 - name: Remove the OpenCloud nginx vhost
@@ -80,7 +83,8 @@
       register: opencloud_nginx_removed
       tags: ['nginx-reverse-proxy']
 
-    - name: Test nginx configuration
+    # Inline, not handlers: test, then reload, right after the site is removed.
+    - name: Test nginx configuration  # noqa: no-handler
       ansible.builtin.command: nginx -t
       register: opencloud_nginx_test
       failed_when: "'successful' not in opencloud_nginx_test.stderr"
@@ -88,7 +92,7 @@
       when: opencloud_nginx_removed is changed
       tags: ['nginx-reverse-proxy']
 
-    - name: Reload nginx
+    - name: Reload nginx  # noqa: no-handler
       ansible.builtin.systemd:
         name: nginx
         state: reloaded
@@ -103,11 +107,14 @@
   tasks:
     - name: Find OpenCloud mounts and fstab entries under its home
       ansible.builtin.shell: |
+        set -o pipefail
         {
           findmnt -rn -o TARGET
           awk '$1 !~ /^#/ { print $2 }' /etc/fstab
         } | awk -v home={{ opencloud_user_home | quote }} \
               '$0 == home || index($0, home "/") == 1' | sort -u
+      args:
+        executable: /bin/bash
       register: opencloud_mounts
       changed_when: false
       tags: ['remove-nfs-mounts']
@@ -143,7 +150,7 @@
 
     - name: Unshare and destroy the OpenCloud datasets
       ansible.builtin.shell: |
-        set -eu
+        set -euo pipefail
         ROOT={{ item | quote }}
 
         if ! zfs list -H "$ROOT" >/dev/null 2>&1; then
@@ -180,6 +187,8 @@
         # the backup pool are untouched.
         zfs destroy -r "$ROOT"
         echo "destroyed $ROOT"
+      args:
+        executable: /bin/bash
       loop: "{{ opencloud_dataset_roots }}"
       register: opencloud_zfs
       changed_when: "'unshared' in opencloud_zfs.stdout or 'destroyed' in opencloud_zfs.stdout"
@@ -213,8 +222,11 @@
     # recursively, and the NFS shares are mounted inside it.
     - name: Check nothing is still mounted under the OpenCloud home
       ansible.builtin.shell: |
+        set -o pipefail
         findmnt -rn -o TARGET |
           awk -v home={{ opencloud_user_home | quote }} '$0 == home || index($0, home "/") == 1'
+      args:
+        executable: /bin/bash
       register: opencloud_home_mounts
       changed_when: false
       tags: ['remove-podman-user']

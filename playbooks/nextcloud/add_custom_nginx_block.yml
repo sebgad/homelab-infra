@@ -12,6 +12,7 @@
       ansible.builtin.template:
         src: "templates/webserver/{{ NEXTCLOUD_APP_NAME }}.conf.j2"
         dest: "/etc/nginx/sites-available/{{ NEXTCLOUD_APP_NAME }}.conf"
+        mode: '0644'
       become: yes
       tags: ['nginx-reverse-proxy']
 
@@ -26,6 +27,7 @@
     - name: Test nginx configuration
       ansible.builtin.command: nginx -t
       become: yes
+      changed_when: false
       tags: ['nginx-reverse-proxy']
 
     - name: Reload nginx

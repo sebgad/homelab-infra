@@ -6,7 +6,9 @@
   vars:
     # The internal zone plus the split-horizon overrides of single public
     # names (DNS_SPLIT_HORIZON_ZONES in group_vars/all/env.yml).
-    dns_zones: "{{ ([DNS_ZONE.internal] if DNS_ZONE.internal is defined and DNS_ZONE.internal else []) + (DNS_SPLIT_HORIZON_ZONES | default([])) }}"
+    dns_zones: >-
+      {{ ([DNS_ZONE.internal] if DNS_ZONE.internal is defined and DNS_ZONE.internal else []) + (DNS_SPLIT_HORIZON_ZONES
+      | default([])) }}
 
   tasks:
     # ============================================================================
@@ -31,7 +33,7 @@
         zone_ttl: "{{ item.zone_ttl | default(3600) }}"
         zone_nameservers: "{{ item.nameservers | default([]) }}"
       loop: "{{ dns_zones }}"
-      notify: reload bind9
+      notify: Reload bind9
 
     # ============================================================================
     # Register Zones in BIND Configuration
@@ -39,6 +41,7 @@
     - name: Configure zone definitions in named.conf.local
       ansible.builtin.blockinfile:
         path: /etc/bind/named.conf.local
+        mode: '0644'
         block: |
           // Zone definitions
           zone "{{ item.name }}" {
@@ -53,7 +56,7 @@
         state: present
         create: yes
       loop: "{{ dns_zones }}"
-      notify: reload bind9
+      notify: Reload bind9
 
     # ============================================================================
     # Verify Zone Configuration
@@ -81,7 +84,7 @@
         state: restarted
 
   handlers:
-    - name: reload bind9
+    - name: Reload bind9
       ansible.builtin.systemd:
         name: bind9
         state: reloaded

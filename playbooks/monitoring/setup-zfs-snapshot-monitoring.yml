@@ -43,7 +43,9 @@
     # Where the backup scripts drop their outcome - must match
     # zfs_backup_status_dir in playbooks/nfs_servers/setup-storage.yml.
     zfs_backup_status_dir: "{{ monitoring_zfs_backup_status_dir | default('/var/lib/zfs-backup-status') }}"
-    zfs_backup_units: "{{ monitoring_zfs_backup_units | default(['zfs-autobackup.service', 'zfs-autobackup.timer', 'zfs-offsite-autobackup.service', 'zfs-offsite-autobackup.timer']) }}"
+    zfs_backup_units: >-
+      {{ monitoring_zfs_backup_units | default(['zfs-autobackup.service', 'zfs-autobackup.timer',
+      'zfs-offsite-autobackup.service', 'zfs-offsite-autobackup.timer']) }}
 
     # Write target - same InfluxDB the per-user Podman agents report to.
     zfs_snapshot_influxdb_url: "https://{{ monitoring_influxdb_url }}"
@@ -78,12 +80,12 @@
 
     - name: Verify GPG fingerprint and install dearmored key
       ansible.builtin.shell: |
+        set -o pipefail
         gpg --show-keys --with-fingerprint --with-colons /tmp/influxdata-archive.key 2>&1 \
-          | grep -q '^fpr:\+24C975CBA61A024EE1B631787C3D57159FC2F927:$' \
-        && cat /tmp/influxdata-archive.key \
-          | gpg --dearmor \
-          | tee /etc/apt/trusted.gpg.d/influxdata-archive.gpg > /dev/null
+          | grep '^fpr:\+24C975CBA61A024EE1B631787C3D57159FC2F927:$' > /dev/null \
+        && gpg --dearmor < /tmp/influxdata-archive.key > /etc/apt/trusted.gpg.d/influxdata-archive.gpg
       args:
+        executable: /bin/bash
         creates: /etc/apt/trusted.gpg.d/influxdata-archive.gpg
 
     - name: Add InfluxData apt repository

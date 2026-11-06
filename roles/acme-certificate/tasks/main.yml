@@ -52,13 +52,16 @@
   environment:
     LE_WORKING_DIR: "{{ acme_home }}"
   when: acme_cloned is not skipped
+  changed_when: true
 
 - name: Set Let's Encrypt as default CA
   ansible.builtin.shell: |
     {{ acme_home }}/acme.sh --set-default-ca --server letsencrypt --home {{ acme_home }}
   environment:
     LE_WORKING_DIR: "{{ acme_home }}"
+  register: acme_default_ca
   ignore_errors: yes
+  changed_when: false
 
 - name: Update acme.sh if already installed
   ansible.builtin.shell: |
@@ -107,7 +110,7 @@
   failed_when: false
   changed_when: false
 
-- name: Generate ACME.sh certificate for domain {{ acme_domain }} using Netcup DNS API
+- name: Generate ACME.sh certificate using Netcup DNS API for {{ acme_domain }}
   ansible.builtin.shell: |
     {{ acme_home }}/acme.sh \
       --issue \
@@ -121,7 +124,7 @@
     NC_CID: "{{ NETCUP_CID }}"
   when:
     - acme_domain is defined
-    - cert_check.stat.exists == false
+    - not cert_check.stat.exists
   register: acme_result
   failed_when:
     - acme_result.rc != 0
@@ -141,7 +144,7 @@
       Stderr: {{ acme_result.stderr | default('empty') }}
   when:
     - acme_domain is defined
-    - cert_check.stat.exists == false
+    - not cert_check.stat.exists
 
 - name: Verify certificate files exist in acme.sh storage
   ansible.builtin.stat:
@@ -165,6 +168,7 @@
     - acme_cert_file.stat.exists
   register: acme_install_result
   ignore_errors: yes
+  changed_when: true
 
 - name: Debug - Certificate installation result
   ansible.builtin.debug:
@@ -187,6 +191,7 @@
     mode: "0640"
   when:
     - acme_domain is defined
+  register: acme_privkey_perms
   ignore_errors: yes
 
 - name: Set proper permissions on fullchain certificate
@@ -197,6 +202,7 @@
     mode: "0644"
   when:
     - acme_domain is defined
+  register: acme_fullchain_perms
   ignore_errors: yes
 
 - name: Set proper permissions on cert.pem certificate
@@ -207,6 +213,7 @@
     mode: "0644"
   when:
     - acme_domain is defined
+  register: acme_cert_perms
   ignore_errors: yes
 
 - name: Set proper permissions on ca.pem certificate
@@ -217,6 +224,7 @@
     mode: "0644"
   when:
     - acme_domain is defined
+  register: acme_ca_perms
   ignore_errors: yes
 
 # ============================================================================
@@ -243,7 +251,7 @@
 
       [Install]
       WantedBy=multi-user.target
-  notify: reload systemd
+  notify: Reload systemd
 
 - name: Create acme.sh renewal systemd timer
   ansible.builtin.copy:
@@ -267,7 +275,7 @@
 
       [Install]
       WantedBy=timers.target
-  notify: reload systemd
+  notify: Reload systemd
 
 - name: Enable and start acme.sh renewal timer
   ansible.builtin.systemd:

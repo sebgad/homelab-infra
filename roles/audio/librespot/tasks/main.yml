@@ -71,8 +71,8 @@
     create: no
   when: librespot_boot_config_path | length > 0
   notify:
-    - reboot for the boot configuration
-    - report the pending reboot
+    - Reboot for the boot configuration
+    - Report the pending reboot
   tags: ['boot-config']
 
 # The console lives on the UART that Bluetooth shares on a Pi 3B; without this
@@ -128,7 +128,7 @@
         group: root
         mode: '0644'
       when: librespot_nm.stat.exists
-      notify: reload NetworkManager
+      notify: Reload NetworkManager
 
     - name: Read the power saving state of the running link
       ansible.builtin.command: "iw dev {{ librespot_wifi_interface }} get power_save"
@@ -141,6 +141,7 @@
     - name: Turn Wi-Fi power saving off on the running link
       ansible.builtin.command: "iw dev {{ librespot_wifi_interface }} set power_save off"
       when: "'Power save: on' in (librespot_wifi_power_save_state.stdout | default(''))"
+      changed_when: true
 
 # ============================================================================
 # Raspotify (librespot)
@@ -178,6 +179,8 @@
 # librespot announces itself over mDNS; without avahi the endpoint plays fine
 # once selected but never shows up to be selected.
 - name: Ensure avahi-daemon is installed and running
+  when: librespot_manage_avahi | bool
+  tags: ['librespot']
   block:
     - name: Install avahi-daemon
       ansible.builtin.apt:
@@ -189,8 +192,6 @@
         name: avahi-daemon
         state: started
         enabled: yes
-  when: librespot_manage_avahi | bool
-  tags: ['librespot']
 
 # Replaces the package's own conffile. dpkg keeps a locally modified conffile
 # on upgrade (unattended-upgrades runs with --force-confold), and this role
@@ -202,7 +203,7 @@
     owner: root
     group: root
     mode: '0644'
-  notify: restart raspotify
+  notify: Restart raspotify
   tags: ['librespot']
 
 - name: Enable and start raspotify

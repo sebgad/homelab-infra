@@ -24,4 +24,5 @@
   when:
     - acme_cert_remove | default(false)
     - acme_domain is defined
+  register: acme_removed_files
   ignore_errors: yes

@@ -41,7 +41,9 @@
       changed_when: false
       tags: ['storage-bridge']
 
-    - name: Check the bridge is not already defined elsewhere
+    # No pipefail: rc has to be the second grep's. The first exits 2 when the
+    # interfaces.d/* glob matches nothing, which would mask a match.
+    - name: Check the bridge is not already defined elsewhere  # noqa: risky-shell-pipe
       ansible.builtin.shell: >-
         grep -lE '^\s*(auto|iface)\s+{{ STORAGE_NETWORK.bridge }}(\s|$)'
         /etc/network/interfaces /etc/network/interfaces.d/* 2>/dev/null
@@ -98,6 +100,7 @@
     - name: Apply the network configuration
       ansible.builtin.command: ifreload -a
       when: storage_bridge_config is changed or storage_bridge_link.rc != 0
+      changed_when: true
       tags: ['storage-bridge']
 
     - name: Show the storage bridge
@@ -123,14 +126,14 @@
     # the task fails rather than leave a NIC that only appears after a restart.
     - name: Attach a NIC on the storage bridge to each VM
       ansible.builtin.shell: |
-        set -eu
+        set -euo pipefail
         VMID={{ item.value | int }}
         BRIDGE={{ STORAGE_NETWORK.bridge | quote }}
         on_bridge() { qm config "$VMID" --current | grep -E "^net[0-9]+: .*bridge=$BRIDGE(,|$)" || true; }
 
         if [ -z "$(on_bridge)" ]; then
           for i in $(seq 1 31); do
-            if ! qm config "$VMID" | grep -q "^net$i:"; then
+            if ! qm config "$VMID" | grep "^net$i:" > /dev/null; then
               qm set "$VMID" --net$i "virtio,bridge=$BRIDGE"
               echo "attached net$i"
               break
@@ -140,10 +143,13 @@
 
         NIC=$(on_bridge)
         if [ -z "$NIC" ]; then
-          echo "VM $VMID has no live NIC on $BRIDGE (pending hot-plug?): $(qm pending "$VMID" | grep -E "net[0-9]+" | tr '\n' ' ')" >&2
+          PENDING=$(qm pending "$VMID" | grep -E "net[0-9]+" | tr '\n' ' ' || true)
+          echo "VM $VMID has no live NIC on $BRIDGE (pending hot-plug?): $PENDING" >&2
           exit 1
         fi
         echo "$NIC"
+      args:
+        executable: /bin/bash
       loop: "{{ STORAGE_NETWORK.vms | dict2items }}"
       loop_control:
         label: "{{ item.key }} ({{ item.value }})"
@@ -183,7 +189,8 @@
 
   vars:
     storage_network_member: "{{ 'nfs_server' if 'nfs_servers' in group_names else 'podman_server' }}"
-    storage_nic_mac: "{{ hostvars[groups['proxmox_servers'][0]].storage_nic_macs[storage_network_member] | default('') }}"
+    storage_nic_mac: >-
+      {{ hostvars[groups['proxmox_servers'][0]].storage_nic_macs[storage_network_member] | default('') }}
     storage_nic_address: "{{ STORAGE_NETWORK.addresses[storage_network_member] }}"
 
   tasks:
@@ -211,7 +218,10 @@
 
     - name: Wait for the hot-plugged NIC to appear
       ansible.builtin.shell: |
+        set -o pipefail
         ip -br link | awk -v mac={{ storage_nic_mac | quote }} 'tolower($3) == mac { print $1 }'
+      args:
+        executable: /bin/bash
       register: storage_nic_name
       until: storage_nic_name.stdout | trim | length > 0
       retries: 15
@@ -245,15 +255,17 @@
       register: storage_netplan
       tags: ['storage-guest']
 
-    - name: Validate the netplan configuration
+    # Inline, not handlers: the NIC has to be up for the tasks that follow.
+    - name: Validate the netplan configuration  # noqa: no-handler
       ansible.builtin.command: netplan generate
       changed_when: false
       when: storage_netplan is changed
       tags: ['storage-guest']
 
-    - name: Apply the netplan configuration
+    - name: Apply the netplan configuration  # noqa: no-handler
       ansible.builtin.command: netplan apply
       when: storage_netplan is changed
+      changed_when: true
       tags: ['storage-guest']
 
     - name: Show the storage NIC

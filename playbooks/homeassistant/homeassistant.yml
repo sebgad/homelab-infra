@@ -77,7 +77,8 @@
         dest: /etc/udev/rules.d/70-zigbee-dongle.rules
         content: |
           # Managed by ansible (playbooks/homeassistant) - {{ homeassistant_zigbee_dongle_name }}
-          SUBSYSTEM=="tty", ATTRS{idVendor}=="{{ homeassistant_zigbee_dongle_vendor_id }}", ATTRS{idProduct}=="{{ homeassistant_zigbee_dongle_product_id }}", OWNER="{{ homeassistant_user }}", MODE="0600"
+          SUBSYSTEM=="tty", ATTRS{idVendor}=="{{ homeassistant_zigbee_dongle_vendor_id }}", ATTRS{idProduct}=="{{
+            homeassistant_zigbee_dongle_product_id }}", OWNER="{{ homeassistant_user }}", MODE="0600"
         owner: root
         group: root
         mode: '0644'
@@ -85,18 +86,21 @@
       when: homeassistant_zigbee_dongle_name is defined
       tags: ['deploy-app', 'zigbee-dongle']
 
-    - name: Reload udev rules
+    # Inline, not handlers: reload then trigger, in order, before the pod starts.
+    - name: Reload udev rules  # noqa: no-handler
       ansible.builtin.command:
         argv: [udevadm, control, --reload-rules]
       when: zigbee_dongle_udev_rule is changed
+      changed_when: true
       tags: ['deploy-app', 'zigbee-dongle']
 
     # Applies the rule to the dongle that is already plugged in. The running
     # container binds the same device node, so it sees the new owner at once.
-    - name: Apply the udev rule to the plugged-in dongle
+    - name: Apply the udev rule to the plugged-in dongle  # noqa: no-handler
       ansible.builtin.command:
         argv: [udevadm, trigger, --action=change, --subsystem-match=tty, --settle]
       when: zigbee_dongle_udev_rule is changed
+      changed_when: true
       tags: ['deploy-app', 'zigbee-dongle']
 
     # ========================================================================
@@ -150,7 +154,9 @@
     - name: Render the Grafana dashboards
       ansible.builtin.template:
         src: "{{ item }}"
-        dest: "{{ homeassistant_datasets['grafana-provisioning'].nfs.client_mount_point }}/dashboards/json/{{ item | basename | regex_replace('\\.j2$', '') }}"
+        dest: >-
+          {{ homeassistant_datasets['grafana-provisioning'].nfs.client_mount_point }}/dashboards/json/{{ item | basename
+          | regex_replace('\.j2$', '') }}
         mode: '0640'
       with_fileglob:
         - "{{ playbook_dir }}/templates/grafana/dashboards/json/*.json.j2"
@@ -191,7 +197,13 @@
         nginx_ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
         nginx_ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
         nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
-        content_security_policy: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss://{{ homeassistant_domain }}/ https://brands.home-assistant.io/ https://github.com/ https://demo.home-assistant.io/ https://raw.githubusercontent.com/ https://{{ homeassistant_domain }}/; font-src 'self'; img-src 'self' https://basemaps.cartocdn.com/ https://brands.home-assistant.io/ https://github.com/ https://demo.home-assistant.io/ https://raw.githubusercontent.com/ https://{{ homeassistant_domain }}/; script-src-elem 'self' 'unsafe-inline'; object-src 'none'"
+        content_security_policy: >-
+          default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss://{{
+          homeassistant_domain }}/ https://brands.home-assistant.io/ https://github.com/ https://demo.home-assistant.io/
+          https://raw.githubusercontent.com/ https://{{ homeassistant_domain }}/; font-src 'self'; img-src 'self'
+          https://basemaps.cartocdn.com/ https://brands.home-assistant.io/ https://github.com/
+          https://demo.home-assistant.io/ https://raw.githubusercontent.com/ https://{{ homeassistant_domain }}/;
+          script-src-elem 'self' 'unsafe-inline'; object-src 'none'
       tags: ['nginx-reverse-proxy']
 
     - name: Generate nginx site configuration for influxdb
@@ -304,6 +316,7 @@
         state: restarted
         enabled: yes
         scope: user
+      become: true
       become_user: "{{ homeassistant_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"

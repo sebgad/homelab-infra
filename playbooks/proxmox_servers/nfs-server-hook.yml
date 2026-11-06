@@ -69,7 +69,8 @@
         nfs_server_storages: >-
           {%- set addrs = {} -%}
           {%- for r in nfs_resolved.results -%}
-            {%- set _ = addrs.update({r.item: ([r.item] + (r.stdout_lines | map('split') | map('first') | list)) | unique}) -%}
+            {%- set _ = addrs.update({r.item: ([r.item] + (r.stdout_lines | map('split') | map('first') | list))
+                                              | unique}) -%}
           {%- endfor -%}
           {%- set mine = [] -%}
           {%- for n in nfs_server_names -%}{%- set _ = mine.extend(addrs[n]) -%}{%- endfor -%}
@@ -136,6 +137,7 @@
         pvesm set {{ hook_storage }} --content
         {{ ((hook_storage_cfg.stdout | from_json).content.split(',') + ['snippets']) | unique | join(',') }}
       when: "'snippets' not in (hook_storage_cfg.stdout | from_json).content.split(',')"
+      changed_when: true
       tags: ['nfs-server-hook']
 
     - name: Create the snippets directory
@@ -176,10 +178,12 @@
       ansible.builtin.command: "qm set {{ nfs_server_vmid }} --hookscript {{ hook_storage }}:snippets/{{ hook_name }}"
       when: >-
         ('hookscript: ' ~ hook_storage ~ ':snippets/' ~ hook_name) not in nfs_server_vm.stdout_lines
+      changed_when: true
       tags: ['nfs-server-hook']
 
     - name: Give nfs-server the lowest startup order
       ansible.builtin.command: "qm set {{ nfs_server_vmid }} --startup {{ nfs_server_startup }}"
       when: >-
         ('startup: ' ~ nfs_server_startup) not in nfs_server_vm.stdout_lines
+      changed_when: true
       tags: ['nfs-server-hook']

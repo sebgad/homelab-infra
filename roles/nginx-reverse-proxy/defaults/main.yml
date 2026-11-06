@@ -35,8 +35,10 @@ proxy_headers: |
 # Optional additional security headers for nginx reverse proxy
 # x_content_type_options: "nosniff"
 # referrer_policy: "strict-origin-when-cross-origin"
-# content_security_policy: "default-src 'self' http: https: ws: wss: data: blob: 'unsafe-inline'; frame-ancestors 'self';"
-# permissions_policy: "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+# content_security_policy: >-
+#   default-src 'self' http: https: ws: wss: data: blob: 'unsafe-inline'; frame-ancestors 'self';
+# permissions_policy: >-
+#   accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
 # cross_origin_opener_policy: "same-origin"
 # cross_origin_resource_policy: "same-origin"
 # cross_origin_embedder_policy: "require-corp"

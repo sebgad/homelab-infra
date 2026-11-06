@@ -22,7 +22,7 @@
         podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
       tags: ['podman-user-setup', 'create-zfs-datasets', 'podman-kube-start', 'copy-config-to-nfs']
 
-- name: deploy config template to roundcube config dataset
+- name: Deploy config template to roundcube config dataset
   hosts: podman_servers
   become: yes
   gather_facts: no
@@ -31,9 +31,10 @@
       ansible.builtin.template:
         src: config/config.inc.php.j2
         dest: "{{ roundcube_k8s_root_path }}/storage/roundcube-config/config.inc.php"
+        mode: '0664'
       tags: ['copy-config-to-nfs']
 
-- name: deploy webserver config template to webserver config path
+- name: Deploy webserver config template to webserver config path
   hosts: podman_servers
   become: yes
   gather_facts: no
@@ -42,4 +43,5 @@
       ansible.builtin.template:
         src: webserver/nginx.conf.j2
         dest: "{{ roundcube_k8s_root_path }}/storage/webserver-conf/nginx.conf"
+        mode: '0644'
       tags: ['copy-config-to-nfs']

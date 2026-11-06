@@ -173,11 +173,10 @@ are namespaced by subsystem (`roles/podman/user`) rather than flat snake_case,
 and the shared roles take generic parameters (`app_name`, `datasets`) because
 every service passes into them.
 
-Everything else is either enforced or on a **warn list** — real findings that
-predate the config, reported on every run without failing it, so new code gets
-flagged while the baseline stays green. The largest are `partial-become` (40)
-and `ignore-errors` (29). Clearing a category means deleting its line from
-`warn_list` so it starts failing; that is how `fqcn` came to be enforced.
+Everything else is enforced: a finding fails the run. The few deliberate
+exceptions are marked on the task itself with `# noqa: <rule>` and the reason
+in a comment above it — mostly `no-handler`, where a `when: x is changed` task
+has to run immediately rather than at the end of the play.
 
 Do not run `ansible-lint --fix`. It round-trips every YAML file it parses —
 reflowing quote style and `yes`/`no` across the repo, and rewriting

@@ -2,7 +2,7 @@
 # Ordered deliberately: a boot-configuration change means the sound card the
 # service is about to bind to does not exist yet, so the reboot comes first and
 # the restart below is then a no-op on an already-fresh service.
-- name: reboot for the boot configuration
+- name: Reboot for the boot configuration
   ansible.builtin.reboot:
     msg: "Rebooting to apply config.txt (Ansible)"
     connect_timeout: 5
@@ -10,7 +10,7 @@
     post_reboot_delay: 10
   when: librespot_allow_reboot | bool
 
-- name: report the pending reboot
+- name: Report the pending reboot
   ansible.builtin.debug:
     msg: >-
       {{ librespot_boot_config_path }} changed. The overlay only takes effect
@@ -22,12 +22,12 @@
 # NetworkManager is managing. A reload re-reads conf.d without touching an
 # active connection - which is why the role also sets the running link with
 # `iw` rather than waiting for a re-activation that may never come.
-- name: reload NetworkManager
+- name: Reload NetworkManager
   ansible.builtin.systemd:
     name: NetworkManager
     state: reloaded
 
-- name: restart raspotify
+- name: Restart raspotify
   ansible.builtin.systemd:
     name: raspotify
     state: restarted

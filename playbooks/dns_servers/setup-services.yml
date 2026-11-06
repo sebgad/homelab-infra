@@ -65,7 +65,9 @@
             auth-nxdomain no;
             querylog yes;
           };
-      notify: validate and restart bind9
+      notify:
+        - Validate and restart bind9
+        - Restart bind9 after validation
 
     - name: Configure BIND logging
       ansible.builtin.copy:
@@ -75,7 +77,9 @@
         mode: '0644'
         content: |
           // Local zone definitions will be added here
-      notify: validate and restart bind9
+      notify:
+        - Validate and restart bind9
+        - Restart bind9 after validation
 
     - name: Ensure BIND log directory exists with proper permissions
       ansible.builtin.file:
@@ -104,18 +108,20 @@
         daemon_reload: yes
 
     - name: Verify BIND9 is running
-      ansible.builtin.command: systemctl is-active bind9
+      ansible.builtin.systemd:
+        name: bind9
       register: bind9_status
       changed_when: false
       failed_when: false
 
   handlers:
-    - name: validate and restart bind9
+    - name: Validate and restart bind9
       ansible.builtin.command: named-checkconf -z /etc/bind/named.conf
       register: config_check
       ignore_errors: yes
+      changed_when: false
 
-    - name: restart bind9 after validation
+    - name: Restart bind9 after validation
       ansible.builtin.systemd:
         name: bind9
         state: restarted

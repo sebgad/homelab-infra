@@ -103,7 +103,9 @@
         # 'unsafe-inline' for attributes only. Libraries that create <style>
         # elements themselves (mermaid flow diagrams, cytoscape) lose those
         # styles.
-        content_security_policy: "default-src 'self';img-src https: data:;object-src 'none';base-uri 'self';frame-ancestors 'self';style-src 'self' 'nonce-$request_id';style-src-attr 'unsafe-inline';script-src 'self' 'nonce-$request_id';"
+        content_security_policy: >-
+          default-src 'self';img-src https: data:;object-src 'none';base-uri 'self';frame-ancestors 'self';style-src
+          'self' 'nonce-$request_id';style-src-attr 'unsafe-inline';script-src 'self' 'nonce-$request_id';
         extra_definitions: |
           # Upgrade WebSocket if requested, otherwise use keepalive
           map $http_upgrade $connection_upgrade_keepalive {
@@ -133,6 +135,7 @@
           --home {{ PODMAN_SERVER_ACME_HOME }}
       environment:
         LE_WORKING_DIR: "{{ PODMAN_SERVER_ACME_HOME }}"
+      changed_when: true
       tags: ['acme-certificate']
 
 - name: Run and verify Authentik deployment
@@ -150,6 +153,7 @@
         state: restarted
         enabled: yes
         scope: user
+      become: true
       become_user: "{{ authentik_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"

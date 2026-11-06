@@ -92,6 +92,7 @@
         state: restarted
         enabled: yes
         scope: user
+      become: true
       become_user: "{{ roundcube_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"

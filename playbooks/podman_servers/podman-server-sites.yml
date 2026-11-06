@@ -1,10 +1,15 @@
 ---
 # Main playbook that orchestrates all Podman Reverse Proxy server configuration playbooks
-- import_playbook: setup-system.yml
-- import_playbook: acme.yml
-- import_playbook: netcup-dns.yml
-- import_playbook: reverse-proxy.yml
-- import_playbook: setup-podman-monitor.yml
+- name: System
+  ansible.builtin.import_playbook: setup-system.yml
+- name: ACME certificates
+  ansible.builtin.import_playbook: acme.yml
+- name: Netcup DNS
+  ansible.builtin.import_playbook: netcup-dns.yml
+- name: Reverse proxy
+  ansible.builtin.import_playbook: reverse-proxy.yml
+- name: Podman monitor
+  ansible.builtin.import_playbook: setup-podman-monitor.yml
 
 # NFS mounts are not set up here: roles/storage/nfs needs one app's user and
 # datasets, so every app playbook runs it under its create-nfs-mounts tag.

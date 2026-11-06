@@ -46,7 +46,8 @@
     mode: '0644'
   register: telegraf_unit
 
-- name: Reload user systemd daemon
+# Inline, not a handler: the reload has to precede the start below.
+- name: Reload user systemd daemon  # noqa: no-handler
   ansible.builtin.systemd:
     daemon_reload: yes
     scope: user

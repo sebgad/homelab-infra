@@ -33,11 +33,16 @@
   ansible.builtin.file:
     path: "{{ item.value.nfs.client_mount_point }}"
     state: directory
-    owner: "{{ podman_user_uid if (item.value.zfs.owner | default(0) | int) == 0 else (podman_subuid_start | int + item.value.zfs.owner | int - 1) }}"
-    group: "{{ podman_user_uid if (item.value.zfs.group | default(0) | int) == 0 else (podman_subuid_start | int + item.value.zfs.group | int - 1) }}"
+    owner: >-
+      {{ podman_user_uid if (item.value.zfs.owner | default(0) | int) == 0 else (podman_subuid_start | int +
+      item.value.zfs.owner | int - 1) }}
+    group: >-
+      {{ podman_user_uid if (item.value.zfs.group | default(0) | int) == 0 else (podman_subuid_start | int +
+      item.value.zfs.group | int - 1) }}
     mode: "{{ item.value.zfs.mode.directory | default('0755') }}"
   loop: "{{ datasets | dict2items }}"
   when: datasets is defined
+  register: nfs_mount_dirs
   ignore_errors: yes
 
 # ============================================================================
@@ -58,7 +63,9 @@
     nfs_opts_given: "{{ (item.value.nfs.options | default(nfs_default_mount_options)).split(',') | select | list }}"
     nfs_opts_keys: "{{ nfs_opts_given | map('regex_replace', '=.*$', '') | list }}"
     # Append the ordering options, but never override one the dataset set itself.
-    nfs_entry_options: "{{ (nfs_opts_given + (nfs_ordering_mount_options | zip(nfs_ordering_mount_options | map('regex_replace', '=.*$', '') | list) | rejectattr('1', 'in', nfs_opts_keys) | map(attribute='0') | list)) | join(',') }}"
+    nfs_entry_options: >-
+      {{ (nfs_opts_given + (nfs_ordering_mount_options | zip(nfs_ordering_mount_options | map('regex_replace', '=.*$',
+      '') | list) | rejectattr('1', 'in', nfs_opts_keys) | map(attribute='0') | list)) | join(',') }}
   register: fstab_result
 
 # ============================================================================
@@ -109,14 +116,17 @@
     nfs_opts_given: "{{ (item.value.nfs.options | default(nfs_default_mount_options)).split(',') | select | list }}"
     nfs_opts_keys: "{{ nfs_opts_given | map('regex_replace', '=.*$', '') | list }}"
     # Append the ordering options, but never override one the dataset set itself.
-    nfs_entry_options: "{{ (nfs_opts_given + (nfs_ordering_mount_options | zip(nfs_ordering_mount_options | map('regex_replace', '=.*$', '') | list) | rejectattr('1', 'in', nfs_opts_keys) | map(attribute='0') | list)) | join(',') }}"
+    nfs_entry_options: >-
+      {{ (nfs_opts_given + (nfs_ordering_mount_options | zip(nfs_ordering_mount_options | map('regex_replace', '=.*$',
+      '') | list) | rejectattr('1', 'in', nfs_opts_keys) | map(attribute='0') | list)) | join(',') }}
+  register: nfs_mounts
   ignore_errors: yes
 
 # ============================================================================
 # Verify NFS mounts
 # ============================================================================
 - name: Verify NFS mounts
-  ansible.builtin.command: "mount | grep nfs"
+  ansible.builtin.command: findmnt --noheadings --types nfs,nfs4
   register: datasets_status
   failed_when: false
   changed_when: false

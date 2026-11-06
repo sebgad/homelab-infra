@@ -12,7 +12,7 @@
         state: present
         validate: visudo -cf %s
 
-    - name: add public SSH to authorized_keys for install-server user
+    - name: Add public SSH to authorized_keys for install-server user
       ansible.posix.authorized_key:
         user: install-server
         state: present

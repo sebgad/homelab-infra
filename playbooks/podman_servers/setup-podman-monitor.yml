@@ -7,7 +7,7 @@
     # ============================================================================
     # UFW Firewall Configuration
     # ============================================================================
-    - name: install required python packages for podman-monitor
+    - name: Install required python packages for podman-monitor
       ansible.builtin.apt:
         name:
           - python3-paho-mqtt

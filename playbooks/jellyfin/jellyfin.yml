@@ -79,7 +79,8 @@
       ansible.builtin.replace:
         path: "{{ jellyfin_encoding_config_path }}"
         regexp: '<EnableHardwareEncoding>[^<]*</EnableHardwareEncoding>'
-        replace: '<EnableHardwareEncoding>{{ (jellyfin_hardware_acceleration != "none") | lower }}</EnableHardwareEncoding>'
+        replace: >-
+          <EnableHardwareEncoding>{{ (jellyfin_hardware_acceleration != "none") | lower }}</EnableHardwareEncoding>
       when: jellyfin_encoding_xml.stat.exists
       tags: ['deploy-app', 'encoding']
 
@@ -116,8 +117,15 @@
         nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
         nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
         x_content_type_options: "nosniff"
-        permissions_policy: "accelerometer=(), ambient-light-sensor=(), battery=(), bluetooth=(), camera=(), clipboard-read=(), display-capture=(), document-domain=(), encrypted-media=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), interest-cohort=(), keyboard-map=(), local-fonts=(), magnetometer=(), microphone=(), payment=(), publickey-credentials-get=(), serial=(), sync-xhr=(), usb=(), xr-spatial-tracking=()"
-        content_security_policy: "default-src https: data: blob: ; img-src 'self' https://* ; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://www.youtube.com blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; font-src 'self'"
+        permissions_policy: >-
+          accelerometer=(), ambient-light-sensor=(), battery=(), bluetooth=(), camera=(), clipboard-read=(),
+          display-capture=(), document-domain=(), encrypted-media=(), gamepad=(), geolocation=(), gyroscope=(), hid=(),
+          idle-detection=(), interest-cohort=(), keyboard-map=(), local-fonts=(), magnetometer=(), microphone=(),
+          payment=(), publickey-credentials-get=(), serial=(), sync-xhr=(), usb=(), xr-spatial-tracking=()
+        content_security_policy: >-
+          default-src https: data: blob: ; img-src 'self' https://* ; style-src 'self' 'unsafe-inline'; script-src
+          'self' 'unsafe-inline' https://www.gstatic.com https://www.youtube.com blob:; worker-src 'self' blob:;
+          connect-src 'self'; object-src 'none'; font-src 'self'
       tags: ['nginx-reverse-proxy']
 
 - name: Run and verify Jellyfin deployment
@@ -135,6 +143,7 @@
         state: restarted
         enabled: yes
         scope: user
+      become: true
       become_user: "{{ jellyfin_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"

@@ -67,7 +67,7 @@
   gather_facts: yes
 
   tasks:
-    - name: create ufw allow rules for dovecot ports from LAN
+    - name: Create ufw allow rules for dovecot ports from LAN
       community.general.ufw:
         rule: allow
         from_ip: "{{ LAN_SUBNET }}"
@@ -78,7 +78,7 @@
         - "{{ dovecot_imaps_port }}"
       tags: ['ufw', 'ufw-setup']
 
-    - name: create ufw allow rules for dovecot ports from localhost
+    - name: Create ufw allow rules for dovecot ports from localhost
       community.general.ufw:
         rule: allow
         from_ip: "127.0.0.1"
@@ -109,6 +109,7 @@
     - name: Add block in post_install hook for mailserver service
       ansible.builtin.blockinfile:
         path: "{{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"
+        mode: '0644'
         create: yes
         block: |
           CERT_SRC="{{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}"
@@ -133,9 +134,11 @@
 
     # acme.sh runs the hook itself on renewal, but the hook is only written
     # after --install-cert has already run, so install the current cert once.
-    - name: Install the freshly issued certificate into the dovecot certs mount
+    # Inline, not a handler: it must run once now, even if a later task fails.
+    - name: Install the freshly issued certificate into the dovecot certs mount  # noqa: no-handler
       ansible.builtin.command: "sh {{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"
       when: dovecot_cert_hook is changed
+      changed_when: true
       tags: ['generate-certificates']
 
     # No owner/group here: the conf_d dataset is exported all_squash with
@@ -145,7 +148,8 @@
     - name: Render and copy configuration files to Podman server
       ansible.builtin.template:
         src: "{{ item }}"
-        dest: "{{ dovecot_datasets['dovecot-conf_d'].nfs.client_mount_point }}/{{ item | basename | replace('.j2', '') }}"
+        dest: >-
+          {{ dovecot_datasets['dovecot-conf_d'].nfs.client_mount_point }}/{{ item | basename | replace('.j2', '') }}
         mode: '0644'
       with_fileglob:
         - "./templates/conf.d/*.j2"
@@ -159,6 +163,7 @@
         state: restarted
         enabled: yes
         scope: user
+      become: true
       become_user: "{{ dovecot_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"

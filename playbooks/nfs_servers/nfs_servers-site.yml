@@ -1,8 +1,14 @@
 ---
 # Main playbook that orchestrates all NFS server configuration playbooks
-- import_playbook: setup-network.yml
-- import_playbook: setup-system.yml
-- import_playbook: setup-users.yml
-- import_playbook: setup-storage.yml
-- import_playbook: setup-services.yml
-- import_playbook: setup-acme.yml
+- name: Network
+  ansible.builtin.import_playbook: setup-network.yml
+- name: System
+  ansible.builtin.import_playbook: setup-system.yml
+- name: Users and groups
+  ansible.builtin.import_playbook: setup-users.yml
+- name: Storage and backups
+  ansible.builtin.import_playbook: setup-storage.yml
+- name: Services
+  ansible.builtin.import_playbook: setup-services.yml
+- name: ACME certificate
+  ansible.builtin.import_playbook: setup-acme.yml
