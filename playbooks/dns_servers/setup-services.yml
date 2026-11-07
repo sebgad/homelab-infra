@@ -5,10 +5,33 @@
   gather_facts: yes
 
   vars:
-    # Default forwarders for upstream DNS
+    # Upstream DNS, three independent providers with two addresses each.
+    # IPv4 only: the dns-server has no IPv6 route. Not the Fritz!Box -- it
+    # can forward back to this server and loop.
     dns_forwarders:
       - 1.1.1.1      # Cloudflare
+      - 1.0.0.1      # Cloudflare
+      - 9.9.9.9      # Quad9
+      - 149.112.112.112  # Quad9
       - 8.8.8.8      # Google
+      - 8.8.4.4      # Google
+
+    # Ad/tracker blocking with a response policy zone (RPZ): names on the
+    # blocklist answer NXDOMAIN. Source: HaGeZi DNS Blocklists (GPL-3.0),
+    # https://github.com/hagezi/dns-blocklists -- published in RPZ format,
+    # loaded unchanged. Pro (~211k domains) needs ~176 MB in named, twice that
+    # while a reload holds old and new copy: the VM needs its 2 GB. On a
+    # smaller VM use rpz/pro.mini.txt (~88k domains, ~90 MB) and lower
+    # dns_adblock_min_entries to 50000.
+    dns_adblock_list_url: https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/rpz/pro.txt
+    # A download with fewer records than this is treated as truncated and the
+    # current list stays loaded (Pro has ~423k: a domain and *.domain each).
+    dns_adblock_min_entries: 150000
+    # Never blocked, subdomains included. Add a name here when the blocklist
+    # breaks something.
+    dns_adblock_allowlist:
+      - "{{ ROOT_DOMAIN }}"
+      - "{{ INTERNAL_ROOT_DOMAIN }}"
 
   tasks:
     # ============================================================================
@@ -25,6 +48,125 @@
         - /etc/bind/zones
         - /etc/bind/zones/master
         - /etc/bind/zones/slave
+
+    # ============================================================================
+    # Ad blocking (RPZ) -- the zone files exist before named.conf.options
+    # names them, so a first run never leaves named unable to start.
+    # ============================================================================
+    - name: Write the RPZ allowlist zone
+      ansible.builtin.copy:
+        dest: /etc/bind/zones/master/db.rpz.allow
+        owner: root
+        group: bind
+        mode: '0644'
+        content: |
+          $TTL 3600
+          @ SOA localhost. root.localhost. 1 3600 600 86400 3600
+            NS localhost.
+          {% for domain in dns_adblock_allowlist %}
+          {{ domain }} CNAME rpz-passthru.
+          *.{{ domain }} CNAME rpz-passthru.
+          {% endfor %}
+          ; end of allowlist
+      notify:
+        - Validate and restart bind9
+        - Restart bind9 after validation
+
+    # Only a placeholder: update-rpz-blocklist replaces it with the real list
+    # (the handler runs it once now, the timer daily), so never overwrite it.
+    - name: Seed an empty RPZ blocklist zone if none is there yet
+      ansible.builtin.copy:
+        dest: /var/lib/bind/db.rpz.block
+        force: false
+        owner: root
+        group: bind
+        mode: '0644'
+        content: |
+          $TTL 3600
+          @ SOA localhost. root.localhost. 1 3600 600 86400 3600
+            NS localhost.
+      notify:
+        - Validate and restart bind9
+        - Restart bind9 after validation
+        - Update RPZ blocklist
+
+    # Downloads into /var/lib/bind (writable for named under AppArmor), checks
+    # the zone parses and is not truncated, and only then swaps it in and
+    # reloads that one zone. Any failure leaves the loaded list in place.
+    - name: Install the RPZ blocklist updater
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/update-rpz-blocklist
+        owner: root
+        group: root
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          # Managed by Ansible: playbooks/dns_servers/setup-services.yml
+          set -eu
+          url="{{ dns_adblock_list_url }}"
+          min_entries={{ dns_adblock_min_entries }}
+          dest=/var/lib/bind/db.rpz.block
+
+          tmp=$(mktemp "$dest.XXXXXX")
+          trap 'rm -f "$tmp"' EXIT
+
+          curl -fsSL --retry 3 --retry-delay 30 --max-time 300 -o "$tmp" "$url"
+          named-checkzone -q rpz.block "$tmp"
+          entries=$(grep -c ' CNAME \.$' "$tmp" || true)
+          if [ "$entries" -lt "$min_entries" ]; then
+            echo "only $entries records (< $min_entries), keeping the loaded list" >&2
+            exit 1
+          fi
+
+          chown root:bind "$tmp"
+          chmod 0644 "$tmp"
+          mv "$tmp" "$dest"
+          trap - EXIT
+          rndc reload rpz.block
+          echo "loaded $entries records from $url"
+      notify: Update RPZ blocklist
+
+    - name: Install the RPZ blocklist update service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/update-rpz-blocklist.service
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Refresh the RPZ DNS blocklist
+          Wants=network-online.target
+          After=network-online.target named.service
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/update-rpz-blocklist
+
+    # HaGeZi publishes to jsDelivr once a day at 11:00 UTC.
+    - name: Install the RPZ blocklist update timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/update-rpz-blocklist.timer
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Refresh the RPZ DNS blocklist daily
+
+          [Timer]
+          OnCalendar=*-*-* 13:30
+          RandomizedDelaySec=30min
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+
+    - name: Enable the RPZ blocklist update timer
+      ansible.builtin.systemd:
+        name: update-rpz-blocklist.timer
+        enabled: true
+        state: started
+        daemon_reload: true
 
     - name: Configure BIND options
       ansible.builtin.copy:
@@ -57,21 +199,64 @@
             recursion yes;
 
             forwarders {
-              1.1.1.1;
-              8.8.8.8;
+          {% for forwarder in dns_forwarders %}
+              {{ forwarder }};
+          {% endfor %}
             };
+
+            # Serve-stale: when the forwarders time out, answer from expired
+            # cache entries instead of SERVFAIL. Without it an uplink hiccup
+            # takes down every name whose TTL lapses meanwhile -- on
+            # 2026-11-07 that was authentik, then monitoring (300 s TTLs).
+            # client-timeout 0 answers a stale record at once and refreshes it
+            # in the background; 9.20 accepts only 0 or off, and off waits out
+            # the 10 s resolver timeout, longer than clients wait for a reply.
+            stale-cache-enable yes;
+            stale-answer-enable yes;
+            stale-answer-client-timeout 0;
+            max-stale-ttl 86400;
 
             dnssec-validation auto;
             auth-nxdomain no;
             querylog yes;
+
+            # Allowlist first: the first zone that matches decides.
+            # break-dnssec: without it a client that sets the DO bit gets the
+            # real answer for any DNSSEC-signed blocked name.
+            # qname-wait-recurse no: decide on the queried name without first
+            # resolving it upstream, so blocked names answer instantly.
+            # Hits are logged to named's journal ("rpz ... rewrite").
+            response-policy {
+              zone "rpz.allow";
+              zone "rpz.block";
+            } break-dnssec yes qname-wait-recurse no;
+          };
+
+          zone "rpz.allow" {
+            type primary;
+            file "/etc/bind/zones/master/db.rpz.allow";
+            allow-query { none; };
+            allow-transfer { none; };
+          };
+
+          zone "rpz.block" {
+            type primary;
+            file "/var/lib/bind/db.rpz.block";
+            allow-query { none; };
+            allow-transfer { none; };
           };
       notify:
         - Validate and restart bind9
         - Restart bind9 after validation
 
-    - name: Configure BIND logging
+    # Only create it: setup-dns-zones.yml owns its contents (one block per
+    # zone). Overwriting it here dropped every zone whenever this play ran
+    # without setup-dns-zones after it, and *.int names fell through to the
+    # public wildcard.
+    - name: Create named.conf.local if it is missing
       ansible.builtin.copy:
         dest: /etc/bind/named.conf.local
+        force: false
         owner: root
         group: root
         mode: '0644'
@@ -127,3 +312,9 @@
         state: restarted
         daemon_reload: yes
       when: config_check is not defined or config_check.rc == 0
+
+    # Defined after the restart so it runs once named has loaded the zones.
+    - name: Update RPZ blocklist
+      ansible.builtin.systemd:
+        name: update-rpz-blocklist.service
+        state: started
