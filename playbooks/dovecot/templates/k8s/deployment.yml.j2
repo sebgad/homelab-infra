@@ -15,6 +15,17 @@ spec:
       env:
         - name: TZ
           value: Europe/Berlin
+        # Token introspection credentials, read by conf.d/20-auth-oauth2.conf.
+        - name: DOVECOT_OAUTH2_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: {{ dovecot_app_name }}
+              key: oauth2_client_id
+        - name: DOVECOT_OAUTH2_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ dovecot_app_name }}
+              key: oauth2_client_secret
       ports:
         - containerPort: {{ dovecot_imap_container_port }}
           hostPort: {{ dovecot_imap_port }}

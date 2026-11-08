@@ -1,0 +1,53 @@
+# Logins with an Authentik access token over OAUTHBEARER or XOAUTH2, from
+# Thunderbird (156 and later) and Roundcube. Since 2.4.0 these mechanisms check
+# the token with the global oauth2 block below, not with a passdb, so PLAIN
+# logins still only reach the passwd-file passdb in 10-auth-passwd.conf.
+auth_mechanisms {
+  oauthbearer = yes
+  xoauth2 = yes
+}
+
+# The pod passes the introspection credentials in as env from the podman
+# secret; the auth process only sees variables listed here.
+import_environment {
+  DOVECOT_OAUTH2_CLIENT_ID = %{env:DOVECOT_OAUTH2_CLIENT_ID}
+  DOVECOT_OAUTH2_CLIENT_SECRET = %{env:DOVECOT_OAUTH2_CLIENT_SECRET}
+}
+
+oauth2 {
+  # Variables in the userinfo part are URL-escaped by dovecot.
+  introspection_mode = post
+  introspection_url = https://%{env:DOVECOT_OAUTH2_CLIENT_ID}:%{env:DOVECOT_OAUTH2_CLIENT_SECRET}@authentik.{{ DNS_ZONE.external.name }}/application/o/introspect/
+  # The login name has to equal this claim, so a user can only log in to the
+  # mailbox Authentik names for them. Mailboxes shared with them show up
+  # under "shared" instead, see 30-shared-mailboxes.conf.
+  username_attribute = {{ dovecot_oauth2_username_attribute }}
+  active_attribute = active
+  active_value = true
+  ssl_client_ca_dir = /etc/ssl/certs
+  # The user's Authentik groups, comma-separated by the dovecotprofile scope
+  # mapping. They decide which shared mailboxes the user may open, see
+  # 30-shared-mailboxes.conf. Authentik's own "groups" claim is a JSON list,
+  # which does not survive as a dovecot variable. Password logins carry no
+  # groups, so they see no shared mailboxes.
+  fields {
+    userdb_acl_groups = %{oauth2:mail_groups | default}
+  }
+}
+
+# A user who only ever logs in with a token has no passwd line. Every mailbox
+# lives at the same path either way, so this answers for whoever the
+# passwd-file userdb does not know.
+#
+# allow_all_users: without it, a lookup with no login behind it (doveadm, or
+# opening someone's shared mailbox) asks the passdb whether the user exists,
+# and the passwd file knows neither token-only users nor a shared address like
+# a family mailbox. Logins are still checked by the passdb or the token.
+userdb static {
+  allow_all_users = yes
+  fields {
+    uid = vmail
+    gid = vmail
+    home = /srv/vmail/%{user | lower}
+  }
+}

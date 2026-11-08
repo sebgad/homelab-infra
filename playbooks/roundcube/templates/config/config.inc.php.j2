@@ -17,5 +17,13 @@ $config['oauth_token_uri'] = 'https://authentik.{{ DNS_ZONE.external.name }}/app
 $config['oauth_identity_uri'] = 'https://authentik.{{ DNS_ZONE.external.name }}/application/o/userinfo/';
 $config['oauth_scope'] = "email openid dovecotprofile offline_access";
 $config['oauth_auth_parameters'] = [];
-$config['oauth_identity_fields'] = ['email'];
+// The mailbox address from the dovecotprofile scope, which dovecot checks the
+// token against; see dovecot_oauth2_username_attribute.
+$config['oauth_identity_fields'] = ['mail_address'];
 $config['oauth_login_redirect'] = 'true';
+
+// nginx terminates TLS in front of Roundcube, which otherwise builds http://
+// URLs, the OAuth redirect_uri among them. That URI has to match the one
+// registered on Authentik's Provider for Roundcube exactly:
+// https://{{ roundcube_domain }}/index.php/login/oauth
+$config['use_https'] = true;

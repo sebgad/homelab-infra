@@ -1,0 +1,71 @@
+#!/bin/sh
+# Rendered by playbooks/dovecot/dovecot.yml from dovecot_shared_mailboxes.
+#
+# Who may open a shared mailbox is decided in Authentik: membership of the
+# entry's group, which reaches dovecot in the token's mail_groups claim. This
+# script only makes that group the single user=/group= entry on every folder
+# of the owner. Every folder, not just INBOX: a folder created by a member
+# gets its own copy of the parent's ACL, so an entry that was ever on INBOX
+# lingers in subfolders unless it is removed there too.
+#
+# An entry without a group stops sharing that mailbox.
+# Prints CHANGED when it altered an ACL.
+set -eu
+
+# No -i: the loops below read doveadm output on stdin, which podman exec
+# would otherwise swallow.
+doveadm() {
+  podman exec {{ dovecot_app_name }}-dovecot doveadm "$@"
+}
+
+tab=$(printf '\t')
+changed=no
+
+# INBOX is listed even before the owner has ever been opened.
+folders() {
+  { echo INBOX; doveadm mailbox list -u "$1"; } | sort -u
+}
+
+snapshot() {
+  folders "$1" | while IFS= read -r folder; do
+    printf '## %s\n' "$folder"
+    doveadm -f tab acl get -u "$1" "$folder"
+  done
+}
+
+# share OWNER GROUP
+share() {
+  owner=$1
+  group=$2
+  before=$(snapshot "$owner")
+
+  folders "$owner" | while IFS= read -r folder; do
+    if [ -n "$group" ]; then
+      doveadm acl set -u "$owner" "$folder" "group=$group" \
+        {{ dovecot_shared_mailbox_rights | join(' ') }}
+    fi
+    doveadm -f tab acl get -u "$owner" "$folder" |
+      while IFS=$tab read -r id _global _rights; do
+        case $id in
+          user=* | group=*)
+            if [ "$id" != "group=$group" ]; then
+              doveadm acl delete -u "$owner" "$folder" "$id"
+            fi
+            ;;
+        esac
+      done
+  done
+
+  after=$(snapshot "$owner")
+  if [ "$before" != "$after" ]; then
+    changed=yes
+  fi
+}
+
+{% for mailbox in dovecot_shared_mailboxes %}
+share {{ mailbox.owner | quote }} {{ mailbox.group | default('', true) | quote }}
+{% endfor %}
+
+if [ "$changed" = yes ]; then
+  echo CHANGED
+fi

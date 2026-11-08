@@ -1,0 +1,53 @@
+# Mailboxes shared between users, e.g. a family address. The shared address is
+# an ordinary mailbox (its owner); every member sees it as shared~<owner> in
+# their own account, so one Thunderbird account covers it.
+#
+# Who may open which mailbox is decided by Authentik group membership, which
+# arrives with each token login as acl_groups (20-auth-oauth2.conf). The ACLs
+# naming that group are not set here either: config ACLs cannot tell one owner
+# from another inside the shared namespace. dovecot.yml sets them with doveadm
+# on every folder of each owner, from dovecot_shared_mailboxes.
+mail_plugins {
+  acl = yes
+}
+
+protocol imap {
+  mail_plugins {
+    imap_acl = yes
+  }
+}
+
+acl_driver = vfile
+
+# The ACL on the owner's INBOX is the default for folders that have none of
+# their own. A folder created through IMAP gets a copy of its parent's ACL,
+# which is why the sync script covers every folder.
+acl_defaults_from_inbox = yes
+
+# Defining any namespace means the private one has to be spelled out too;
+# until now dovecot made it up implicitly. "~" is the hierarchy separator that
+# implicit namespace gave clients, so existing folder trees look the same.
+# All listed namespaces must share it, and the shared prefix ends in it.
+namespace inbox {
+  inbox = yes
+  separator = ~
+}
+
+namespace shared {
+  type = shared
+  separator = ~
+  prefix = shared~$user~
+  mail_path = %{owner_home}/mail
+  # Each member keeps their own \Seen flags.
+  mail_index_private_path = ~/shared-index/%{owner_user}
+  subscriptions = no
+  list = children
+}
+
+# Records who shares with whom, which is how LIST finds shared~<owner>.
+# doveadm acl set keeps it up to date; doveadm acl recalc -A rebuilds it.
+acl_sharing_map {
+  dict file {
+    path = /srv/vmail/shared-mailboxes.db
+  }
+}
