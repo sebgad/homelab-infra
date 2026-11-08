@@ -1,9 +1,9 @@
 ---
 name: vscode-extension
-description: Working on the Homelab VS Code extension in scripts/vscode-extension — the Ansible sidebar that discovers environments, playbooks and vaults from the filesystem. Use when changing extension.js or src/*.js, adding a setting, command, tree node or picker, writing its tests, or debugging why the sidebar shows the wrong thing. Examples - "add a --step option to the run picker", "the tree doesn't refresh when I add a playbook", "make the vault row show who last edited it".
+description: Working on the Ansible Runner VS Code extension in scripts/vscode-extension — the Ansible sidebar that discovers environments, playbooks and vaults from the filesystem. Use when changing extension.js or src/*.js, adding a setting, command, tree node or picker, writing its tests, or debugging why the sidebar shows the wrong thing. Examples - "add a --step option to the run picker", "the tree doesn't refresh when I add a playbook", "make the vault row show who last edited it".
 ---
 
-# The Homelab VS Code extension
+# The Ansible Runner VS Code extension
 
 `scripts/vscode-extension/` is a VS Code extension written in plain CommonJS
 JavaScript with **no build step** — what is committed is what ships. Types are
@@ -82,7 +82,7 @@ If a helper you are writing needs `vscode` only for a type, use a JSDoc import
 
 **Adding a command** — likewise:
 
-1. `contributes.commands` in `package.json` (`category: "Homelab"`, a codicon).
+1. `contributes.commands` in `package.json` (`category: "Ansible Runner"`, a codicon).
 2. `contributes.menus`: `view/item/context` entries are gated on the node's
    `contextValue` — `homelab.playbook`, `homelab.env`, `homelab.vault`,
    `homelab.vaultMissing`, `homelab.environment`, `homelab.service`,

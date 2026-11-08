@@ -88,7 +88,7 @@ ansible-playbook -i inventories/production/hosts.ini \
   playbooks/nextcloud/nextcloud.yml --ask-vault-password
 ```
 
-…or from the **Homelab** VS Code extension in
+…or from the **Ansible Runner** VS Code extension in
 [scripts/vscode-extension/](scripts/vscode-extension/), which is the usual way. It
 discovers environments, services, playbooks and vaults from the filesystem — no
 paths are configured — and gives each a ▶ to run, a ⚙ for tags/limit/check/diff,
