@@ -10,6 +10,9 @@
         name: podman/user
       vars:
         podman_user: "{{ bentopdf_user }}"
+        podman_user_fixed_uid: "{{ bentopdf_user_uid | default('') }}"
+        podman_user_fixed_gid: "{{ bentopdf_user_gid | default('') }}"
+        podman_user_fixed_subid_start: "{{ bentopdf_user_subid_start | default('') }}"
       tags: ['podman-user-setup', 'podman-kube-start']
 
 - name: Propagate podman user facts to NFS servers

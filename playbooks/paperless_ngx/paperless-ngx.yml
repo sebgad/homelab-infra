@@ -10,6 +10,9 @@
         name: podman/user
       vars:
         podman_user: "{{ paperless_user }}"
+        podman_user_fixed_uid: "{{ paperless_user_uid | default('') }}"
+        podman_user_fixed_gid: "{{ paperless_user_gid | default('') }}"
+        podman_user_fixed_subid_start: "{{ paperless_user_subid_start | default('') }}"
       tags: ['podman-user-setup']
 
 - name: Propagate podman user facts to NFS servers

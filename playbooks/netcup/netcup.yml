@@ -13,6 +13,9 @@
         name: podman/user
       vars:
         podman_user: "{{ NETCUP_USER }}"
+        podman_user_fixed_uid: "{{ netcup_user_uid | default('') }}"
+        podman_user_fixed_gid: "{{ netcup_user_gid | default('') }}"
+        podman_user_fixed_subid_start: "{{ netcup_user_subid_start | default('') }}"
         podman_user_password: "{{ NETCUP_USER_PASSWORD }}"
 
       tags: ['podman-user-setup', 'deploy-app']

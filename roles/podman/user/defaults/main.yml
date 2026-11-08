@@ -5,8 +5,16 @@
 # User configuration
 podman_user_shell: "/usr/sbin/nologin" # Default shell for the podman user
 
+# Fixed IDs, handed over by each service's playbook from its env.yml. A rebuilt
+# host has to reuse them, because the data on NFS is owned by these numbers.
+# Empty means the next free ones, and the role prints the lines to add. These
+# are separate from the output facts below, which carry over between plays.
+podman_user_fixed_uid: ""
+podman_user_fixed_gid: ""
+podman_user_fixed_subid_start: ""
+
 # UUID mapping configuration
-# podman_subuid_start is now detected dynamically from /etc/subuid
+# The range start is the fixed one, or detected from /etc/subuid and /etc/subgid
 podman_subuid_count: 65536
 
 # Optional: Starting port for unprivileged containers (if needed for configuration)
@@ -14,5 +22,6 @@ podman_unprivileged_port_start: 0
 
 # Output facts set during role execution:
 # - podman_user_uid: The actual UID of the configured user
-# - podman_subuid_start: The starting subuid range (auto-detected)
+# - podman_user_gid: The actual primary GID of the configured user
+# - podman_subuid_start: The subuid and subgid range start
 # - podman_subuid_end: The ending subuid range (auto-calculated)

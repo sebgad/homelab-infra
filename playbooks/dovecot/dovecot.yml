@@ -10,6 +10,9 @@
         name: podman/user
       vars:
         podman_user: "{{ dovecot_user }}"
+        podman_user_fixed_uid: "{{ dovecot_user_uid | default('') }}"
+        podman_user_fixed_gid: "{{ dovecot_user_gid | default('') }}"
+        podman_user_fixed_subid_start: "{{ dovecot_user_subid_start | default('') }}"
       tags: ['podman-user-setup', 'podman-kube-start', 'copy-config-to-nfs', 'shared-mailboxes']
 
 - name: Propagate podman user facts to NFS servers

@@ -10,6 +10,9 @@
         name: podman/user
       vars:
         podman_user: "{{ roundcube_user }}"
+        podman_user_fixed_uid: "{{ roundcube_user_uid | default('') }}"
+        podman_user_fixed_gid: "{{ roundcube_user_gid | default('') }}"
+        podman_user_fixed_subid_start: "{{ roundcube_user_subid_start | default('') }}"
       tags: ['podman-user-setup', 'podman-kube-start', 'copy-config-to-nfs']
 
 - name: Propagate podman user facts to NFS servers

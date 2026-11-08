@@ -8,13 +8,80 @@
       - podman_user is defined
     fail_msg: "The 'podman_user' variable must be defined when calling the podman/user role."
     success_msg: "podman_user is defined."
+  tags: ['podman-user-setup']
+
+- name: Ensure requested IDs are numbers
+  ansible.builtin.assert:
+    that:
+      - item | string is match('^[0-9]+$')
+    fail_msg: "IDs for {{ podman_user }} must be numbers, got '{{ item }}'."
+    quiet: true
+  loop:
+    - "{{ podman_user_fixed_uid }}"
+    - "{{ podman_user_fixed_gid }}"
+    - "{{ podman_user_fixed_subid_start }}"
+  when: item | string | length > 0
+  tags: ['podman-user-setup']
+
+# ============================================================================
+# Refuse to renumber an existing user: its files would keep the old IDs
+# ============================================================================
+- name: Look up the user before changing anything
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ podman_user }}"
+    fail_key: false
+  register: podman_user_before
+  tags: ['podman-user-setup']
+
+- name: Look up the group before changing anything
+  ansible.builtin.getent:
+    database: group
+    key: "{{ podman_user }}"
+    fail_key: false
+  register: podman_group_before
+  tags: ['podman-user-setup']
+
+- name: Fail if the existing user has a different UID or GID than requested
+  ansible.builtin.assert:
+    that:
+      - >-
+        podman_existing_user is none
+        or (podman_user_fixed_uid | string | length == 0)
+        or (podman_existing_user[1] | string == podman_user_fixed_uid | string)
+      - >-
+        podman_existing_user is none
+        or (podman_user_fixed_gid | string | length == 0)
+        or (podman_existing_user[2] | string == podman_user_fixed_gid | string)
+      - >-
+        podman_existing_group is none
+        or (podman_user_fixed_gid | string | length == 0)
+        or (podman_existing_group[1] | string == podman_user_fixed_gid | string)
+    fail_msg: >-
+      {{ podman_user }} already exists with different IDs than requested. Changing them
+      would orphan its files, so correct the inventory or renumber the user by hand.
+    quiet: true
+  vars:
+    podman_existing_user: "{{ podman_user_before.ansible_facts.getent_passwd[podman_user] }}"
+    podman_existing_group: "{{ podman_group_before.ansible_facts.getent_group[podman_user] }}"
+  tags: ['podman-user-setup']
 
 # ============================================================================
 # Create podman user if it doesn't exist
 # ============================================================================
+- name: Create the group with the requested GID
+  ansible.builtin.group:
+    name: "{{ podman_user }}"
+    gid: "{{ podman_user_fixed_gid }}"
+    state: present
+  when: podman_user_fixed_gid | string | length > 0
+  tags: ['podman-user-setup']
+
 - name: Create podman user if not exists
   ansible.builtin.user:
     name: "{{ podman_user }}"
+    uid: "{{ podman_user_fixed_uid | default(omit, true) }}"
+    group: "{{ podman_user if (podman_user_fixed_gid | string | length > 0) else omit }}"
     state: present
     createhome: yes
     update_password: always
@@ -32,14 +99,30 @@
   register: podman_user_getent
   tags: ['podman-user-setup']
 
-- name: Set podman_user_uid fact from existing user
+- name: Set podman_user_uid and podman_user_gid facts from existing user
   ansible.builtin.set_fact:
     podman_user_uid: "{{ podman_user_getent.ansible_facts.getent_passwd[podman_user][1] }}"
+    podman_user_gid: "{{ podman_user_getent.ansible_facts.getent_passwd[podman_user][2] }}"
   tags: ['podman-user-setup']
 
 # ============================================================================
 # Check whether UUID mapping for podman is configured
 # ============================================================================
+# Both files are read below; neither may be missing on a fresh host.
+- name: Ensure the subordinate ID files exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: touch
+    owner: root
+    group: root
+    mode: '0644'
+    access_time: preserve
+    modification_time: preserve
+  loop:
+    - /etc/subuid
+    - /etc/subgid
+  tags: ['podman-user-setup']
+
 - name: Check if subuid mapping exists for podman user
   ansible.builtin.shell: |
     grep "^{{ podman_user }}:" /etc/subuid
@@ -57,7 +140,7 @@
   tags: ['podman-user-setup']
 
 # ============================================================================
-# Detect subuid range - use existing or calculate next available
+# Detect subuid range - use existing, the requested one or the next free one
 # ============================================================================
 - name: Get existing subuid start for podman user
   ansible.builtin.command:
@@ -67,25 +150,51 @@
   when: podman_subuid_check.rc == 0
   tags: ['podman-user-setup']
 
-- name: Read /etc/subuid to find next available range
-  ansible.builtin.shell: |
-    set -o pipefail
-    if [ -f /etc/subuid ]; then
-      tail -1 /etc/subuid | awk -F: '{print $2 + $3}'
-    else
-      echo "100000"
-    fi
-  args:
-    executable: /bin/bash
+- name: Get existing subgid start for podman user
+  ansible.builtin.command:
+    argv: [awk, -F, ':', -v, 'user={{ podman_user }}', '$1 == user { print $2; exit }', /etc/subgid]
+  register: existing_subgid_start
+  changed_when: false
+  when: podman_subgid_check.rc == 0
+  tags: ['podman-user-setup']
+
+- name: Fail if the existing mappings differ from the requested start
+  ansible.builtin.assert:
+    that:
+      - podman_subuid_check.rc != 0 or existing_subuid_start.stdout == podman_user_fixed_subid_start | string
+      - podman_subgid_check.rc != 0 or existing_subgid_start.stdout == podman_user_fixed_subid_start | string
+    fail_msg: >-
+      {{ podman_user }} already has a subordinate ID range that does not start at
+      {{ podman_user_fixed_subid_start }}. Its files on NFS are owned by that range,
+      so correct the inventory or move the range by hand.
+    quiet: true
+  when: podman_user_fixed_subid_start | string | length > 0
+  tags: ['podman-user-setup']
+
+# Past the highest range in use rather than after the last line: with requested
+# starts the files are not in order, and the last line may not be the highest.
+- name: Find the next available range
+  ansible.builtin.command:
+    argv:
+      - awk
+      - -F
+      - ':'
+      - '$2 + $3 > max { max = $2 + $3 } END { print (max > 100000 ? max : 100000) }'
+      - /etc/subuid
+      - /etc/subgid
   register: next_subuid_start
   changed_when: false
-  when: podman_subuid_check.rc != 0
+  when:
+    - podman_subuid_check.rc != 0
+    - podman_user_fixed_subid_start | string | length == 0
   tags: ['podman-user-setup']
 
 - name: Set dynamic subuid_start fact
   ansible.builtin.set_fact:
     podman_subuid_start: >-
-      {{ (existing_subuid_start.stdout | int) if (podman_subuid_check.rc == 0) else (next_subuid_start.stdout | int) }}
+      {{ (existing_subuid_start.stdout | int) if (podman_subuid_check.rc == 0)
+         else (podman_user_fixed_subid_start | int) if (podman_user_fixed_subid_start | string | length > 0)
+         else (next_subuid_start.stdout | int) }}
   tags: ['podman-user-setup']
 
 - name: Calculate subuid range end
@@ -93,11 +202,41 @@
     podman_subuid_end: "{{ podman_subuid_start + podman_subuid_count - 1 }}"
   tags: ['podman-user-setup']
 
-- name: Display podman user UID mapping
+- name: Fail if the range would overlap another user
+  ansible.builtin.command:
+    argv:
+      - awk
+      - -F
+      - ':'
+      - -v
+      - 'user={{ podman_user }}'
+      - -v
+      - 'first={{ podman_subuid_start }}'
+      - -v
+      - 'last={{ podman_subuid_end }}'
+      - '$1 != user && $2 + 0 <= last + 0 && $2 + $3 - 1 >= first + 0 { print FILENAME ": " $0 }'
+      - /etc/subuid
+      - /etc/subgid
+  register: podman_subid_overlap
+  changed_when: false
+  failed_when: podman_subid_overlap.rc != 0 or podman_subid_overlap.stdout | length > 0
+  when: podman_subuid_check.rc != 0 or podman_subgid_check.rc != 0
+  tags: ['podman-user-setup']
+
+- name: Display the IDs of this user, ready for the inventory
   ansible.builtin.debug:
     msg:
-      - "Podman user '{{ podman_user }}' UID: {{ podman_user_uid }}"
-      - "Podman subuid start: {{ podman_subuid_start }}"
+      - "Podman user '{{ podman_user }}' UID: {{ podman_user_uid }}, GID: {{ podman_user_gid }}"
+      - "Podman subuid/subgid start: {{ podman_subuid_start }}"
+      - >-
+        {{ 'These IDs are pinned by the playbook.'
+           if (podman_user_fixed_uid | string | length > 0
+               and podman_user_fixed_gid | string | length > 0
+               and podman_user_fixed_subid_start | string | length > 0)
+           else 'Not pinned yet. Add to the env.yml of this service:' }}
+      - "{{ podman_user }}_user_uid: {{ podman_user_uid }}"
+      - "{{ podman_user }}_user_gid: {{ podman_user_gid }}"
+      - "{{ podman_user }}_user_subid_start: {{ podman_subuid_start }}"
   tags: ['podman-user-setup']
 
 # ============================================================================

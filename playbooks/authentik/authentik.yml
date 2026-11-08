@@ -10,6 +10,9 @@
         name: podman/user
       vars:
         podman_user: "{{ authentik_user }}"
+        podman_user_fixed_uid: "{{ authentik_user_uid | default('') }}"
+        podman_user_fixed_gid: "{{ authentik_user_gid | default('') }}"
+        podman_user_fixed_subid_start: "{{ authentik_user_subid_start | default('') }}"
       tags: ['podman-user-setup', 'create-zfs-datasets', 'acme-certificate']
 
 - name: Propagate podman user facts to NFS servers

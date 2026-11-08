@@ -13,6 +13,9 @@
         name: podman/user
       vars:
         podman_user: "{{ NEXTCLOUD_USER }}"
+        podman_user_fixed_uid: "{{ nextcloud_user_uid | default('') }}"
+        podman_user_fixed_gid: "{{ nextcloud_user_gid | default('') }}"
+        podman_user_fixed_subid_start: "{{ nextcloud_user_subid_start | default('') }}"
         podman_user_password: "{{ NEXTCLOUD_USER_PASSWORD }}"
 
       tags: ['podman-user-setup', 'deploy-app']
