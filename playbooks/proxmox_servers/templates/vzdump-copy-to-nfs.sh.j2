@@ -1,0 +1,32 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# vzdump hook, from playbooks/proxmox_servers/vzdump-backup.yml.
+#
+# Copies a finished local dump to the NFS storage. The nfs-server VM cannot dump
+# there directly, because that storage is served by the VM being backed up.
+# A non-zero exit marks the backup as failed, so a copy that did not happen shows
+# up in the job status.
+
+set -euo pipefail
+
+phase="${1:-}"
+vmid="${3:-}"
+[ "$phase" = "backup-end" ] || exit 0
+
+mount="{{ vzdump_nfs_mount }}"
+keep={{ vzdump_copy_keep }}
+dest="$mount/dump"
+
+# Unmounted, the path is a local directory and the copy would die with the host.
+if ! mountpoint -q "$mount"; then
+    echo "vzdump-copy-to-nfs: $mount is not mounted" >&2
+    exit 1
+fi
+
+name="$(basename "$TARGET")"
+cp -- "$TARGET" "$dest/.$name.partial"
+mv -- "$dest/.$name.partial" "$dest/$name"
+echo "vzdump-copy-to-nfs: copied $name to $dest"
+
+# shellcheck disable=SC2012 # vzdump file names hold no newlines
+ls -1t "$dest"/vzdump-qemu-"$vmid"-*.vma.zst | tail -n +"$((keep + 1))" | xargs -r -d '\n' rm --

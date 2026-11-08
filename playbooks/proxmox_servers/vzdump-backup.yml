@@ -1,0 +1,190 @@
+---
+# Weekly vzdump backups of the VMs, so losing the Proxmox host means restoring
+# them instead of rebuilding them. All under the tag vzdump-backup.
+#
+# dns-server and podman-server back up straight to the nfs-server storage. That
+# dataset is in the ZFS backup set, so the dumps reach the backup pool and the
+# offsite mirror with no further work.
+#
+# nfs-server cannot do the same. While a backup runs, the guest writes wait until
+# the old blocks have reached the backup target, and here the target is served by
+# that guest: the two can wait on each other and hang every NFS mount. So it dumps
+# to the local storage and a vzdump hook copies the finished file to the NFS
+# storage (templates/vzdump-copy-to-nfs.sh.j2), when the VM is no longer involved.
+#
+# Its kubernetes-fast disk is excluded: that pool is already covered by ZFS.
+#
+# The jobs run before the nightly ZFS backup at about 01:00, so that snapshot
+# picks up the new dumps. Keep the retention short: ZFS snapshots hold on to
+# deleted dumps for up to a year, and compressed dumps share almost no blocks.
+#
+# The dumps are restored with qmrestore. After a host loss they are on the HDD
+# bay, see docs/disaster-recovery.md: nfs-server first, it serves the others.
+
+- name: Back up the VMs with vzdump
+  hosts: proxmox_servers
+  become: no
+  gather_facts: no
+
+  vars:
+    vzdump_nfs_storage: nfs-server
+    vzdump_nfs_mount: /mnt/pve/nfs-server
+    vzdump_copy_script: /usr/local/sbin/vzdump-copy-to-nfs.sh
+    vzdump_copy_keep: 3
+    vzdump_excluded_disks:
+      - { vmid: "{{ PROXMOX_VMIDS.nfs_server }}", disk: scsi1 }
+    vzdump_jobs:
+      - id: backup-nfs-server
+        schedule: "sun 22:00"
+        storage: local
+        vmid: "{{ PROXMOX_VMIDS.nfs_server }}"
+        keep_last: 1
+        script: "{{ vzdump_copy_script }}"
+      - id: backup-guests
+        schedule: "sun 22:30"
+        storage: "{{ vzdump_nfs_storage }}"
+        vmid: "{{ PROXMOX_VMIDS.dns_server }},{{ PROXMOX_VMIDS.podman_server }}"
+        keep_last: 3
+
+  tasks:
+    - name: Check this is a Proxmox host
+      ansible.builtin.command: dpkg-query -W -f=${Status} pve-manager
+      register: proxmox_package
+      changed_when: false
+      failed_when: "'install ok installed' not in proxmox_package.stdout"
+      tags: ['vzdump-backup']
+
+    # Proxmox compares the storage path to /proc/mounts as a plain string, so a
+    # trailing slash reports a working mount as inactive and backups refuse it.
+    - name: Look for a trailing slash on the NFS storage path
+      ansible.builtin.command: grep -Eq "^[[:space:]]+path {{ vzdump_nfs_mount }}/$" /etc/pve/storage.cfg
+      register: vzdump_path_slash
+      changed_when: false
+      failed_when: vzdump_path_slash.rc > 1
+      tags: ['vzdump-backup']
+
+    # Written in place: /etc/pve is pmxcfs, which is picky about owners and modes
+    # of replaced files. `pvesm set` cannot change a path.
+    - name: Remove the trailing slash from the NFS storage path
+      ansible.builtin.shell: |
+        set -o pipefail
+        fixed=$(sed -E "s|^([[:space:]]+path {{ vzdump_nfs_mount }})/$|\1|" /etc/pve/storage.cfg)
+        [ -n "$fixed" ]
+        printf "%s\n" "$fixed" > /etc/pve/storage.cfg
+      args:
+        executable: /bin/bash
+      when: vzdump_path_slash.rc == 0
+      changed_when: true
+      tags: ['vzdump-backup']
+
+    - name: Wait for the NFS storage to report active
+      ansible.builtin.command: "pvesm status --storage {{ vzdump_nfs_storage }}"
+      register: vzdump_storage_status
+      changed_when: false
+      until: (vzdump_storage_status.stdout_lines | last).split()[2] == 'active'
+      retries: 6
+      delay: 5
+      tags: ['vzdump-backup']
+
+    - name: Install the hook that copies local dumps to the NFS storage
+      ansible.builtin.template:
+        src: templates/vzdump-copy-to-nfs.sh.j2
+        dest: "{{ vzdump_copy_script }}"
+        owner: root
+        group: root
+        mode: '0755'
+      tags: ['vzdump-backup']
+
+    - name: Check the hook parses
+      ansible.builtin.command: "bash -n {{ vzdump_copy_script }}"
+      changed_when: false
+      tags: ['vzdump-backup']
+
+    # Only the disk line: the rest of a VM config is not needed here.
+    - name: Read the disks to leave out of the backup
+      ansible.builtin.shell: |
+        set -o pipefail
+        qm config {{ item.vmid }} --current | sed -n "s/^{{ item.disk }}: *//p"
+      args:
+        executable: /bin/bash
+      loop: "{{ vzdump_excluded_disks }}"
+      loop_control:
+        label: "{{ item.vmid }} {{ item.disk }}"
+      register: vzdump_disks
+      changed_when: false
+      failed_when: vzdump_disks.rc != 0 or vzdump_disks.stdout | length == 0
+      tags: ['vzdump-backup']
+
+    - name: Leave those disks out of the backup
+      ansible.builtin.command:
+        argv:
+          - qm
+          - set
+          - "{{ item.item.vmid }}"
+          - "--{{ item.item.disk }}"
+          - "{{ item.stdout }},backup=0"
+      loop: "{{ vzdump_disks.results }}"
+      loop_control:
+        label: "{{ item.item.vmid }} {{ item.item.disk }}"
+      when: "'backup=0' not in item.stdout"
+      changed_when: true
+      tags: ['vzdump-backup']
+
+    # A change that could not be hotplugged stays pending, and vzdump would then
+    # still copy the whole disk.
+    - name: Check the exclusions are in effect on the running VMs
+      ansible.builtin.shell: |
+        set -o pipefail
+        qm config {{ item.vmid }} --current | grep -E "^{{ item.disk }}: .*backup=0"
+      args:
+        executable: /bin/bash
+      loop: "{{ vzdump_excluded_disks }}"
+      loop_control:
+        label: "{{ item.vmid }} {{ item.disk }}"
+      changed_when: false
+      tags: ['vzdump-backup']
+
+    - name: Read the existing backup jobs
+      ansible.builtin.command: pvesh get /cluster/backup --output-format json
+      register: vzdump_existing
+      changed_when: false
+      tags: ['vzdump-backup']
+
+    - name: Create the missing backup jobs
+      ansible.builtin.command:
+        argv: >-
+          {{ ['pvesh', 'create', '/cluster/backup', '--id', item.id]
+             + ['--schedule', item.schedule, '--storage', item.storage, '--vmid', item.vmid | string]
+             + ['--mode', 'snapshot', '--compress', 'zstd', '--enabled', '1']
+             + ['--prune-backups', 'keep-last=' ~ item.keep_last]
+             + (['--script', item.script] if item.script is defined else []) }}
+      loop: "{{ vzdump_jobs }}"
+      loop_control:
+        label: "{{ item.id }}"
+      when: item.id not in (vzdump_existing.stdout | from_json | map(attribute='id') | list)
+      changed_when: true
+      tags: ['vzdump-backup']
+
+    - name: Update backup jobs that differ
+      ansible.builtin.command:
+        argv: >-
+          {{ ['pvesh', 'set', '/cluster/backup/' ~ item.id]
+             + ['--schedule', item.schedule, '--storage', item.storage, '--vmid', item.vmid | string]
+             + ['--mode', 'snapshot', '--compress', 'zstd', '--enabled', '1']
+             + ['--prune-backups', 'keep-last=' ~ item.keep_last]
+             + (['--script', item.script] if item.script is defined else []) }}
+      vars:
+        current: "{{ vzdump_existing.stdout | from_json | selectattr('id', 'eq', item.id) | first | default({}) }}"
+      loop: "{{ vzdump_jobs }}"
+      loop_control:
+        label: "{{ item.id }}"
+      when: >-
+        current | length > 0 and (
+          current.schedule != item.schedule
+          or current.storage != item.storage
+          or (current.vmid | string) != (item.vmid | string)
+          or (current['prune-backups']['keep-last'] | default('') | string) != (item.keep_last | string)
+          or current.script | default('') != item.script | default('')
+        )
+      changed_when: true
+      tags: ['vzdump-backup']

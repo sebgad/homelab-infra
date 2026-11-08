@@ -299,6 +299,78 @@ offsite script's comments describe.
 
 **NFS server lost, offsite intact** — the real test of this document. Phases 3 through 5.
 
+**Proxmox host lost, HDD bay intact** — restore the VMs from their dumps, see below.
+
+### Proxmox host lost: restore the VMs with qmrestore
+
+[vzdump-backup.yml](../playbooks/proxmox_servers/vzdump-backup.yml) dumps dns-server,
+nfs-server and podman-server every week into `kubernetes/proxmox/dump`, on the HDD bay. So
+the VMs come back from their dumps, and the `kubernetes` and `backup` pools are not
+restored at all. Only `kubernetes-fast` is, because it is a virtual disk on the host.
+
+Restoring a real dump to a spare VM ID has been tested. The path as a whole has not. If
+the bay is gone too, use the full runbook above.
+
+1. Install Proxmox on the old address, with `vmbr0` and `local-lvm`, and add the
+   control node's SSH key for root.
+
+2. Attach the bay and copy the newest dump of each VM and the cloud-init snippets to local
+   storage. Read-only, and released again, because nfs-server has to import this pool:
+
+   ```fish
+   zpool import -f -o readonly=on -R /mnt/rescue kubernetes
+   cp /mnt/rescue/kubernetes/proxmox/dump/vzdump-qemu-<vmid>-<newest>.vma.zst /var/lib/vz/dump/
+   cp -a /mnt/rescue/kubernetes/proxmox/snippets/. /var/lib/vz/snippets/
+   zpool export kubernetes
+   ```
+
+3. Restore each VM under its old ID, from `PROXMOX_VMIDS`. Do not start anything yet:
+
+   ```fish
+   qmrestore /var/lib/vz/dump/vzdump-qemu-<vmid>-<newest>.vma.zst <vmid> --storage local-lvm
+   ```
+
+4. Run `playbooks/proxmox_servers/setup-network.yml` to recreate `vmbr1`. The restored NICs
+   need it, and a VM does not start on a missing bridge.
+
+5. Prepare nfs-server. Its `kubernetes-fast` disk was excluded from the dump, so add an
+   empty one. Remove the hookscript, which is not on the new host yet, and check the USB
+   passthrough, because `host=<bus>-<port>` depends on where the bay is plugged in:
+
+   ```fish
+   qm set <vmid> --scsi1 local-lvm:64,backup=0,ssd=1
+   qm set <vmid> --delete hookscript
+   lsusb -t
+   qm set <vmid> --usb0 host=<bus>-<port>,usb3=1
+   ```
+
+6. Start dns-server, then nfs-server. **Not podman-server**: a pod started against a missing
+   database initialises a fresh one.
+
+7. On nfs-server, as root, check that `kubernetes` and `backup` imported, then restore
+   `kubernetes-fast` from the local backup. Finish before the next 01:00 backup run:
+
+   ```fish
+   zpool create kubernetes-fast /dev/disk/by-id/<new disk>
+   zfs load-key backup/zfs-autobackup
+   zfs send -R backup/zfs-autobackup/kubernetes-fast@<snapshot> | zfs recv -F kubernetes-fast
+   ```
+
+8. Check `mountpoint` and `sharenfs` on the restored datasets, run `zfs mount -a`, and only
+   then start podman-server.
+
+9. Add the NFS storage back, with no trailing slash on the path, and reapply the host setup:
+
+   ```fish
+   pvesm add nfs nfs-server --server <nfs-server LAN address> --export /kubernetes/proxmox \
+     --content backup,images,iso,snippets,vztmpl,rootdir,import --options rw,noatime,vers=4.2
+   ```
+
+   Then run `playbooks/proxmox_servers/nfs-server-hook.yml` and `vzdump-backup.yml`, which
+   put the hookscript, start order and backup jobs back.
+
+10. Verify as in phase 7.
+
 ## Known gaps
 
 Ranked by how likely each is to hurt.
@@ -317,8 +389,8 @@ Ranked by how likely each is to hurt.
 4. **Proxmox host configuration is barely captured** — only the internal storage bridge
    (`playbooks/proxmox_servers/setup-network.yml`) and nfs-server's shutdown hookscript and the
    dns-server → nfs-server → podman-server startup order (`playbooks/proxmox_servers/nfs-server-hook.yml`). `vmbr0`, the storage definitions and
-   `/etc/pve` are not. The VMs can be rebuilt from scripts; the hypervisor underneath them
-   cannot.
+   `/etc/pve` are not. The VMs are restored from weekly `vzdump` dumps or rebuilt from
+   scripts; the hypervisor underneath them cannot be.
 5. **The restore has never been tested.** Everything above is reasoning about the system,
    not a transcript of a drill that worked.
 
