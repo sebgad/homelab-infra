@@ -11,9 +11,10 @@
 #   - a hookscript on nfs-server (templates/nfs-server-hook.sh.j2) that, when
 #     the host is shutting down, disables those storages and unmounts them in
 #     pre-stop, while the server is still up, and enables them in post-start
-#   - nfs-server gets the lowest startup order, so it starts first and stops
-#     last: every guest with disks on its storages is already down when the
-#     hook runs. The play fails if one of them is ordered at or before it.
+#   - startup order dns-server, nfs-server, podman-server: nfs-server starts
+#     once names resolve and stops after every guest with disks on its
+#     storages is down, so the hook runs last. The play fails if such a guest
+#     is ordered at or before nfs-server.
 #
 # Disabling rather than stopping pvestatd: during shutdown pvestatd's stop
 # job is queued behind pve-guests, so stopping it from the hook would
@@ -21,7 +22,9 @@
 # nothing remounts it while the VM shuts down.
 #
 # The storages are found, not configured: every `nfs` storage whose server
-# resolves to the same address as nfs-server.
+# is, or resolves to, one of nfs-server's addresses from the inventory. The
+# hookscript itself holds only storage names and mount paths, so a shutdown
+# needs no DNS either.
 
 - name: Unmount nfs-server's storages before nfs-server stops
   hosts: proxmox_servers
@@ -29,13 +32,23 @@
   gather_facts: no
 
   vars:
-    nfs_server_vmid: "{{ STORAGE_NETWORK.vms.nfs_server }}"
-    nfs_server_names:
-      - "{{ hostvars[groups['nfs_servers'][0]].ansible_host }}"
-      - "{{ STORAGE_NFS_SERVER }}"
-    # Lowest order, so it starts first and stops last; up= gives NFS time to
-    # come up before the guests that need it start.
-    nfs_server_startup: "order=1,up=60"
+    nfs_server_vmid: "{{ PROXMOX_VMIDS.nfs_server }}"
+    # nfs-server's addresses straight from the inventory -- its LAN A record
+    # and its storage-network address -- not its DNS name, so finding the
+    # storages does not depend on the DNS server being up and serving the
+    # internal zone.
+    nfs_server_names: >-
+      {{ DNS_ZONE.internal.records | selectattr('name', 'eq', 'nfs-server')
+         | selectattr('type', 'eq', 'A') | map(attribute='value') | list
+         + [STORAGE_NFS_SERVER] }}
+    # Proxmox starts guests by ascending order and stops them in reverse. up=
+    # is how long Proxmox waits before starting the next one: DNS has to
+    # answer before nfs-server exports by name, NFS before podman mounts it.
+    guest_startup:
+      - { name: dns-server, vmid: "{{ PROXMOX_VMIDS.dns_server }}", startup: "order=1,up=30" }
+      - { name: nfs-server, vmid: "{{ PROXMOX_VMIDS.nfs_server }}", startup: "order=2,up=60" }
+      - { name: podman-server, vmid: "{{ PROXMOX_VMIDS.podman_server }}", startup: "order=3" }
+    nfs_server_startup: "{{ (guest_startup | selectattr('name', 'eq', 'nfs-server') | first).startup }}"
     nfs_server_order: "{{ nfs_server_startup | regex_search('order=[0-9]+') | split('=') | last | int }}"
     hook_storage: local
     hook_name: nfs-server-hook.sh
@@ -89,6 +102,10 @@
         fail_msg: >-
           No nfs storage in /etc/pve/storage.cfg resolves to nfs-server
           ({{ nfs_server_names | join(', ') }}). Nothing for the hook to do.
+          Resolved on this host (name -> addresses, empty if it does not resolve):
+          {% for r in nfs_resolved.results -%}
+          {{ r.item }} -> {{ r.stdout_lines | map('split') | map('first') | unique | join(' ') }};
+          {% endfor %}
       tags: ['nfs-server-hook']
 
     - name: Report the storages
@@ -163,14 +180,27 @@
       changed_when: false
       tags: ['nfs-server-hook']
 
-    # Only these two lines: the rest of a VM config is not needed here.
-    - name: Read nfs-server's hookscript and startup order
+    # Only the lines needed here: the rest of a VM config is not.
+    - name: Read nfs-server's hookscript
       ansible.builtin.shell: |
         set -o pipefail
-        qm config {{ nfs_server_vmid }} | grep -E "^(hookscript|startup): " || true
+        qm config {{ nfs_server_vmid }} | grep -E "^hookscript: " || true
       args:
         executable: /bin/bash
       register: nfs_server_vm
+      changed_when: false
+      tags: ['nfs-server-hook']
+
+    - name: Read the startup order of dns-server, nfs-server and podman-server
+      ansible.builtin.shell: |
+        set -o pipefail
+        qm config {{ item.vmid }} | sed -n "s/^startup: *//p"
+      args:
+        executable: /bin/bash
+      loop: "{{ guest_startup }}"
+      loop_control:
+        label: "{{ item.name }} ({{ item.vmid }})"
+      register: guest_startup_current
       changed_when: false
       tags: ['nfs-server-hook']
 
@@ -181,9 +211,11 @@
       changed_when: true
       tags: ['nfs-server-hook']
 
-    - name: Give nfs-server the lowest startup order
-      ansible.builtin.command: "qm set {{ nfs_server_vmid }} --startup {{ nfs_server_startup }}"
-      when: >-
-        ('startup: ' ~ nfs_server_startup) not in nfs_server_vm.stdout_lines
+    - name: Start dns-server, then nfs-server, then podman-server
+      ansible.builtin.command: "qm set {{ item.item.vmid }} --startup {{ item.item.startup }}"
+      loop: "{{ guest_startup_current.results }}"
+      loop_control:
+        label: "{{ item.item.name }} ({{ item.item.vmid }}): {{ item.item.startup }}"
+      when: item.stdout != item.item.startup
       changed_when: true
       tags: ['nfs-server-hook']
