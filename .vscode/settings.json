@@ -1,4 +1,13 @@
 {
   "files.trimTrailingWhitespace": true,
-  "files.insertFinalNewline": true
+  "files.insertFinalNewline": true,
+  // ${workspaceFolder} is expanded here, but NOT in ansible.validation.lint.path,
+  // so leave that one at its default "ansible-lint": the extension puts this
+  // interpreter's bin/ on PATH and finds the venv's ansible-lint there.
+  "ansible.python.interpreterPath": "${workspaceFolder}/.venv/bin/python",
+  "files.associations": {
+    "**/playbooks/**/*.yml": "ansible",
+    "**/roles/**/*.yml": "ansible",
+    "**/inventories/**/group_vars/**/*.yml": "ansible"
+  }
 }

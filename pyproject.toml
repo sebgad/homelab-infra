@@ -1,0 +1,17 @@
+[project]
+name = "homelab-infra"
+version = "0.1.0"
+description = "Ansible playbooks and roles for the homelab: rootless podman apps behind nginx, with ZFS/NFS storage."
+readme = "README.md"
+authors = [
+    { name = "sebgad", email = "sebastian.gade@sebastianyue.de" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "ansible-core>=2.22.0",
+    "ansible-dev-tools>=26.11.0",
+]
+
+[tool.uv]
+# Not a Python package: uv only manages the venv with the Ansible toolchain.
+package = false

@@ -21,6 +21,7 @@ __pycache__/
 *.pyc
 .mypy_cache/
 .ruff_cache/
+.venv/
 
 # Collections installed from requirements.yml -- ansible-galaxy writes here by
 # default, and ansible-lint populates it to resolve modules. Reproducible from
