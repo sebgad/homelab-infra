@@ -1,0 +1,133 @@
+---
+# Writes the one-page disaster-recovery sheet to RAM, ready to print or to
+# encrypt. Runs on localhost only and connects to no host: every value comes
+# from the inventory and its vaults. See docs/disaster-recovery.md.
+#
+# THE OUTPUT HOLDS SECRETS IN PLAIN TEXT. Ansible passes file content through
+# temporary files, so the run is refused unless they are kept in RAM too:
+#
+#   mkdir -m 700 /dev/shm/ansible-tmp
+#   ANSIBLE_LOCAL_TEMP=/dev/shm/ansible-tmp ansible-playbook \
+#     -i inventories/production/hosts.ini \
+#     playbooks/recovery/recovery-sheet.yml --ask-vault-password
+
+- name: Write the recovery sheet
+  hosts: localhost
+  connection: local
+  gather_facts: no
+
+  vars:
+    recovery_sheet_path: /dev/shm/recovery-sheet.txt
+    ram_tmp: "{{ lookup('ansible.builtin.env', 'ANSIBLE_LOCAL_TEMP') }}"
+    ansible_remote_tmp: "{{ ram_tmp }}"
+    nfs_host: "{{ groups['nfs_servers'] | first }}"
+    proxmox_host: "{{ groups['proxmox_servers'] | first }}"
+    required_vars:
+      - ZFS_AUTOBACKUP_KEY
+      - WG_PRIVATE_KEY
+      - WG_PEER_PUBLIC_KEY
+      - WG_PRESHARED_KEY
+      - WG_ENDPOINT
+      - NFS_SERVER_WIREGUARD_CONFIG
+      - zfs_backup_offsite_address
+    # No inventory group holds localhost, so this vault is loaded explicitly.
+    recovery_vault_file: "{{ hostvars[nfs_host].inventory_dir }}/group_vars/recovery/vault.yml"
+    wg: "{{ hostvars[nfs_host].NFS_SERVER_WIREGUARD_CONFIG }}"
+    # A play variable of setup-storage.yml, so read from there to avoid a copy.
+    offsite_target: >-
+      {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../nfs_servers/setup-storage.yml')
+          .split('zfs_backup_offsite_target:')[1]).splitlines()[0] | trim }}
+
+  tasks:
+    - name: Refuse to run unless temporary files stay in RAM
+      ansible.builtin.assert:
+        that: ram_tmp is match('/dev/shm/')
+        fail_msg: Set ANSIBLE_LOCAL_TEMP to a directory under /dev/shm.
+        quiet: true
+
+    # Only names are tested and reported, so this task needs no no_log and a
+    # missing variable stays diagnosable.
+    - name: Check the inventory defines every value on the sheet
+      ansible.builtin.assert:
+        that: hostvars[nfs_host][item] is defined
+        fail_msg: "{{ item }} is not defined for {{ nfs_host }}"
+        quiet: true
+      loop: "{{ required_vars }}"
+
+    # Checked first because no_log on the next task would hide this error.
+    - name: Check the recovery vault exists
+      ansible.builtin.assert:
+        that: recovery_vault_file is file
+        fail_msg: "{{ recovery_vault_file }} does not exist"
+        quiet: true
+
+    - name: Load the recovery vault
+      ansible.builtin.include_vars:
+        file: "{{ recovery_vault_file }}"
+        name: recovery
+      no_log: true
+
+    - name: Check the recovery vault defines every value on the sheet
+      ansible.builtin.assert:
+        that:
+          - recovery.ansible_vault_passphrase is defined
+          - recovery.offsite_server_login.username is defined
+          - recovery.offsite_server_login.password is defined
+          - recovery.proxmox_server_login.username is defined
+          - recovery.proxmox_server_login.password is defined
+          - hostvars[proxmox_host].ansible_host is defined
+        fail_msg: >-
+          The recovery vault needs ansible_vault_passphrase, plus
+          offsite_server_login and proxmox_server_login, each with username
+          and password. hosts.ini needs ansible_host for the Proxmox server.
+          Found (names and types only, never values):
+          top level {{ recovery.keys() | list | sort }};
+          offsite_server_login is {{ recovery.get('offsite_server_login') | type_debug }}
+          with keys {{ (recovery.offsite_server_login.keys() | list | sort)
+          if recovery.get('offsite_server_login') is mapping else [] }};
+          proxmox_server_login is {{ recovery.get('proxmox_server_login') | type_debug }}
+          with keys {{ (recovery.proxmox_server_login.keys() | list | sort)
+          if recovery.get('proxmox_server_login') is mapping else [] }}.
+        quiet: true
+
+    - name: Write the sheet
+      ansible.builtin.copy:
+        dest: "{{ recovery_sheet_path }}"
+        mode: '0600'
+        content: |
+          HOMELAB RECOVERY SHEET
+
+          Ansible vault passphrase
+          {{ recovery.ansible_vault_passphrase }}
+
+          ZFS key (ZFS_AUTOBACKUP_KEY), keyformat hex
+          {{ hostvars[nfs_host].ZFS_AUTOBACKUP_KEY }}
+
+          Offsite host
+          Address: {{ hostvars[nfs_host].zfs_backup_offsite_address }}
+          Username: {{ recovery.offsite_server_login.username }}
+          Password: {{ recovery.offsite_server_login.password }}
+
+          Proxmox host
+          Address: {{ hostvars[proxmox_host].ansible_host }}
+          Username: {{ recovery.proxmox_server_login.username }}
+          Password: {{ recovery.proxmox_server_login.password }}
+          ZFS target: {{ offsite_target }}
+
+          /etc/wireguard/wg0.conf (root, mode 600). The only route to the
+          offsite host.
+
+          [Interface]
+          PrivateKey = {{ hostvars[nfs_host].WG_PRIVATE_KEY }}
+          Address = {{ wg.wg_address_ipv4 }},{{ wg.wg_address_ipv6 }}
+          DNS = {{ wg.wg_dns_server[0] }},{{ wg.wg_dns_server[1] }}
+          DNS = {{ wg.wg_dns }}
+
+          [Peer]
+          PublicKey = {{ hostvars[nfs_host].WG_PEER_PUBLIC_KEY }}
+          PresharedKey = {{ hostvars[nfs_host].WG_PRESHARED_KEY }}
+          AllowedIPs = {{ wg.wg_allowed_ips }}
+          Endpoint = {{ hostvars[nfs_host].WG_ENDPOINT }}
+          PersistentKeepalive = {{ wg.wg_persistent_keepalive }}
+      no_log: true
+      diff: false
