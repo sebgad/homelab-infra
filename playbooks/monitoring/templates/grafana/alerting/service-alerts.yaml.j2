@@ -22,6 +22,11 @@ contactPoints:
         settings:
           addresses: "{{ monitoring_grafana_alert_email }}"
           singleEmail: true
+          # "[FIRING:1][critical] Container <name>: unhealthy", with the reason
+          # from each rule's `reason` label. Alerts of one rule can share a
+          # mail, and then have no common container or user label: the subject
+          # falls back to the rule title.
+          subject: '{% raw %}[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}][{{ .CommonLabels.severity }}] {{ if .CommonLabels.container }}Container {{ .CommonLabels.container }}: {{ .CommonLabels.reason }}{{ else if .CommonLabels.podman_user }}Service {{ .CommonLabels.podman_user }}: {{ .CommonLabels.reason }}{{ else }}{{ .CommonLabels.alertname }}{{ end }}{% endraw %}'
 
 # ── Rules ────────────────────────────────────────────────────────────────────
 groups:
@@ -53,6 +58,7 @@ groups:
         labels:
           severity: critical
           component: podman
+          reason: not running
         annotations:
           summary: "Service {% raw %}{{ $labels.podman_user }}{% endraw %} has not been running for {{ monitoring_grafana_service_down_minutes }} minutes"
           description: >-
@@ -121,7 +127,8 @@ groups:
       # read podman_container_health (playbooks/monitoring/files/
       # podman-container-health-metrics.py) instead, one alert instance per
       # container. No data is OK here: a pod that vanished is the rule above's
-      # job, not theirs.
+      # job, not theirs. Both hold in pending for
+      # monitoring_grafana_container_alert_pending_period before mailing.
 
       # Restart counter growth inside the window. The counter starts at 0 for
       # every new container, so a pod recreated by kube down/up would read as a
@@ -129,13 +136,14 @@ groups:
       - uid: container-restarting
         title: Container restarting
         condition: C
-        for: 0s
+        for: {{ monitoring_grafana_container_alert_pending_period }}
         noDataState: OK
         execErrState: Alerting
         isPaused: false
         labels:
           severity: critical
           component: podman
+          reason: restarting repeatedly
         annotations:
           summary: "Container {% raw %}{{ $labels.container }}{% endraw %} restarted more than {{ monitoring_grafana_container_restart_max }} times in {{ monitoring_grafana_container_restart_minutes }} minutes"
           description: >-
@@ -189,25 +197,28 @@ groups:
                     params:
                       - {{ monitoring_grafana_container_restart_max }}
 
-      # Healthcheck never passed in the window: every sample said unhealthy or
-      # starting. Containers without a healthcheck report health_ok 1 and
-      # never fire here.
+      # No passing healthcheck in a short lookback, for the whole pending
+      # period. `for` has to carry the duration: a lookback alone would fire on
+      # a container's first sample, since a fresh one has reported nothing but
+      # "starting" however long the window is. Containers without a
+      # healthcheck report health_ok 1 and never fire here.
       - uid: container-unhealthy
         title: Container unhealthy
         condition: C
-        for: 0s
+        for: {{ monitoring_grafana_container_alert_pending_period }}
         noDataState: OK
         execErrState: Alerting
         isPaused: false
         labels:
           severity: critical
           component: podman
+          reason: unhealthy
         annotations:
-          summary: "Container {% raw %}{{ $labels.container }}{% endraw %} has not been healthy for {{ monitoring_grafana_service_down_minutes }} minutes"
+          summary: "Container {% raw %}{{ $labels.container }}{% endraw %} has not been healthy for {{ monitoring_grafana_container_alert_pending_period }}"
           description: >-
             No podman_container_health sample of {% raw %}{{ $labels.container }}{% endraw %}
             (pod {% raw %}{{ $labels.pod }}{% endraw %}, user {% raw %}{{ $labels.podman_user }}{% endraw %})
-            had a passing healthcheck in the last {{ monitoring_grafana_service_down_minutes }} minutes.
+            had a passing healthcheck for {{ monitoring_grafana_container_alert_pending_period }}.
             The pod itself still reads Running. On the podman server, as that
             user: podman healthcheck run {% raw %}{{ $labels.container }}{% endraw %},
             podman logs --tail 50 {% raw %}{{ $labels.container }}{% endraw %}.
@@ -216,14 +227,14 @@ groups:
         data:
           - refId: A
             relativeTimeRange:
-              from: {{ monitoring_grafana_service_down_minutes * 60 }}
+              from: {{ monitoring_grafana_container_unhealthy_lookback_minutes * 60 }}
               to: 0
             datasourceUid: {{ monitoring_grafana_influxdb_datasource_uid }}
             model:
               refId: A
               query: |
                 from(bucket: "{{ monitoring_influxdb_init_bucket }}")
-                  |> range(start: -{{ monitoring_grafana_service_down_minutes }}m)
+                  |> range(start: -{{ monitoring_grafana_container_unhealthy_lookback_minutes }}m)
                   |> filter(fn: (r) => r._measurement == "podman_container_health" and r._field == "health_ok")
 {% if monitoring_grafana_service_alert_exclude | length > 0 %}
                   |> filter(fn: (r) => not contains(value: r.podman_user, set: {{ monitoring_grafana_service_alert_exclude | to_json }}))
