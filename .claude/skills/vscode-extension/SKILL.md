@@ -17,20 +17,25 @@ one is wrong, say so and let the user decide.
 
 ## The one boundary that matters
 
-Four modules **never `require("vscode")`**:
+These modules **never `require("vscode")`**:
 
 | Module | Owns |
 | --- | --- |
 | `src/defaults.js` | the default and the runtime type of every setting |
 | `src/discovery.js` | filesystem scanning: environments, playbooks, group_vars |
-| `src/command.js` | the ansible argument vectors and shell quoting |
+| `src/command.js` | the ansible argument vectors, task-range env and checks, shell quoting |
 | `src/paths.js` | `${...}` expansion, vault password resolution, production pattern |
+| `src/tags.js` | the tag list and the task outline, read out of the YAML |
+| `src/history.js` | the run history: parsing, pass/fail, range verdicts |
+| `src/model.js` | the dashboard model and the checks on every webview message |
+| `src/scaffold.js` | the files *Create Service Skeleton* writes |
 
 That is what lets `node --test` cover everything that decides what ends up on an
 `ansible-playbook` command line. **Any logic that shapes a command line, a path
-or a decision goes in one of these four, with a test.** The rest —
+or a decision goes in one of these, with a test.** The rest —
 `extension.js`, `src/settings.js`, `src/runner.js`, `src/tree.js`,
-`src/pickers.js` — is editor surface: it reads config, renders nodes and asks
+`src/pickers.js`, `src/tracker.js`, `src/dashboard.js` and the page in
+`media/dashboard/` — is editor surface: it reads config, renders nodes and asks
 questions, and is verified by hand.
 
 If a helper you are writing needs `vscode` only for a type, use a JSDoc import
@@ -50,6 +55,16 @@ If a helper you are writing needs `vscode` only for a type, use a JSDoc import
 - **Anything read back from `workspaceState` is untrusted.** It is JSON that
   survived a restart and every field of it reaches a command line — rebuild it
   field by field (`sanitizeRunOptions`, `parseLastRun`), never spread it.
+- **Every playbook run goes through `startPlaybookRun`** in `extension.js` —
+  ▶, ⚙, a tag row, *Re-run Last* and the dashboard alike: task-range check,
+  production confirmation, last run, history, then the task. The dashboard
+  page decides nothing that reaches ansible; its messages are rebuilt by
+  `src/model.js` and matched against what the model offered.
+- **Task ranges are env, not argv.** `buildPlaybookEnv` switches on the
+  strategy plugin in `ansible/strategy/` for that one run.
+  `test/range-plugin.test.js` runs it with the real ansible-playbook on
+  `localhost,` debug-only playbooks — the one place a test runs ansible, and
+  the signal when an ansible-core upgrade breaks the plugin.
 - **Two execution paths, on purpose.** Playbooks run as a `vscode.Task`
   (Terminate Task, Re-run Last Task, real tty for `--ask-vault-password` and
   `become` prompts). Vaults run in a terminal of their own, because
