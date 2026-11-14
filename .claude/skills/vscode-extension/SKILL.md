@@ -33,7 +33,7 @@ These modules **never `require("vscode")`**:
 That is what lets `node --test` cover everything that decides what ends up on an
 `ansible-playbook` command line. **Any logic that shapes a command line, a path
 or a decision goes in one of these, with a test.** The rest —
-`extension.js`, `src/settings.js`, `src/runner.js`, `src/tree.js`,
+`extension.js`, `src/settings.js`, `src/runner.js`,
 `src/pickers.js`, `src/tracker.js`, `src/dashboard.js` and the page in
 `media/dashboard/` — is editor surface: it reads config, renders nodes and asks
 questions, and is verified by hand.

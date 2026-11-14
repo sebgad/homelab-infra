@@ -42,8 +42,8 @@ Do not guess these; ask in one batch if the request leaves them open:
 - a new setting: its default, and whether it names something that gets executed
   (that forces `machine` scope)
 - a new command: where it is invoked from — dashboard, palette, or both — and
-  which `contextValue` it attaches to
-- a UI change: what the row should read and whether it acts on click or expands
+  which dashboard button or message reaches it
+- a UI change: what the dashboard should show and what a click does
 - anything touching the run path: whether the shell scripts in `scripts/` should
   change in step or deliberately diverge
 
