@@ -178,7 +178,11 @@ strategy instance:
 - Before the *from* match: run only setup-tagged tasks, `gather_facts`, loader
   tasks (`include_*`, `import_*`) and `meta`. Skip everything else.
 - When a task's `get_name()` (or its bare name) equals `FROM_TASK`, the range
-  starts. Matching follows `--start-at-task`, including `fnmatch`.
+  starts. Matching is **exact**, not `fnmatch` like `--start-at-task`: the
+  names always come from the outline, and a task called `Install [extras]`
+  must not turn into a glob.
+- A name that appears more than once (a role used in two plays): *from* is
+  its first occurrence, *until* is the first occurrence at or after *from*.
 - Inside the range: run everything.
 - After the `UNTIL_TASK` batch has run: let only `meta: flush_handlers`
   through, so handlers already notified still fire (a changed template still
@@ -190,19 +194,32 @@ Fail-safes, which answer the main anti-goal:
 - On load it prints `Playbook Runner: running from «X» until «Y»` through
   `display.banner`. If the run's output lacks that line, the plugin was
   bypassed. The extension cannot see the output, but you will.
-- At the end, a range edge that never matched turns into a **failed run**
-  with a clear message: *from-task never matched, nothing in the range ran*,
-  or *until-task never matched, the run went to the end*. A missed *from*
-  never touches a host, because until it matches only setup tasks run.
+- **Before the run**, `command.js` checks both names against a fresh outline
+  and refuses an unknown name or an *until* that comes before *from*. This
+  also catches a remembered last run whose task has since been renamed. It is
+  the guard that actually prevents the anti-goal.
+- **After the run**, a range edge that never matched still counts as a
+  **failed run** in the extension: the history entry, the status bar and an
+  error notification say *from-task never matched, nothing in the range ran*
+  or *until-task never matched, the run went to the end*. ansible-core takes
+  its exit code from the last play's result and gives a strategy plugin no
+  hook after the last play, so the plugin reports through a status file
+  instead: `PLAYBOOK_RUNNER_STATUS_FILE`, a JSON file
+  `{ fromMatched, untilMatched }` under the extension's global storage,
+  rewritten whenever either changes. The extension reads it when the task
+  ends. The ansible exit code itself is left alone. A missed *from* never
+  touches a host, because until it matches only setup tasks run.
 - If the strategy setting was ignored (a play-level `strategy:` that slipped
   past the scanner), the env vars are present but the plugin never ran.
   There's no way to catch that from inside Ansible, which is why
   `command.js` refuses the run up front.
-- Tests: a `python -m unittest` file next to the plugin, run from
-  `npm run check`. It is skipped with a notice when ansible-core is not
-  importable. It drives the plugin against a temp playbook on `localhost,`
-  with `connection: local` and `debug` tasks, covering from, until, only,
-  setup tags, handlers, multi-play and a non-matching name. It pins the
+- Tests: `test/range-plugin.test.js` under `node --test`, so it runs inside
+  `npm run check` and reaches the plugin through the real env from
+  `buildPlaybookEnv`. It runs `ansible-playbook` (the repo's `.venv`, else
+  `PATH`) against a temp playbook with inventory `localhost,`, `connection:
+  local` and only `debug` tasks, and is skipped when no ansible-playbook is
+  found. Cases: from, until, only, setup tags, handlers, multi-play, a
+  duplicated name and the status file for a non-matching name. It pins the
   behaviour to the installed ansible-core (2.22 today).
 
 ### 4. Run history — new `src/history.js` (no `vscode`)
@@ -210,12 +227,15 @@ Fail-safes, which answer the main anti-goal:
 - `workspaceState` key `playbookRunner.runHistory`: an array, newest first,
   capped at 200 entries, `{ folder, environment, playbook, label, options,
   startedAt, endedAt?, exitCode?, status }`. `status` is one of `running`,
-  `passed`, `failed` or `cancelled`. Rebuilt field by field on read, like
+  `passed`, `failed`, `cancelled` or `unknown`, plus an optional `message`
+  (the range-plugin verdict). Rebuilt field by field on read, like
   `parseLastRun`.
 - `extension.js` writes it from `tasks.onDidStartTaskProcess` and
   `onDidEndTaskProcess`, filtered to `definition.type === "playbook-runner"`.
   A missing exit code (Terminate Task) counts as `cancelled`. `running`
-  entries left over from a closed window become `cancelled` on activation.
+  entries left over from a closed window become `unknown` on activation, not
+  `cancelled`: a task terminal can outlive a window reload, so the run may
+  well have finished.
 - Helpers: `latestFor(env, playbook)` and `relativeTime(ms)` ("3 min ago"),
   tested.
 
