@@ -48,9 +48,9 @@ If a helper you are writing needs `vscode` only for a type, use a JSDoc import
   in `defaults.js`, resolved against the filesystem. Dropping in
   `inventories/lab/hosts.ini` must produce a third environment with no code
   change. A literal environment name in a new line of code is a bug.
-- **Arguments are argv arrays, never concatenated strings.** Tasks get
-  `vscode.ShellQuoting.Strong` via `runner.quoteArgs`; the vault terminal gets
-  `command.shellQuote`. A playbook called `it's a test.yml` must stay a
+- **Arguments are argv arrays, never concatenated strings.** The runner
+  terminal's line is built by `command.buildTerminalCommand`, the vault
+  terminal's by `command.shellQuote`; both quote every argument. A playbook called `it's a test.yml` must stay a
   filename.
 - **Anything read back from `workspaceState` is untrusted.** It is JSON that
   survived a restart and every field of it reaches a command line — rebuild it
@@ -65,12 +65,17 @@ If a helper you are writing needs `vscode` only for a type, use a JSDoc import
   `test/range-plugin.test.js` runs it with the real ansible-playbook on
   `localhost,` debug-only playbooks — the one place a test runs ansible, and
   the signal when an ansible-core upgrade breaks the plugin.
-- **Two execution paths, on purpose.** Playbooks run as a `vscode.Task`
-  (Terminate Task, Re-run Last Task, real tty for `--ask-vault-password` and
-  `become` prompts). Vaults run in a terminal of their own, because
-  `ansible-vault edit` spawns `$EDITOR` (nano, per `ansible.cfg`) and wants a
-  terminal it owns. Both use the workspace folder as cwd: `ansible.cfg` is only
-  read from the working directory and its `roles_path` is relative.
+- **Two execution paths, on purpose.** Playbooks run in a reused
+  `Playbook Runner` terminal through shell integration (real tty for
+  `--ask-vault-password` and `become`, exit code for the history). Vaults run
+  in a terminal of their own, because `ansible-vault edit` spawns `$EDITOR`
+  (nano, per `ansible.cfg`) and wants a terminal it owns. Both use the
+  workspace folder as cwd: `ansible.cfg` is only read from the working
+  directory and its `roles_path` is relative.
+- **Every terminal the extension opens is created `hideFromUser` and then
+  shown.** The Python Environments extension types an activate command into
+  any other new terminal, straight into a password prompt or nano. Not
+  `vscode.Task`: its terminals are only sometimes recognised in time.
 - **The argument vectors are asserted in `test/command.test.js`.** The shell
   scripts they were once derived from (`run-ansible-playbooks.sh`,
   `edit-ansible-vaults.sh`, `create-ansible-vaults.sh`) have been removed — the
