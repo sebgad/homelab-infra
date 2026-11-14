@@ -1,6 +1,6 @@
 ---
 name: vscode-extension
-description: Use for work inside scripts/vscode-extension — the Ansible Runner VS Code extension (Ansible sidebar). Changing extension.js or src/*.js, adding a setting, command, tree node, picker or run option, writing its node:test tests, or diagnosing why the sidebar shows the wrong thing. Examples - "add a --step option to the run options picker", "the tree doesn't refresh when I add a playbook", "make production runs ask twice", "cut a 0.4.0 of the extension".
+description: Use for work inside scripts/vscode-extension — the Playbook Runner VS Code extension (Ansible sidebar). Changing extension.js or src/*.js, adding a setting, command, tree node, picker or run option, writing its node:test tests, or diagnosing why the sidebar shows the wrong thing. Examples - "add a --step option to the run options picker", "the tree doesn't refresh when I add a playbook", "make production runs ask twice", "cut a 0.4.0 of the extension".
 tools: Read, Write, Edit, Glob, Grep, Bash
 model: inherit
 ---

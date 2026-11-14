@@ -139,7 +139,7 @@ and anything not covered there goes through `spotify_extra_env`.
 ansible-playbook -i inventories/production/hosts.ini playbooks/spotify/spotify.yml
 ```
 
-…or ▶ on the playbook row in the **Homelab** sidebar.
+…or ▶ on the playbook row in the **Playbook Runner** sidebar.
 
 Expect a reboot on the first run: `config.txt` is read by the firmware, so the
 DAC overlay only exists after one. That is handled (`spotify_allow_reboot`,
@@ -251,7 +251,7 @@ ansible-vault create inventories/production/group_vars/spotify/vault.yml
 spotify_mqtt_password: "..."
 ```
 
-In the **Homelab** sidebar the service's *Vault* row reads `＋ create` while no
+In the **Playbook Runner** sidebar the service's *Vault* row reads `＋ create` while no
 `vault.yml` exists. The playbook asserts the variable is set before it deploys
 anything, so a missing vault fails loudly rather than installing a service that
 cannot log in.

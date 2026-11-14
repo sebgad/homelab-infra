@@ -10,7 +10,7 @@ InfluxDB by the per-user Telegraf agents.
 - Settings: `telegraf_pod_network_*` in
   [roles/podman/telegraf/defaults/main.yml](../roles/podman/telegraf/defaults/main.yml)
 
-Run `monitoring` → `setup-telegraf.yml` from the **Homelab** sidebar
+Run `monitoring` → `setup-telegraf.yml` from the **Playbook Runner** sidebar
 (▶ on the playbook row).
 
 ## Why a separate collector

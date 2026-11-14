@@ -1,9 +1,9 @@
 ---
 name: vscode-extension-release
-description: Cutting a version of the Ansible Runner VS Code extension - bumping the version, writing the changelog, building the .vsix in scripts/vscode-extension/dist and installing it. Use for "release the extension", "bump the extension version", "build a vsix", "why is VS Code still on the old version".
+description: Cutting a version of the Playbook Runner VS Code extension - bumping the version, writing the changelog, building the .vsix in scripts/vscode-extension/dist and installing it. Use for "release the extension", "bump the extension version", "build a vsix", "why is VS Code still on the old version".
 ---
 
-# Releasing the Ansible Runner extension
+# Releasing the Playbook Runner extension
 
 There is no build step and no marketplace — a release is a version bump, a
 changelog entry and a `.vsix` the user installs locally. Everything happens in
@@ -20,13 +20,13 @@ changelog entry and a `.vsix` the user installs locally. Everything happens in
    voice of the existing ones — what changed and *why it mattered*, not a commit
    log. Group by area the way 0.3.0 does.
 4. **`README.md`**: the install line names the file by version —
-   `code --install-extension dist/ansible-runner-0.3.0.vsix`. Bump it, or it
+   `code --install-extension dist/playbook-runner-0.3.0.vsix`. Bump it, or it
    tells the user to install a file that no longer exists. Check the settings
    table and tree sketch still match while you are in there.
 5. **Build**:
    ```bash
    cd scripts/vscode-extension
-   npm run package      # -> dist/ansible-runner-<version>.vsix
+   npm run package      # -> dist/playbook-runner-<version>.vsix
    ```
    `dist/` and `*.vsix` are gitignored; the artefact is never committed.
 6. **Report**: the path of the `.vsix`, and the install command. Installing it
@@ -42,12 +42,13 @@ changelog entry and a `.vsix` the user installs locally. Everything happens in
   `eslint.config.js`, `tsconfig.json`, `.vscode/` and `node_modules/` stay out.
   A new development-only file at the top level needs a line there.
 - **The symlink install does not need a release.** If the user installed via
-  `~/.vscode/extensions/ansible-runner-<version>` → the repo, a `git pull` plus
+  `~/.vscode/extensions/playbook-runner-<version>` → the repo, a `git pull` plus
   *Developer: Reload Window* is the whole update, and the stale directory name
   is harmless. That is the usual reason "the new version isn't showing up" —
   check which install they have before rebuilding anything.
 - A `.vsix` install needs *Developer: Reload Window* too.
 - Removing or renaming a command id or setting is a breaking change for
-  keybindings and `settings.json`. Keep the old id registered as an alias, as
-  `homelabTasks.refresh` and `homelabTasks.productionPattern` are, and say so in
-  the changelog.
+  keybindings and `settings.json`. Keep the old id registered as an alias by
+  default, and say so in the changelog. The `homelab.*` → `playbookRunner.*`
+  rename was a deliberate exception (a clean break, workflow.md step 15) —
+  call it out under **Breaking** when that version is cut.

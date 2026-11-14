@@ -12,7 +12,7 @@ copy arrived, is [ZFS Backup Job Monitoring](zfs-backup-job-monitoring.md).
 - Settings: `monitoring_zfs_snapshot_*` in
   [inventories/production/group_vars/monitoring/env.yml](../inventories/production/group_vars/monitoring/env.yml)
 
-Run `monitoring` → `setup-zfs-snapshot-monitoring.yml` from the **Homelab** sidebar
+Run `monitoring` → `setup-zfs-snapshot-monitoring.yml` from the **Playbook Runner** sidebar
 (▶ on the playbook row).
 
 ## How it runs
@@ -248,7 +248,7 @@ Grafana container installs it through `GF_INSTALL_PLUGINS` in
 — it lands in the persisted `/var/lib/grafana` volume, so it is downloaded once rather
 than on every container start. Roll it out with:
 
-Run `monitoring` → `monitoring.yml` from the **Homelab** sidebar.
+Run `monitoring` → `monitoring.yml` from the **Playbook Runner** sidebar.
 
 Query — one column per path level. Six levels because zfs-autobackup replicates the
 source tree underneath its target, so `backup/zfs-autobackup/kubernetes/…` datasets are

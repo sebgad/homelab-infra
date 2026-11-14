@@ -49,7 +49,7 @@ one, then tell the user which you chose.
 
 - **Never write secret values into `env.yml`.** They belong in the vault. You cannot
   create or edit vaults non-interactively — tell the user to click the service's
-  `＋ Vault` row in the Ansible Runner sidebar (command palette: *Ansible Runner: Create Vault*) and
+  `＋ Vault` row in the Playbook Runner sidebar (command palette: *Playbook Runner: Create Vault*) and
   which keys to put in, then continue with the rest.
 - **Never run a playbook against production on your own initiative.** Write the files,
   then hand the user the exact command. If they ask you to deploy, staging first unless

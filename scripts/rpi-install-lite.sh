@@ -450,7 +450,7 @@ fi
 # /etc/sudoers.d/010_pi-nopasswd when it dropped the stock uid-1000 user in
 # bookworm - so both userconf and the fallback above rename a file that is not
 # there any more, and sudo ends up prompting. Ansible has no way to answer that
-# prompt from the Homelab sidebar, so create the drop-in outright.
+# prompt from the Playbook Runner sidebar, so create the drop-in outright.
 NOPASSWD_FILE="/etc/sudoers.d/010_${NEW_USER}-nopasswd"
 if [ ! -f "${NOPASSWD_FILE}" ]; then
   printf '%s ALL=(ALL) NOPASSWD:ALL\n' "${NEW_USER}" > "${NOPASSWD_FILE}"

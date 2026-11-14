@@ -16,7 +16,7 @@ ansible-playbook -i inventories/production/hosts.ini \
   --tags deploy-app,podman-kube-start --ask-vault-password
 ```
 
-(Or point at the equivalent row in the Ansible Runner VS Code extension, which is the
+(Or point at the equivalent row in the Playbook Runner VS Code extension, which is the
 usual way — see the README.)
 
 Say which tags are needed and why, and call out anything else in the working

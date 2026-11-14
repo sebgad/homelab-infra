@@ -131,9 +131,9 @@ Dataset rules:
 
 ## 5. Create the vault (only if the service has secrets)
 
-In the **Homelab** sidebar the service's *Vault* row reads `＋ create` while no
+In the **Playbook Runner** sidebar the service's *Vault* row reads `＋ create` while no
 `vault.yml` exists — click it to run `ansible-vault create` (command palette:
-*Homelab: Create Vault*).
+*Playbook Runner: Create Vault*).
 
 The row only appears once the `group_vars` directory exists, so step 4 must come first. Define a single
 dict inside the vault:
@@ -265,15 +265,15 @@ their asserts.
 
 ## 8. Deploy and verify
 
-Run the service's playbook against `production` from the **Homelab** sidebar — ▶ on the
+Run the service's playbook against `production` from the **Playbook Runner** sidebar — ▶ on the
 playbook row, which asks for confirmation because production rows are guarded
-(`homelab.confirmProduction`).
+(`playbookRunner.confirmProduction`).
 
 The vault password is asked for interactively unless a password file is configured via
-`homelab.vaultPasswordFiles` / `homelab.vaultPasswordFilePattern`; staging typically
+`playbookRunner.vaultPasswordFiles` / `playbookRunner.vaultPasswordFilePattern`; staging typically
 points at `~/.ansible-vault/staging.pass`.
 
-Iterate on a subset with ⚙ (*Homelab: Run Playbook with Options…*), which prompts for
+Iterate on a subset with ⚙ (*Playbook Runner: Run Playbook with Options…*), which prompts for
 tags, `--limit`, verbosity, `--check` and `--diff` — e.g. tags
 `deploy-app,podman-kube-start`.
 
