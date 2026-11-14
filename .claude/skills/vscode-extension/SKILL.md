@@ -1,6 +1,6 @@
 ---
 name: vscode-extension
-description: Working on the Playbook Runner VS Code extension in scripts/vscode-extension — the Ansible sidebar that discovers environments, playbooks and vaults from the filesystem. Use when changing extension.js or src/*.js, adding a setting, command, tree node or picker, writing its tests, or debugging why the sidebar shows the wrong thing. Examples - "add a --step option to the run picker", "the tree doesn't refresh when I add a playbook", "make the vault row show who last edited it".
+description: Working on the Playbook Runner VS Code extension in scripts/vscode-extension — the Ansible dashboard that discovers environments, playbooks and vaults from the filesystem. Use when changing extension.js, src/*.js or media/dashboard/, adding a setting, command, dashboard action or picker, writing its tests, or debugging why the dashboard shows the wrong thing. Examples - "add a --step option to the run picker", "the dashboard doesn't refresh when I add a playbook", "make the vault button show who last edited it".
 ---
 
 # The Playbook Runner VS Code extension
@@ -56,7 +56,7 @@ If a helper you are writing needs `vscode` only for a type, use a JSDoc import
   survived a restart and every field of it reaches a command line — rebuild it
   field by field (`sanitizeRunOptions`, `parseLastRun`), never spread it.
 - **Every playbook run goes through `startPlaybookRun`** in `extension.js` —
-  ▶, ⚙, a tag row, *Re-run Last* and the dashboard alike: task-range check,
+  the dashboard's ▶, tag ▷ and run bar, *Re-run Last* and the palette alike: task-range check,
   production confirmation, last run, history, then the task. The dashboard
   page decides nothing that reaches ansible; its messages are rebuilt by
   `src/model.js` and matched against what the model offered.
@@ -103,13 +103,9 @@ If a helper you are writing needs `vscode` only for a type, use a JSDoc import
 **Adding a command** — likewise:
 
 1. `contributes.commands` in `package.json` (`category: "Playbook Runner"`, a codicon).
-2. `contributes.menus`: `view/item/context` entries are gated on the node's
-   `contextValue` — `playbookRunner.playbook`, `playbookRunner.tag`,
-   `playbookRunner.env`, `playbookRunner.vault`, `playbookRunner.vaultMissing`,
-   `playbookRunner.environment`, `playbookRunner.service`,
-   `playbookRunner.section`, `playbookRunner.message`, `playbookRunner.folder`. Add
-   `commandPalette: { when: false }` for a command that only makes sense with a
-   node argument.
+2. Add `contributes.menus.commandPalette: { when: false }` for a command that
+   only makes sense with a node argument. There is no view, so there are no
+   `view/*` menus; the dashboard reaches commands through a message (below).
 3. `register(...)` in `activate()` in `extension.js`, inside the single
    `context.subscriptions.push(...)`.
 4. Commands take an optional node argument and fall back to the picker chain
@@ -119,13 +115,19 @@ If a helper you are writing needs `vscode` only for a type, use a JSDoc import
    The `homelab.*` → `playbookRunner.*` rename was a deliberate clean break
    (workflow.md step 15), so no alias exists to copy from.
 
-**Adding a tree node**: subclass `vscode.TreeItem` in `src/tree.js`, carry down
-from the parent whatever children need (`environment`, `folder`, `settings`,
-`isProduction`) so no node has to walk back up. Set `contextValue`, an
-`iconPath` (`PRODUCTION_COLOR` when the environment is production), and a
-`MarkdownString` tooltip. Rows that would lead nowhere are **not rendered** —
-there is no *Env* row without an `env.yml`. `TreeItem.description` is plain
-text; codicons only work in labels and tooltips.
+**Adding a dashboard action**:
+
+1. A message type in `parseWebviewMessage` (`src/model.js`), rebuilt field by
+   field, and a resolver that matches its names against the model by exact
+   string. Both get a test in `test/model.test.js`, including the messages it
+   must refuse.
+2. In `DashboardPanel.receive` (`src/dashboard.js`), build the command node
+   from discovery's objects (`discovered()`), never from the message, and call
+   the existing command through `DashboardDeps.actions`. One implementation per
+   action, shared with the palette.
+3. The button in `media/dashboard/main.js`. Use only `--vscode-*` colours;
+   anything that would lead nowhere is not rendered (no vault button without a
+   `group_vars` directory).
 
 **Adding a run option**: `RunOptions` typedef and `sanitizeRunOptions` in
 `command.js`, the flag in `buildPlaybookArgs`, an item in `pickRunOptions`
@@ -167,8 +169,8 @@ Typecheck runs with `strict` and `noUncheckedIndexedAccess`, so `array[0]` is
 ## What you cannot verify
 
 There is no headless way to run the extension host. After a UI-facing change,
-hand the user the F5 checklist rather than claiming it works: which tree rows
-should appear, which command to invoke, and — for anything touching the run
+hand the user the F5 checklist rather than claiming it works: what the
+dashboard should show, which command to invoke, and — for anything touching the run
 path — a dry run that does not touch a host, e.g. `⚙ → Check` on a playbook
 against `staging`.
 
@@ -177,7 +179,7 @@ print a vault.
 
 ## Keeping the docs true
 
-A behaviour change touches `README.md` (the tree sketch, the settings table) and
+A behaviour change touches `README.md` (the dashboard sketch, the settings table) and
 adds a `CHANGELOG.md` entry under the current version. A change to the
 *design* — a module boundary, an execution path, an accepted trade-off — belongs
 in `workflow.md`, whose numbered sequence is a record of what was done and why,

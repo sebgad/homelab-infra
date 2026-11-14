@@ -131,11 +131,11 @@ Dataset rules:
 
 ## 5. Create the vault (only if the service has secrets)
 
-In the **Playbook Runner** sidebar the service's *Vault* row reads `＋ create` while no
+In the **Playbook Runner** dashboard the service offers **Create vault** while no
 `vault.yml` exists — click it to run `ansible-vault create` (command palette:
 *Playbook Runner: Create Vault*).
 
-The row only appears once the `group_vars` directory exists, so step 4 must come first. Define a single
+The button only appears once the `group_vars` directory exists, so step 4 must come first. Define a single
 dict inside the vault:
 
 ```yaml
@@ -265,8 +265,8 @@ their asserts.
 
 ## 8. Deploy and verify
 
-Run the service's playbook against `production` from the **Playbook Runner** sidebar — ▶ on the
-playbook row, which asks for confirmation because production rows are guarded
+Run the service's playbook against `production` from the **Playbook Runner** dashboard — ▶ on the
+playbook card, which asks for confirmation because production runs are guarded
 (`playbookRunner.confirmProduction`).
 
 The vault password is asked for interactively unless a password file is configured via

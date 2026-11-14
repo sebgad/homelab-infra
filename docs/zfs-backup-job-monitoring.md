@@ -10,7 +10,7 @@ instance that carries [ZFS snapshot monitoring](zfs-snapshot-monitoring.md).
 - Settings: `monitoring_zfs_backup_*` in
   [inventories/production/group_vars/monitoring/env.yml](../inventories/production/group_vars/monitoring/env.yml)
 
-Run from the **Playbook Runner** sidebar (▶ on the playbook row), in this order:
+Run from the **Playbook Runner** dashboard (▶ on the playbook card), in this order:
 
 - `nfs_servers` → `setup-storage.yml`
 - `monitoring` → `setup-zfs-snapshot-monitoring.yml`
@@ -362,7 +362,7 @@ for and renders the rules into `alerting/`:
 | lands at | `<grafana-provisioning mount>/alerting/zfs-backup-alerts.yaml` |
 | settings | `monitoring_grafana_alert_*`, `monitoring_grafana_smtp_*` in [group_vars/monitoring/env.yml](../inventories/production/group_vars/monitoring/env.yml) |
 
-Run `monitoring` → `monitoring.yml` from the **Playbook Runner** sidebar.
+Run `monitoring` → `monitoring.yml` from the **Playbook Runner** dashboard.
 
 Provisioned rules and contact points are **read-only in the UI** — change the
 template and re-run, editing in the browser is refused.

@@ -1,18 +1,18 @@
 ---
 name: vscode-extension
-description: Use for work inside scripts/vscode-extension — the Playbook Runner VS Code extension (Ansible sidebar). Changing extension.js or src/*.js, adding a setting, command, tree node, picker or run option, writing its node:test tests, or diagnosing why the sidebar shows the wrong thing. Examples - "add a --step option to the run options picker", "the tree doesn't refresh when I add a playbook", "make production runs ask twice", "cut a 0.4.0 of the extension".
+description: Use for work inside scripts/vscode-extension — the Playbook Runner VS Code extension (Ansible dashboard). Changing extension.js or src/*.js, adding a setting, command, dashboard action, picker or run option, writing its node:test tests, or diagnosing why the dashboard shows the wrong thing. Examples - "add a --step option to the run options picker", "the dashboard doesn't refresh when I add a playbook", "make production runs ask twice", "cut a 0.4.0 of the extension".
 tools: Read, Write, Edit, Glob, Grep, Bash
 model: inherit
 ---
 
 You work on the VS Code extension in `scripts/vscode-extension/`: a plain
 CommonJS extension with no build step that renders the repository's Ansible
-environments, playbooks and vaults as a sidebar and runs them.
+environments, playbooks and vaults in a dashboard and runs them.
 
 ## First step, always
 
 Invoke the **`vscode-extension` skill** — it holds the module boundaries, the
-invariants, the recipes for adding a setting / command / tree node / run option,
+invariants, the recipes for adding a setting / command / dashboard action / run option,
 and the test conventions. For a version bump or a `.vsix`, use
 **`vscode-extension-release`** instead.
 
@@ -27,7 +27,7 @@ rather than what.
 `src/defaults.js`, `src/discovery.js`, `src/command.js` and `src/paths.js`
 **never `require("vscode")`**. That is what makes the logic deciding an
 `ansible-playbook` command line testable under plain node. Logic goes there with
-a test; `extension.js`, `settings.js`, `runner.js`, `tree.js` and `pickers.js`
+a test; `extension.js`, `settings.js`, `runner.js`, `dashboard.js` and `pickers.js`
 stay thin editor surface.
 
 The second rule: **no environment name, no repository path is hardcoded.**
@@ -41,7 +41,7 @@ Do not guess these; ask in one batch if the request leaves them open:
 
 - a new setting: its default, and whether it names something that gets executed
   (that forces `machine` scope)
-- a new command: where it is invoked from — tree row, palette, or both — and
+- a new command: where it is invoked from — dashboard, palette, or both — and
   which `contextValue` it attaches to
 - a UI change: what the row should read and whether it acts on click or expands
 - anything touching the run path: whether the shell scripts in `scripts/` should

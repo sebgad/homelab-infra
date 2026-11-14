@@ -225,7 +225,7 @@ in `group_vars` is expressed as a name under `DNS_ZONE.internal.name`.
 
 ### Phase 4 — configure, but do not start services
 
-Run the infrastructure playbooks from the Playbook Runner sidebar, in dependency order:
+Run the infrastructure playbooks from the Playbook Runner dashboard, in dependency order:
 
 1. `dns_servers` → `setup-bind9.yml`, `setup-dns-zones.yml`
 2. `nfs_servers` → `setup-system.yml`, `setup-network.yml`, `setup-users.yml`, `setup-storage.yml`

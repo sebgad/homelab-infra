@@ -15,14 +15,14 @@ changelog entry and a `.vsix` the user installs locally. Everything happens in
    version moves; a `.vsix` built over a failing check is worse than no `.vsix`.
 2. **Decide the version.** `package.json` `version` is the single source of
    truth — VS Code reads it, not the directory name. Patch for fixes, minor for
-   new tree rows, commands or settings. Ask the user if it is not obvious.
+   new dashboard actions, commands or settings. Ask the user if it is not obvious.
 3. **`CHANGELOG.md`**: a new `## <version>` section at the top, bullets in the
    voice of the existing ones — what changed and *why it mattered*, not a commit
    log. Group by area the way 0.3.0 does.
 4. **`README.md`**: the install line names the file by version —
    `code --install-extension dist/playbook-runner-0.3.0.vsix`. Bump it, or it
    tells the user to install a file that no longer exists. Check the settings
-   table and tree sketch still match while you are in there.
+   table and dashboard sketch still match while you are in there.
 5. **Build**:
    ```bash
    cd scripts/vscode-extension
