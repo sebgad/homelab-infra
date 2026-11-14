@@ -98,7 +98,11 @@ If a helper you are writing needs `vscode` only for a type, use a JSDoc import
 2. `package.json` → `contributes.configuration.properties`, with a
    `description` (or `markdownDescription`), and `"scope": "machine"` if it
    names something executable.
-3. The table in `README.md`.
+3. Its place in `SETTING_GROUPS` (`src/settingsEdit.js`), which orders the
+   dashboard's Settings tab — a test fails until every setting is in exactly
+   one group. A `"scope": "machine"` setting also goes into
+   `MACHINE_SETTINGS` there; another test keeps the two lists equal.
+4. The table in `README.md`.
 
 **Adding a command** — likewise:
 
