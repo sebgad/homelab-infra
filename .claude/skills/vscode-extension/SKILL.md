@@ -29,6 +29,7 @@ These modules **never `require("vscode")`**:
 | `src/history.js` | the run history: parsing, pass/fail, range verdicts |
 | `src/model.js` | the dashboard model and the checks on every webview message |
 | `src/scaffold.js` | the files *Create Service Skeleton* writes |
+| `src/environments.js` | creating, renaming and deleting an environment: the plans, the inventory group skeleton |
 
 That is what lets `node --test` cover everything that decides what ends up on an
 `ansible-playbook` command line. **Any logic that shapes a command line, a path
