@@ -9,7 +9,6 @@
 
 exclude_paths:
   - inventories/                 # git-ignored; holds ansible-vault ciphertext
-  - scripts/vscode-extension/    # a Node project, not Ansible
   - .mypy_cache/
   - .ruff_cache/
 

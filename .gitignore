@@ -28,7 +28,3 @@ __pycache__/
 # requirements.yml, ~28 MB of upstream code, so not vendored.
 .ansible/
 
-# VS Code extension build output
-scripts/vscode-extension/node_modules/
-scripts/vscode-extension/dist/
-*.vsix

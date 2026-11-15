@@ -8,7 +8,6 @@ extends: default
 
 ignore: |
   inventories/
-  scripts/vscode-extension/node_modules/
   .mypy_cache/
   .ruff_cache/
 
