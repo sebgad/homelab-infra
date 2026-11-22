@@ -32,6 +32,13 @@
     # offsite as well, measured from its newest snapshot.
     zfs_backup_offsite_destroy_missing: 30d
 
+    # Preflight before the offsite jobs: how often to check that the tunnel
+    # has a handshake and the offsite host answers SSH, and how long to wait
+    # between checks. Rides out a short blip; a host that is off for hours
+    # still fails, but within minutes and with the reason in the journal.
+    zfs_backup_offsite_preflight_attempts: 10
+    zfs_backup_offsite_preflight_interval: 60
+
   tasks:
     # ============================================================================
     # File Creation - Scripts
@@ -221,6 +228,11 @@
           OFFSITE_HOST={{ zfs_backup_offsite_host }}
           OFFSITE_TARGET={{ zfs_backup_offsite_target }}
           SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15)
+          PREFLIGHT_ATTEMPTS={{ zfs_backup_offsite_preflight_attempts }}
+          PREFLIGHT_INTERVAL={{ zfs_backup_offsite_preflight_interval }}
+          # Recorded as the exit code of jobs that never ran because the
+          # preflight gave up - distinct from anything zfs-autobackup returns.
+          OFFSITE_UNREACHABLE_RC=98
 
           cleanup() {
             ip route del "${OFFSITE_HOST}" dev wg0 2>/dev/null
@@ -248,6 +260,10 @@
               overall_rc=1
             fi
 
+            if [ "${result}" = failed ]; then
+              write_probe_status "${captured}" failed capture-failed
+            fi
+
             if [ "${result}" = ok ]; then
               # Snapshots arrive sorted by creation, so the last one seen for a
               # dataset is its newest. Datasets from the first file seed the
@@ -273,18 +289,84 @@
 
               chmod 0644 "${out}"
               mv -f "${out}" "${STATUS_DIR}/offsite-remote.tsv"
+              write_probe_status "${captured}" ok
             fi
 
+            rm -f "${datasets}" "${snapshots}" "${out}"
+          }
+
+          # write_probe_status <at> <ok|failed> [reason]
+          # reason is one of no-handshake, ssh-unreachable (preflight) or
+          # capture-failed (the capture at the end of the run).
+          write_probe_status() {
+            local at=$1 result=$2 reason=${3:-}
+            local tmp=${STATUS_DIR}/.offsite-probe.status.$$
+
             {
-              echo "at=${captured}"
+              echo "at=${at}"
               echo "host=${OFFSITE_HOST}"
               echo "target=${OFFSITE_TARGET}"
               echo "result=${result}"
-            } > "${STATUS_DIR}/.offsite-probe.status.$$"
-            chmod 0644 "${STATUS_DIR}/.offsite-probe.status.$$"
-            mv -f "${STATUS_DIR}/.offsite-probe.status.$$" "${STATUS_DIR}/offsite-probe.status"
+              [ -n "${reason}" ] && echo "reason=${reason}"
+            } > "${tmp}"
+            chmod 0644 "${tmp}"
+            mv -f "${tmp}" "${STATUS_DIR}/offsite-probe.status"
+          }
 
-            rm -f "${datasets}" "${snapshots}" "${out}"
+          # Seconds since the last WireGuard handshake with the offsite peer,
+          # or nothing if there has not been one since the tunnel came up.
+          handshake_age() {
+            local ts
+            ts=$(wg show wg0 latest-handshakes | awk -v peer="${WG_PEER}" '$1 == peer { print $2 }')
+            if [ -n "${ts}" ] && [ "${ts}" -gt 0 ]; then
+              echo $(( $(date +%s) - ts ))
+            fi
+          }
+
+          # Checks the offsite side in two steps, so a failure says which one
+          # broke: first a WireGuard handshake (is the remote router there at
+          # all), then SSH to the host behind it. Without this the first sign
+          # of trouble was zfs-autobackup's own ssh hanging for the full TCP
+          # connect timeout, twice, with only "exit code 255" to show for it.
+          # Sets PREFLIGHT_REASON when it gives up.
+          offsite_preflight() {
+            local attempt age reason=
+            PREFLIGHT_REASON=
+
+            for (( attempt = 1; attempt <= PREFLIGHT_ATTEMPTS; attempt++ )); do
+              # Any packet for the peer triggers a handshake; a TCP connect
+              # attempt is enough (ping is not installed on this host). Its
+              # result is ignored - the ssh below is the real test.
+              timeout 5 bash -c ": > /dev/tcp/${OFFSITE_HOST}/22" > /dev/null 2>&1
+
+              age=$(handshake_age)
+              # WireGuard drops a session 180s after its handshake, so an
+              # older one means the peer stopped answering.
+              if [ -z "${age}" ] || [ "${age}" -ge 180 ]; then
+                reason=no-handshake
+                # wg-quick resolved the endpoint once, at startup. Resolve it
+                # again in case the remote's dynamic address just changed.
+                if [ -n "${WG_ENDPOINT}" ]; then
+                  wg set wg0 peer "${WG_PEER}" endpoint "${WG_ENDPOINT}" \
+                    || echo "could not re-resolve ${WG_ENDPOINT}" >&2
+                fi
+              elif ssh "${SSH_OPTS[@]}" "root@${OFFSITE_HOST}" true; then
+                echo "offsite host ${OFFSITE_HOST} reachable on attempt ${attempt}:" \
+                  "handshake ${age}s ago, endpoint $(wg show wg0 endpoints | awk '{ print $2 }')"
+                return 0
+              else
+                reason=ssh-unreachable
+              fi
+
+              echo "offsite preflight ${attempt}/${PREFLIGHT_ATTEMPTS}: ${reason}" \
+                "(endpoint $(wg show wg0 endpoints | awk '{ print $2 }'))" >&2
+              if [ "${attempt}" -lt "${PREFLIGHT_ATTEMPTS}" ]; then
+                sleep "${PREFLIGHT_INTERVAL}"
+              fi
+            done
+
+            PREFLIGHT_REASON=${reason}
+            return 1
           }
 
           # No load_backup_key here on purpose: the send is raw, and a loaded
@@ -299,6 +381,27 @@
             exit 1
           fi
           ip route show "${OFFSITE_HOST}" | grep -q . || ip route add "${OFFSITE_HOST}" dev wg0
+
+          # The one peer of wg0 and its configured endpoint (a hostname, so the
+          # preflight can re-resolve it). Only these two lines are read from
+          # the config.
+          WG_PEER=$(wg show wg0 peers | head -n 1)
+          WG_ENDPOINT=$(awk -F' *= *' '$1 == "Endpoint" { print $2; exit }' /etc/wireguard/wg0.conf)
+
+          preflight_start=$(date +%s)
+          if ! offsite_preflight; then
+            preflight_end=$(date +%s)
+            echo "offsite host ${OFFSITE_HOST} unreachable (${PREFLIGHT_REASON})," \
+              "skipping the offsite jobs" >&2
+            # Mark both jobs failed rather than leaving yesterday's success in
+            # their status files to age quietly.
+            write_status offsite-backup-kubernetes-fast offsite "${OFFSITE_TARGET}/kubernetes-fast" \
+              "${preflight_start}" "${preflight_end}" "${OFFSITE_UNREACHABLE_RC}" failed
+            write_status offsite-backup-kubernetes offsite "${OFFSITE_TARGET}/kubernetes" \
+              "${preflight_start}" "${preflight_end}" "${OFFSITE_UNREACHABLE_RC}" failed
+            write_probe_status "${preflight_end}" failed "${PREFLIGHT_REASON}"
+            exit 1
+          fi
 
           # One job per source tree, because --snapshot-format takes a single
           # prefix and 'backup-kubernetes-fast-...' does not parse as
@@ -519,7 +622,7 @@
           Description=timer for ZFS-offsite-autobackup
 
           [Timer]
-          OnCalendar=*-*-* 18:00:00
+          OnCalendar=*-*-* 20:00:00
           Unit=zfs-offsite-autobackup.service
 
           [Install]

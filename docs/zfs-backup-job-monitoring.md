@@ -160,6 +160,33 @@ Note that these rows are invisible to the *offsite copy is stale* alert: with no
 snapshots there is no `latest_creation`, so the collector emits no `latest_age_seconds`
 for them. `snapshot_count` is the only field that catches this.
 
+### Offsite preflight
+
+Once the tunnel is up and before either offsite job runs, the script checks the far
+side in two steps, so a failure says which one broke:
+
+1. **WireGuard handshake** with the peer in the last 180s. If there isn't one, the remote
+   router isn't answering. Each failed check re-resolves the `Endpoint` hostname
+   (`wg set … endpoint`), because wg-quick resolved it only once, at startup.
+2. **`ssh root@<offsite-host> true`** with `ConnectTimeout=15`. If the handshake is
+   there but this fails, the router is up and the host behind it isn't.
+
+It checks `zfs_backup_offsite_preflight_attempts` times (default 10),
+`zfs_backup_offsite_preflight_interval` seconds apart (default 60). Each attempt logs
+`offsite preflight N/10: no-handshake|ssh-unreachable (endpoint <ip:port>)`. When the
+preflight gives up, the run is skipped: both offsite jobs get `result=failed` with
+`exit=98` (`OFFSITE_UNREACHABLE_RC`), and `offsite-probe.status` gets `result=failed`
+plus `reason=no-handshake` or `reason=ssh-unreachable`. The unit fails within about
+10 minutes instead of sitting through two 2-minute SSH connect timeouts inside
+zfs-autobackup.
+
+Before this, a whole run of these failures (2026-11-09 to 2026-11-20) showed up only as
+`returned exit code 255` and couldn't be traced to either side.
+
+```bash
+journalctl -u zfs-offsite-autobackup.service | grep -E 'preflight|reachable'
+```
+
 ### Offsite capture
 
 At the end of the offsite run, while the tunnel is still up, the script reads the
