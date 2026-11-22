@@ -1,0 +1,9 @@
+# Managed by Ansible - playbooks/podman_image_builder/podman-image-builder.yml
+#
+# Started by podman-images-poweroff.timer.
+[Unit]
+Description=Power the image builder off
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --no-block poweroff

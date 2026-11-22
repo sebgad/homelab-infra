@@ -1,0 +1,26 @@
+#!/bin/sh
+# Managed by Ansible - playbooks/podman_image_builder/podman-image-builder.yml
+#
+# Clones the repository on the first boot and resets it to the remote branch
+# on every later one, so the build always runs what is on GitHub. Local edits
+# on the VM do not survive a boot. If GitHub cannot be reached, the build runs
+# from the previous boot's checkout rather than not at all.
+set -eu
+
+repo_url="{{ podman_image_builder_repo_url }}"
+branch="{{ podman_image_builder_repo_branch }}"
+repo_dir="{{ podman_image_builder_repo_dir }}"
+
+if [ ! -d "$repo_dir/.git" ]; then
+    exec git clone --branch "$branch" "$repo_url" "$repo_dir"
+fi
+
+cd "$repo_dir"
+git remote set-url origin "$repo_url"
+if git fetch --prune origin "$branch"; then
+    git checkout --quiet --force -B "$branch" FETCH_HEAD
+    git clean --quiet -fd
+else
+    echo "Fetching $repo_url failed, building the previous checkout." >&2
+fi
+git log -1 --format="Building %h %cs %s"

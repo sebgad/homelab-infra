@@ -1,0 +1,25 @@
+# Managed by Ansible - playbooks/podman_image_builder/podman-image-builder.yml
+#
+# Started by podman-images-build.timer. A system unit with User= rather than
+# a user unit, so that it can wait for network-online.target. The environment
+# is what a login would set for rootless podman: the runtime directory and
+# D-Bus of the user's lingering systemd instance.
+#
+# A failed upgrade does not stop the build (Wants=); a failed sync does
+# (Requires=), since it only fails when there is no checkout at all.
+[Unit]
+Description=Build and push the images from {{ podman_image_builder_repo_url }}
+Wants=network-online.target podman-images-upgrade.service
+Requires=podman-images-sync.service user@{{ podman_image_builder_uid }}.service
+After=network-online.target podman-images-upgrade.service podman-images-sync.service user@{{ podman_image_builder_uid }}.service
+
+[Service]
+Type=oneshot
+User={{ podman_image_builder_user }}
+WorkingDirectory={{ podman_image_builder_repo_dir }}
+Environment=XDG_RUNTIME_DIR=/run/user/{{ podman_image_builder_uid }}
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ podman_image_builder_uid }}/bus
+Environment=REGISTRY_AUTH_FILE={{ podman_image_builder_home }}/.config/containers/auth.json
+ExecStart=/bin/bash {{ podman_image_builder_repo_dir }}/create-podman-images.sh
+# No timeout of its own: podman-images-poweroff.timer ends it.
+TimeoutStartSec=infinity

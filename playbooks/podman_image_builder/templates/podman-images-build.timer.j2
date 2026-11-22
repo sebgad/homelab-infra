@@ -1,0 +1,14 @@
+# Managed by Ansible - playbooks/podman_image_builder/podman-image-builder.yml
+#
+# A timer, rather than WantedBy=multi-user.target on the service: a oneshot
+# wanted by a target delays that target until the oneshot finishes, so boot
+# would count as unfinished for the whole build.
+[Unit]
+Description=Build the podman images shortly after boot
+
+[Timer]
+OnBootSec=1min
+Unit=podman-images-build.service
+
+[Install]
+WantedBy=timers.target

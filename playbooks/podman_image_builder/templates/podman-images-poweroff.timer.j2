@@ -1,0 +1,15 @@
+# Managed by Ansible - playbooks/podman_image_builder/podman-image-builder.yml
+#
+# Powers the VM off a fixed time after boot, whether the build is done or not.
+# To keep the VM up for maintenance:
+#   sudo systemctl stop podman-images-poweroff.timer
+[Unit]
+Description=Power the image builder off {{ podman_image_builder_runtime }} after boot
+
+[Timer]
+OnBootSec={{ podman_image_builder_runtime }}
+AccuracySec=1s
+Unit=podman-images-poweroff.service
+
+[Install]
+WantedBy=timers.target

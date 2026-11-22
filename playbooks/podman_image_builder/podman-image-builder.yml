@@ -1,0 +1,229 @@
+---
+# The podman image builder VM. It builds the sebgad/* images from
+# github.com/sebgad/podman-images (create-podman-images.sh) and pushes them to
+# Docker Hub. See docs/image-update-strategy.md for where they are used.
+#
+# The VM is not up all the time. The Proxmox host starts it every evening
+# (podman-image-builder.timer on pve, which is not managed by this repository
+# yet). Each boot then runs this sequence, all from system units in templates/:
+#
+#   podman-images-build.timer     1 min after boot starts podman-images-build,
+#                                 which pulls in, and runs after:
+#     podman-images-upgrade       apt-get update + unattended-upgrade
+#     podman-images-sync          clone the repository, or reset it to origin
+#   podman-images-build           create-podman-images.sh, rootless, as the
+#                                 builder user
+#   podman-images-poweroff.timer  powers the VM off podman_image_builder_runtime
+#                                 after boot, whether or not the build is done
+#
+# The upgrade runs as part of the boot sequence, not only from apt's own
+# timers. Those fire at 06:00 plus a random delay of up to an hour, so a VM that
+# is up for 40 minutes in the evening only gets them as a Persistent catch-up,
+# at a random point that may fall after the poweroff. Automatic reboots are off
+# for the same reason: a reboot would kill the build halfway, and the VM is
+# powered off every day anyway, so a new kernel is running by the next boot.
+#
+# The timers are enabled but not started. If you start a timer on a VM that
+# has been up longer than its OnBootSec, it fires at once: the poweroff timer
+# would shut the VM down in the middle of this play. They take effect at the
+# next boot.
+#
+# To keep the VM up for maintenance, stop the poweroff timer:
+#   sudo systemctl stop podman-images-poweroff.timer
+#
+# Tags: unattended-upgrades, packages, ufw, registry-auth, boot-units.
+
+- name: Configure the podman image builder
+  hosts: podman_image_builder_servers
+  become: yes
+  gather_facts: yes
+
+  vars:
+    podman_image_builder_uid: "{{ ansible_facts.getent_passwd[podman_image_builder_user][1] }}"
+    podman_image_builder_home: "{{ ansible_facts.getent_passwd[podman_image_builder_user][4] }}"
+    podman_image_builder_repo_dir: "{{ podman_image_builder_home }}/podman-images"
+    podman_image_builder_units:
+      - podman-images-upgrade.service
+      - podman-images-sync.service
+      - podman-images-build.service
+      - podman-images-build.timer
+      - podman-images-poweroff.service
+      - podman-images-poweroff.timer
+
+  pre_tasks:
+    - name: Check the builder configuration is complete
+      ansible.builtin.assert:
+        that:
+          - podman_image_builder_user is defined
+          - podman_image_builder_repo_url is defined
+          - podman_image_builder_repo_branch is defined
+          - podman_image_builder_runtime is defined
+          - podman_image_builder_registry is defined
+          - podman_image_builder_registry_user is defined
+          - podman_image_builder_registry_token | default('') | length > 0
+        fail_msg: >-
+          Missing configuration. The plain settings are in
+          group_vars/podman_image_builder_servers/env.yml, and
+          podman_image_builder_registry_token (a Docker Hub access token with
+          Read & Write scope) goes in vault.yml next to it.
+        quiet: true
+      tags: ['always']
+
+    # Every unit and the auth file need the user's UID and home directory.
+    - name: Look up the builder user
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ podman_image_builder_user }}"
+      tags: ['always']
+
+  roles:
+    - role: unattended-upgrades
+      vars:
+        unattended_upgrades_automatic_reboot: false
+
+  tasks:
+    # ==========================================================================
+    # Packages
+    # ==========================================================================
+    # uidmap and passt are what rootless podman runs on (newuidmap, pasta);
+    # they are listed so a slimmer image cannot leave them out.
+    - name: Install podman, git and the guest agent
+      ansible.builtin.apt:
+        name:
+          - podman
+          - uidmap
+          - passt
+          - git
+          - qemu-guest-agent
+        state: present
+        update_cache: yes
+        cache_valid_time: 3600
+      tags: ['packages']
+
+    - name: Ensure qemu-guest-agent is running
+      ansible.builtin.systemd:
+        name: qemu-guest-agent
+        state: started
+        enabled: yes
+      tags: ['packages']
+
+    # ==========================================================================
+    # Firewall
+    # ==========================================================================
+    # The builder serves nothing, so the only way in is SSH from the admin
+    # hosts, as on the podman server. ADMIN_HOSTS has to contain the control
+    # node; otherwise enabling ufw cuts off this run. The SSH rule goes in
+    # before ufw is enabled for the same reason.
+    #
+    # Outgoing traffic stays open: the boot sequence needs GitHub, Docker Hub,
+    # the Ubuntu mirrors and DNS, all of them behind CDN addresses that change.
+    # Routed traffic keeps ufw's default of deny. Rootless podman uses pasta,
+    # which does not forward through the host.
+    - name: Install ufw
+      ansible.builtin.apt:
+        name: ufw
+        state: present
+      tags: ['ufw']
+
+    - name: Set UFW default incoming policy to deny
+      community.general.ufw:
+        direction: incoming
+        policy: deny
+      tags: ['ufw']
+
+    - name: Set UFW default outgoing policy to allow
+      community.general.ufw:
+        direction: outgoing
+        policy: allow
+      tags: ['ufw']
+
+    - name: Allow SSH from the admin hosts
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ item }}"
+        to_port: "22"
+        proto: tcp
+      loop: "{{ ADMIN_HOSTS }}"
+      tags: ['ufw']
+
+    - name: Enable UFW
+      community.general.ufw:
+        state: enabled
+      tags: ['ufw']
+
+    # ==========================================================================
+    # Registry credentials
+    # ==========================================================================
+    # Not podman's default auth file: that one is in $XDG_RUNTIME_DIR, a tmpfs,
+    # so a `podman login` is lost at every poweroff. podman-images-build points
+    # REGISTRY_AUTH_FILE here instead.
+    - name: Create the builder's containers config directory
+      ansible.builtin.file:
+        path: "{{ podman_image_builder_home }}/.config/containers"
+        state: directory
+        owner: "{{ podman_image_builder_user }}"
+        group: "{{ podman_image_builder_user }}"
+        mode: '0700'
+      tags: ['registry-auth']
+
+    - name: Write the registry credentials
+      ansible.builtin.copy:
+        content: >-
+          {{ {'auths': {podman_image_builder_registry: {'auth':
+          (podman_image_builder_registry_user ~ ':' ~ podman_image_builder_registry_token) | b64encode}}}
+          | to_nice_json }}
+        dest: "{{ podman_image_builder_home }}/.config/containers/auth.json"
+        owner: "{{ podman_image_builder_user }}"
+        group: "{{ podman_image_builder_user }}"
+        mode: '0600'
+      no_log: true
+      tags: ['registry-auth']
+
+    # ==========================================================================
+    # Boot sequence
+    # ==========================================================================
+    # Lingering starts the user's systemd instance at boot, without a login.
+    # Rootless podman needs it for /run/user/<uid> and the user's D-Bus, which
+    # it uses as its cgroup manager.
+    - name: Enable lingering for the builder user
+      ansible.builtin.command: loginctl enable-linger {{ podman_image_builder_user }}
+      args:
+        creates: /var/lib/systemd/linger/{{ podman_image_builder_user }}
+      tags: ['boot-units']
+
+    - name: Install the repository sync script
+      ansible.builtin.template:
+        src: podman-images-sync.sh.j2
+        dest: /usr/local/bin/podman-images-sync
+        owner: root
+        group: root
+        mode: '0755'
+      tags: ['boot-units']
+
+    - name: Install the boot units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: /etc/systemd/system/{{ item }}
+        owner: root
+        group: root
+        mode: '0644'
+      loop: "{{ podman_image_builder_units }}"
+      register: builder_units
+      tags: ['boot-units']
+
+    # Inline, not a handler: enabling below needs the new units loaded.
+    - name: Reload systemd  # noqa: no-handler
+      ansible.builtin.systemd:
+        daemon_reload: yes
+      when: builder_units is changed
+      tags: ['boot-units']
+
+    # Enabled only, see the top of this file for why they are not started.
+    - name: Enable the build and poweroff timers for the next boot
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: yes
+      loop:
+        - podman-images-build.timer
+        - podman-images-poweroff.timer
+      tags: ['boot-units']

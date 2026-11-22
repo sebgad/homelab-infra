@@ -1,0 +1,12 @@
+# Managed by Ansible - playbooks/podman_image_builder/podman-image-builder.yml
+#
+# Pulled in by podman-images-build.service.
+[Unit]
+Description=Clone or update {{ podman_image_builder_repo_url }}
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User={{ podman_image_builder_user }}
+ExecStart=/usr/local/bin/podman-images-sync

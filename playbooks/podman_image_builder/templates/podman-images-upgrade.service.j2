@@ -1,0 +1,16 @@
+# Managed by Ansible - playbooks/podman_image_builder/podman-image-builder.yml
+#
+# Pulled in by podman-images-build.service. Updates are installed before the
+# build, so a podman update cannot replace the binary while the build runs.
+# No timeout: podman-images-poweroff.timer bounds the whole boot, and killing
+# dpkg halfway would be worse than a late build.
+[Unit]
+Description=Install pending updates before the image build
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/apt-get -o DPkg::Lock::Timeout=600 -q update
+ExecStart=/usr/bin/unattended-upgrade
+TimeoutStartSec=infinity
