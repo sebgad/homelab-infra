@@ -1,0 +1,17 @@
+# Managed by Ansible - playbooks/podman_image_builder/podman-image-builder.yml
+#
+# Pulled in by podman-images-build.service (Wants=) and ordered after it, so
+# it runs once the build has finished, whether the build succeeded or not.
+# Sends the run's results to InfluxDB, see files/podman-images-report.py.
+# The InfluxDB settings and write token are in the EnvironmentFile, which
+# only root can read.
+[Unit]
+Description=Send the image build and scan results to InfluxDB
+Wants=network-online.target
+After=network-online.target podman-images-build.service
+
+[Service]
+Type=oneshot
+User={{ podman_image_builder_user }}
+EnvironmentFile=/etc/podman-images-report.env
+ExecStart=/usr/bin/python3 -I /usr/local/bin/podman-images-report --run-dir {{ podman_image_builder_reports_dir }}/latest

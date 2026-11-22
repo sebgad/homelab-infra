@@ -1,0 +1,17 @@
+#!/bin/sh
+# Managed by Ansible - playbooks/podman_image_builder/podman-image-builder.yml
+#
+# Runs create-podman-images.sh with a report directory of its own for this
+# run: REPORT_DIR=<reports>/<timestamp>, with <reports>/latest pointing at it
+# for podman-images-report.service. Run directories older than
+# podman_image_builder_reports_keep_days are deleted first.
+set -eu
+
+reports_dir="{{ podman_image_builder_reports_dir }}"
+run_dir="$reports_dir/$(date +%Y-%m-%dT%H%M%S)"
+
+mkdir -p "$run_dir"
+ln -sfn "$run_dir" "$reports_dir/latest"
+find "$reports_dir" -mindepth 1 -maxdepth 1 -type d -mtime +{{ podman_image_builder_reports_keep_days }} -exec rm -rf {} +
+
+REPORT_DIR="$run_dir" exec /bin/bash "{{ podman_image_builder_repo_dir }}/create-podman-images.sh"

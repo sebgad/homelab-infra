@@ -7,9 +7,11 @@
 #
 # A failed upgrade does not stop the build (Wants=); a failed sync does
 # (Requires=), since it only fails when there is no checkout at all.
+# podman-images-report.service is pulled in here and runs after the build,
+# whatever its result.
 [Unit]
 Description=Build and push the images from {{ podman_image_builder_repo_url }}
-Wants=network-online.target podman-images-upgrade.service
+Wants=network-online.target podman-images-upgrade.service podman-images-report.service
 Requires=podman-images-sync.service user@{{ podman_image_builder_uid }}.service
 After=network-online.target podman-images-upgrade.service podman-images-sync.service user@{{ podman_image_builder_uid }}.service
 
@@ -20,6 +22,6 @@ WorkingDirectory={{ podman_image_builder_repo_dir }}
 Environment=XDG_RUNTIME_DIR=/run/user/{{ podman_image_builder_uid }}
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ podman_image_builder_uid }}/bus
 Environment=REGISTRY_AUTH_FILE={{ podman_image_builder_home }}/.config/containers/auth.json
-ExecStart=/bin/bash {{ podman_image_builder_repo_dir }}/create-podman-images.sh
+ExecStart=/usr/local/bin/podman-images-build
 # No timeout of its own: podman-images-poweroff.timer ends it.
 TimeoutStartSec=infinity

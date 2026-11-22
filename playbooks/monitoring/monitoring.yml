@@ -98,6 +98,7 @@
       loop:
         - zfs-backup-alerts
         - service-alerts
+        - image-build-alerts
       tags: ['copy-config-to-nfs', 'grafana-provisioning']
 
     # Dashboards kept in the repo. The provider is read only at Grafana's
@@ -124,6 +125,7 @@
         mode: '0640'
       loop:
         - container-image-updates
+        - podman-image-builds
       tags: ['copy-config-to-nfs', 'grafana-provisioning']
 
 - name: Configure nginx for the monitoring stack

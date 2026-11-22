@@ -145,6 +145,7 @@ it is stored only inside the homelab it describes — is
 | [vaultwarden-postgres-migration.md](docs/vaultwarden-postgres-migration.md) | moving the Vaultwarden database from MariaDB to PostgreSQL |
 | [paperless-postgres-18-upgrade.md](docs/paperless-postgres-18-upgrade.md) | upgrading a Postgres major version, and the PGDATA move in the 18 image |
 | [image-update-strategy.md](docs/image-update-strategy.md) | how images are pinned, and how updates are decided and applied |
+| [podman-image-builder.md](docs/podman-image-builder.md) | the VM that rebuilds the `sebgad/*` images daily, scans them with trivy and reports to Grafana |
 
 ## Requirements
 

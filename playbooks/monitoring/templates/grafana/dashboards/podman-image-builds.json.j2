@@ -1,0 +1,176 @@
+{
+  "uid": "podman-image-builds",
+  "title": "Image builds and scans",
+  "description": "The sebgad/* images built on the podman-image-builder VM: the result of each step of the last run, and trivy's findings for the published image. Managed by Ansible - playbooks/monitoring/templates/grafana/dashboards/. See docs/podman-image-builder.md.",
+  "tags": ["podman", "images", "trivy"],
+  "editable": true,
+  "schemaVersion": 39,
+  "refresh": "1h",
+  "time": { "from": "now-30d", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Last run per image",
+      "description": "One row per image from its newest point in the last 30 days. The builder runs once a day; a last run older than two days means it has stopped running. Severity counts are empty when the scan did not run or its report was unreadable. The full report is on the VM: ~/trivy-reports/<run>/<image>.trivy.json.",
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 0 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "// Integer and string fields come from two queries, joined on image below:\n// Flux cannot put both types in one _value column before the pivot.\nfrom(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"podman_image_build\")\n  |> filter(fn: (r) => contains(value: r._field, set: [\"ok\", \"scan_ok\", \"critical\", \"high\", \"medium\", \"low\", \"critical_fixable\", \"high_fixable\", \"secrets\"]))\n  |> group(columns: [\"image\"])\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> sort(columns: [\"_time\"])\n  |> tail(n: 1)\n  |> group()"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "from(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"podman_image_build\")\n  |> filter(fn: (r) => contains(value: r._field, set: [\"build\", \"push\", \"check\", \"fixable_ids\", \"digest\"]))\n  |> group(columns: [\"image\"])\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> sort(columns: [\"_time\"])\n  |> tail(n: 1)\n  |> group()\n  |> drop(columns: [\"_time\"])"
+        }
+      ],
+      "transformations": [
+        { "id": "joinByField", "options": { "byField": "image", "mode": "outer" } },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "image": 0, "_time": 1, "ok": 2, "build": 3, "push": 4, "check": 5, "scan_ok": 6,
+              "critical_fixable": 7, "high_fixable": 8, "critical": 9, "high": 10, "medium": 11, "low": 12,
+              "secrets": 13, "fixable_ids": 14, "digest": 15
+            },
+            "renameByName": {
+              "_time": "last run",
+              "scan_ok": "scan",
+              "critical_fixable": "critical fixable",
+              "high_fixable": "high fixable",
+              "fixable_ids": "fixable critical/high"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "align": "auto", "cellOptions": { "type": "auto" }, "filterable": true }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "last run" },
+            "properties": [ { "id": "unit", "value": "dateTimeFromNow" } ]
+          },
+          {
+            "matcher": { "id": "byRegexp", "options": "^(ok|scan)$" },
+            "properties": [
+              { "id": "custom.cellOptions", "value": { "type": "color-background", "mode": "basic" } },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": { "index": 0, "text": "ok", "color": "green" },
+                      "0": { "index": 1, "text": "failed", "color": "red" }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byRegexp", "options": "^(build|push|check)$" },
+            "properties": [
+              { "id": "custom.cellOptions", "value": { "type": "color-background", "mode": "basic" } },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ok": { "index": 0, "text": "ok", "color": "green" },
+                      "failed": { "index": 1, "text": "failed", "color": "red" },
+                      "skipped": { "index": 2, "text": "skipped", "color": "text" }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byRegexp", "options": "^(critical fixable|high fixable|secrets)$" },
+            "properties": [
+              { "id": "custom.cellOptions", "value": { "type": "color-background", "mode": "basic" } },
+              {
+                "id": "thresholds",
+                "value": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] }
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "digest" },
+            "properties": [ { "id": "custom.width", "value": 200 } ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": { "show": false },
+        "sortBy": [ { "displayName": "image", "desc": false } ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Fixable CRITICAL + HIGH",
+      "description": "Findings with a fixed version available, per image and run. Above zero means a rebuild on a newer base, or a newer package in the Dockerfile, would remove them.",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 9 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "from(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"podman_image_build\" and (r._field == \"critical_fixable\" or r._field == \"high_fixable\"))\n  |> group(columns: [\"image\", \"_time\"])\n  |> sum()\n  |> group(columns: [\"image\"])\n  |> sort(columns: [\"_time\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__field.labels.image}",
+          "min": 0,
+          "decimals": 0,
+          "custom": { "drawStyle": "line", "lineWidth": 1, "showPoints": "always", "pointSize": 5, "spanNulls": true }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "All CRITICAL + HIGH",
+      "description": "Every CRITICAL and HIGH finding per image and run, fixable or not. The gap to the fixable panel is what is waiting on upstream.",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 9 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "from(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"podman_image_build\" and (r._field == \"critical\" or r._field == \"high\"))\n  |> group(columns: [\"image\", \"_time\"])\n  |> sum()\n  |> group(columns: [\"image\"])\n  |> sort(columns: [\"_time\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__field.labels.image}",
+          "min": 0,
+          "decimals": 0,
+          "custom": { "drawStyle": "line", "lineWidth": 1, "showPoints": "always", "pointSize": 5, "spanNulls": true }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    }
+  ]
+}

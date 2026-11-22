@@ -1,0 +1,165 @@
+# Grafana alert provisioning - managed by Ansible
+# (playbooks/monitoring/monitoring.yml). Read-only in the Grafana UI: change
+# this template and re-run the playbook, editing in the browser is not
+# possible for provisioned objects.
+#
+# The sebgad/* image builds on the podman-image-builder VM. The signal is the
+# measurement podman_image_build, one point per image and run, sent by
+# podman-images-report on the VM. Documented in docs/podman-image-builder.md.
+#
+# The VM runs once a day, so the lookback is
+# monitoring_grafana_image_build_max_age_hours (default 50): one missed run
+# is tolerated, the second one alerts.
+{% set image_build_max_age_hours = monitoring_grafana_image_build_max_age_hours | default(50) | int %}
+---
+apiVersion: 1
+
+# ── Contact point ────────────────────────────────────────────────────────────
+# Same address as the other alerts, but a contact point of its own so it can
+# be redirected without touching them.
+contactPoints:
+  - orgId: 1
+    name: image-build-email
+    receivers:
+      - uid: image-build-email
+        type: email
+        settings:
+          addresses: "{{ monitoring_grafana_alert_email }}"
+          singleEmail: true
+
+# ── Rules ────────────────────────────────────────────────────────────────────
+groups:
+  - orgId: 1
+    name: image-builds
+    folder: Images
+    interval: {{ monitoring_grafana_alert_interval }}
+    rules:
+      # One alert instance per image. `ok` is 0 when a step failed (build,
+      # push or check) or the scan report was unreadable.
+      #
+      # No data alerts too: no point from any image in the lookback means the
+      # builder has stopped running altogether - the Proxmox timer, a boot
+      # that never reached the build, or the report that could not be sent.
+      - uid: image-build-not-ok
+        title: Image build did not succeed
+        condition: C
+        for: {{ monitoring_grafana_alert_pending_period }}
+        noDataState: Alerting
+        execErrState: Alerting
+        isPaused: false
+        labels:
+          severity: critical
+          component: image-builder
+        annotations:
+          summary: "Image build of {% raw %}{{ $labels.image }}{% endraw %} did not succeed, or no build has reported for {{ image_build_max_age_hours }}h"
+          description: >-
+            The last run of {% raw %}{{ $labels.image }}{% endraw %} on the podman-image-builder VM
+            has a failed step (see the "Image builds and scans" dashboard), or
+            no image has reported for {{ image_build_max_age_hours }} hours. Start the VM,
+            stop podman-images-poweroff.timer, then:
+            journalctl -u podman-images-build.service -u podman-images-report.service
+            and ~/trivy-reports/latest/{% raw %}{{ $labels.image }}{% endraw %}.status.
+        notification_settings:
+          receiver: image-build-email
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: {{ image_build_max_age_hours * 3600 }}
+              to: 0
+            datasourceUid: {{ monitoring_grafana_influxdb_datasource_uid }}
+            model:
+              refId: A
+              query: |
+                from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+                  |> range(start: -{{ image_build_max_age_hours }}h)
+                  |> filter(fn: (r) => r._measurement == "podman_image_build" and r._field == "ok")
+                  |> group(columns: ["image"])
+                  |> last()
+                  |> keep(columns: ["_time", "_value", "image"])
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+              settings:
+                mode: dropNN
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1
+
+      # Fixable CRITICAL and HIGH findings in the published image: the ones a
+      # rebuild can do something about. Findings without a fixed version are
+      # on the dashboard but do not alert - there is nothing to do but wait.
+      #
+      # No data is OK here: a builder that stopped reporting is the rule above.
+      - uid: image-fixable-vulnerabilities
+        title: Image has fixable CRITICAL/HIGH vulnerabilities
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Alerting
+        isPaused: false
+        labels:
+          severity: warning
+          component: image-builder
+        annotations:
+          summary: "{% raw %}{{ $labels.image }}{% endraw %} has {% raw %}{{ $values.B }}{% endraw %} fixable CRITICAL/HIGH vulnerabilities"
+          description: >-
+            trivy found CRITICAL or HIGH vulnerabilities with a fixed version in the
+            published {% raw %}{{ $labels.image }}{% endraw %}. The IDs are on the "Image builds and
+            scans" dashboard, the full report on the VM in
+            ~/trivy-reports/latest/{% raw %}{{ $labels.image }}{% endraw %}.trivy.json. Usually the
+            next daily rebuild picks the fixes up; if it does not, the base image or
+            the Dockerfile needs a newer package.
+        notification_settings:
+          receiver: image-build-email
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: {{ image_build_max_age_hours * 3600 }}
+              to: 0
+            datasourceUid: {{ monitoring_grafana_influxdb_datasource_uid }}
+            model:
+              refId: A
+              # Per image, the two fields of its newest point added up. sum()
+              # drops _time, which the reduce below needs, so it is put back.
+              query: |
+                from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+                  |> range(start: -{{ image_build_max_age_hours }}h)
+                  |> filter(fn: (r) => r._measurement == "podman_image_build" and (r._field == "critical_fixable" or r._field == "high_fixable"))
+                  |> group(columns: ["image", "_field"])
+                  |> last()
+                  |> group(columns: ["image"])
+                  |> sum()
+                  |> map(fn: (r) => ({r with _time: now()}))
+                  |> keep(columns: ["_time", "_value", "image"])
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+              settings:
+                mode: dropNN
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0

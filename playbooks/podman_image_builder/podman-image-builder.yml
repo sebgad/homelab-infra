@@ -12,9 +12,15 @@
 #     podman-images-upgrade       apt-get update + unattended-upgrade
 #     podman-images-sync          clone the repository, or reset it to origin
 #   podman-images-build           create-podman-images.sh, rootless, as the
-#                                 builder user
+#                                 builder user, with a report directory per run
+#     podman-images-report        after the build, whatever its result: sends
+#                                 the build steps and trivy counts to InfluxDB
 #   podman-images-poweroff.timer  powers the VM off podman_image_builder_runtime
 #                                 after boot, whether or not the build is done
+#
+# The full trivy reports stay on the VM, in podman_image_builder_reports_dir,
+# for podman_image_builder_reports_keep_days. The summary is on the Grafana
+# dashboard "Image builds and scans", see docs/podman-image-builder.md.
 #
 # The upgrade runs as part of the boot sequence, not only from apt's own
 # timers. Those fire at 06:00 plus a random delay of up to an hour, so a VM that
@@ -31,7 +37,8 @@
 # To keep the VM up for maintenance, stop the poweroff timer:
 #   sudo systemctl stop podman-images-poweroff.timer
 #
-# Tags: unattended-upgrades, packages, ufw, registry-auth, boot-units.
+# Tags: unattended-upgrades, packages, ufw, registry-auth, scan-report,
+# boot-units.
 
 - name: Configure the podman image builder
   hosts: podman_image_builder_servers
@@ -42,11 +49,13 @@
     podman_image_builder_uid: "{{ ansible_facts.getent_passwd[podman_image_builder_user][1] }}"
     podman_image_builder_home: "{{ ansible_facts.getent_passwd[podman_image_builder_user][4] }}"
     podman_image_builder_repo_dir: "{{ podman_image_builder_home }}/podman-images"
+    podman_image_builder_reports_dir: "{{ podman_image_builder_home }}/trivy-reports"
     podman_image_builder_units:
       - podman-images-upgrade.service
       - podman-images-sync.service
       - podman-images-build.service
       - podman-images-build.timer
+      - podman-images-report.service
       - podman-images-poweroff.service
       - podman-images-poweroff.timer
 
@@ -60,12 +69,18 @@
           - podman_image_builder_runtime is defined
           - podman_image_builder_registry is defined
           - podman_image_builder_registry_user is defined
+          - podman_image_builder_reports_keep_days is defined
+          - podman_image_builder_influxdb_url is defined
+          - podman_image_builder_influxdb_org is defined
+          - podman_image_builder_influxdb_bucket is defined
           - podman_image_builder_registry_token | default('') | length > 0
+          - podman_image_builder_influxdb_token | default('') | length > 0
         fail_msg: >-
           Missing configuration. The plain settings are in
-          group_vars/podman_image_builder_servers/env.yml, and
-          podman_image_builder_registry_token (a Docker Hub access token with
-          Read & Write scope) goes in vault.yml next to it.
+          group_vars/podman_image_builder_servers/env.yml. vault.yml next to
+          it holds podman_image_builder_registry_token (a Docker Hub access
+          token with Read & Write scope) and podman_image_builder_influxdb_token
+          (an InfluxDB token that can only write to the monitoring bucket).
         quiet: true
       tags: ['always']
 
@@ -180,6 +195,35 @@
       tags: ['registry-auth']
 
     # ==========================================================================
+    # Scan report
+    # ==========================================================================
+    # Root-only: systemd reads it before podman-images-report drops to the
+    # builder user, so the write token is never in a file that user owns.
+    - name: Write the InfluxDB settings for the scan report
+      ansible.builtin.copy:
+        content: |
+          # Managed by Ansible - playbooks/podman_image_builder/podman-image-builder.yml
+          INFLUXDB_URL={{ podman_image_builder_influxdb_url }}
+          INFLUXDB_ORG={{ podman_image_builder_influxdb_org }}
+          INFLUXDB_BUCKET={{ podman_image_builder_influxdb_bucket }}
+          INFLUXDB_TOKEN={{ podman_image_builder_influxdb_token }}
+        dest: /etc/podman-images-report.env
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+      tags: ['scan-report']
+
+    - name: Install the scan report collector
+      ansible.builtin.copy:
+        src: podman-images-report.py
+        dest: /usr/local/bin/podman-images-report
+        owner: root
+        group: root
+        mode: '0755'
+      tags: ['scan-report']
+
+    # ==========================================================================
     # Boot sequence
     # ==========================================================================
     # Lingering starts the user's systemd instance at boot, without a login.
@@ -191,13 +235,16 @@
         creates: /var/lib/systemd/linger/{{ podman_image_builder_user }}
       tags: ['boot-units']
 
-    - name: Install the repository sync script
+    - name: Install the repository sync and build scripts
       ansible.builtin.template:
-        src: podman-images-sync.sh.j2
-        dest: /usr/local/bin/podman-images-sync
+        src: "{{ item }}.sh.j2"
+        dest: /usr/local/bin/{{ item }}
         owner: root
         group: root
         mode: '0755'
+      loop:
+        - podman-images-sync
+        - podman-images-build
       tags: ['boot-units']
 
     - name: Install the boot units
