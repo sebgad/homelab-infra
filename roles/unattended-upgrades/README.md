@@ -4,14 +4,25 @@ This role configures automatic security updates on Ubuntu/Debian systems using t
 
 ## Variables
 
-None required. All defaults are provided.
+None required. The defaults in `defaults/main.yml` are the policy the Ubuntu
+guests use:
+
+- Security and regular updates (never `-proposed`)
+- Automatic reboots when needed
+- Removes unused dependencies
+
+A host that needs less overrides them. The Proxmox host
+(`playbooks/proxmox_servers/unattended-upgrades.yml`) takes Debian-Security only,
+never reboots, keeps old kernels and mails root on errors.
+`unattended_upgrades_replace_default_origins` is what makes "only" work there:
+it clears the origins of the package's `50unattended-upgrades`, which on Debian
+include point releases.
 
 ## Tasks
 
-- Configures unattended-upgrades with security and regular updates (never `-proposed`)
-- Enables automatic reboots when needed
-- Removes unused dependencies
-- Ensures the service is running and enabled
+- Writes `/etc/apt/apt.conf.d/52unattended-upgrades-local` from the variables
+- Ensures the package is installed, and the service running and enabled
+- Sets the timezone to Europe/Berlin
 
 Every task carries the `unattended-upgrades` tag, so the role can be applied
 without the rest of the `setup-system.yml` playbook that includes it — those

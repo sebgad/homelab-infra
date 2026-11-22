@@ -1,0 +1,73 @@
+---
+# Unattended Debian security updates on the Proxmox host, under the tag
+# unattended-upgrades. Same role as the guests, narrower policy:
+#
+#   - Debian-Security only. Not the Proxmox repository: Proxmox wants its
+#     packages upgraded with `apt full-upgrade`, which may add and remove
+#     packages, and unattended-upgrades only does what plain `apt upgrade`
+#     would. Not Debian point releases either, which the package's default
+#     50unattended-upgrades includes -- those come with the next manual
+#     full-upgrade, together with the Proxmox packages built against them.
+#   - No automatic reboot. A host reboot takes every guest down. Security
+#     updates rarely need one here: the kernel comes from the Proxmox
+#     repository, so it is never upgraded unattended.
+#   - No removing of every unused package: on this host that includes old
+#     kernels, and kernel cleanup belongs with the manual full-upgrade.
+#   - Mail to root on errors only. root's mail goes to Proxmox's
+#     notification system (mail-to-root), like its backup reports.
+#
+# The package's own debconf default turns the daily run on
+# (20auto-upgrades); the last task checks that and the resulting origins.
+
+- name: Unattended security updates on the Proxmox host
+  hosts: proxmox_servers
+  become: no
+  gather_facts: no
+
+  pre_tasks:
+    - name: Check this is a Proxmox host
+      ansible.builtin.command: dpkg-query -W -f=${Status} pve-manager
+      register: proxmox_package
+      changed_when: false
+      failed_when: "'install ok installed' not in proxmox_package.stdout"
+      tags: ['unattended-upgrades']
+
+  roles:
+    - role: ../../roles/unattended-upgrades
+      vars:
+        unattended_upgrades_replace_default_origins: true
+        unattended_upgrades_allowed_origins: []
+        unattended_upgrades_origins_pattern:
+          - "{{ unattended_expected_pattern }}"
+        unattended_upgrades_remove_unused_dependencies: false
+        unattended_upgrades_automatic_reboot: false
+        unattended_upgrades_mail: root
+        unattended_upgrades_mail_report: only-on-error
+
+  vars:
+    unattended_expected_pattern: "origin=Debian,codename=${distro_codename}-security,label=Debian-Security"
+
+  tasks:
+    - name: Read the effective unattended-upgrades configuration
+      ansible.builtin.command: >-
+        apt-config dump
+        APT::Periodic::Unattended-Upgrade
+        Unattended-Upgrade::Allowed-Origins
+        Unattended-Upgrade::Origins-Pattern
+        Unattended-Upgrade::Automatic-Reboot
+      register: unattended_config
+      changed_when: false
+      tags: ['unattended-upgrades']
+
+    - name: Check only Debian-Security is upgraded, daily, without reboots
+      ansible.builtin.assert:
+        that:
+          - "'APT::Periodic::Unattended-Upgrade \"1\";' in unattended_config.stdout_lines"
+          - "'Unattended-Upgrade::Automatic-Reboot \"false\";' in unattended_config.stdout_lines"
+          - unattended_config.stdout_lines | select('search', 'Allowed-Origins::') | list | length == 0
+          - >-
+            unattended_config.stdout_lines | select('search', 'Origins-Pattern::') | list
+            == ['Unattended-Upgrade::Origins-Pattern:: "' ~ unattended_expected_pattern ~ '";']
+        fail_msg: "Unexpected configuration: {{ unattended_config.stdout_lines }}"
+        quiet: true
+      tags: ['unattended-upgrades']

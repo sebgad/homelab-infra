@@ -1,0 +1,24 @@
+{% if unattended_upgrades_replace_default_origins %}
+#clear Unattended-Upgrade::Allowed-Origins;
+#clear Unattended-Upgrade::Origins-Pattern;
+{% endif %}
+{% if unattended_upgrades_allowed_origins | length > 0 %}
+Unattended-Upgrade::Allowed-Origins {
+{% for origin in unattended_upgrades_allowed_origins %}
+  "{{ origin }}";
+{% endfor %}
+};
+{% endif %}
+{% if unattended_upgrades_origins_pattern | length > 0 %}
+Unattended-Upgrade::Origins-Pattern {
+{% for pattern in unattended_upgrades_origins_pattern %}
+  "{{ pattern }}";
+{% endfor %}
+};
+{% endif %}
+Unattended-Upgrade::Remove-Unused-Dependencies "{{ unattended_upgrades_remove_unused_dependencies | bool | lower }}";
+Unattended-Upgrade::Automatic-Reboot "{{ unattended_upgrades_automatic_reboot | bool | lower }}";
+{% if unattended_upgrades_mail | length > 0 %}
+Unattended-Upgrade::Mail "{{ unattended_upgrades_mail }}";
+Unattended-Upgrade::MailReport "{{ unattended_upgrades_mail_report }}";
+{% endif %}

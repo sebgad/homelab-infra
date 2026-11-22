@@ -1,0 +1,28 @@
+---
+# The defaults are what the Ubuntu guests have always had. A host that needs
+# a narrower policy -- the Proxmox host, see
+# playbooks/proxmox_servers/unattended-upgrades.yml -- overrides them.
+
+# Added to the origins in the distribution's 50unattended-upgrades, unless
+# unattended_upgrades_replace_default_origins is set.
+unattended_upgrades_allowed_origins:
+  - "${distro_id}:${distro_codename}"
+  - "${distro_id}:${distro_codename}-security"
+  - "${distro_id}ESMApps:${distro_codename}-apps-security"
+  - "${distro_id}ESM:${distro_codename}-infra-security"
+  - "${distro_id}:${distro_codename}-updates"
+unattended_upgrades_origins_pattern: []
+
+# Clear the origins 50unattended-upgrades lists, so only the two lists above
+# count. Debian's default includes its point releases, not just security.
+unattended_upgrades_replace_default_origins: false
+
+# true removes every package apt considers unused, not just those this run
+# left behind (which unattended-upgrades removes anyway).
+unattended_upgrades_remove_unused_dependencies: true
+unattended_upgrades_automatic_reboot: true
+
+# Where to mail reports, and when: on-change, only-on-error or always.
+# Empty sends none.
+unattended_upgrades_mail: ""
+unattended_upgrades_mail_report: only-on-error
