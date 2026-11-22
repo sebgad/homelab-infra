@@ -11,6 +11,10 @@
 #                               nfs_mount_retry_timeout: 600) with a minute to spare,
 #                               so a share that is still being retried at boot is
 #                               waited for rather than given up on.
+#   kube_network              - Network= for the [Kube] section, handed to
+#                               `podman kube play --network`. Empty keeps podman's
+#                               default bridge (podman-default-kube-network).
 
 kube_nfs_mounts: {}
 kube_mount_guard_timeout: 660
+kube_network: ""

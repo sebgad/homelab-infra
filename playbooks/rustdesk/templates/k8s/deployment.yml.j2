@@ -21,11 +21,15 @@ spec:
       env:
         - name: TZ
           value: "Europe/Berlin"
+      # hostIP: the pod runs on pasta (rustdesk_kube_network), which would
+      # otherwise listen on every host address, the storage network's too.
       ports:
         - containerPort: 21117 # Relay service
           hostPort: {{ rustdesk_relay_port }}
+          hostIP: {{ rustdesk_bind_address }}
         - containerPort: 21119 # webUI
           hostPort: {{ rustdesk_webui_port_2 }}
+          hostIP: {{ rustdesk_bind_address }}
       volumeMounts:
         - mountPath: /root
           name: rustdesk-root
@@ -37,13 +41,17 @@ spec:
       ports:
         - containerPort: 21115
           hostPort: {{ rustdesk_tcp_connection_port }}
+          hostIP: {{ rustdesk_bind_address }}
         - containerPort: 21116
           hostPort: {{ rustdesk_udp_connection_port }}
+          hostIP: {{ rustdesk_bind_address }}
         - containerPort: 21116
           hostPort: {{ rustdesk_udp_connection_port }}
+          hostIP: {{ rustdesk_bind_address }}
           protocol: UDP
         - containerPort: 21118 # webUI
           hostPort: {{ rustdesk_webui_port_1 }}
+          hostIP: {{ rustdesk_bind_address }}
       env:
         - name: TZ
           value: "Europe/Berlin"

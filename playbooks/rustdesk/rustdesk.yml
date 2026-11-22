@@ -53,6 +53,20 @@
   become: yes
   gather_facts: yes
   tasks:
+    # The pod binds to the default-route interface (rustdesk_kube_network,
+    # rustdesk_bind_address). Should the default route ever move to the
+    # storage network, stop rather than publish RustDesk on it.
+    - name: Check RustDesk binds to the LAN, not the storage network
+      ansible.builtin.assert:
+        that:
+          - ansible_default_ipv4.address is defined
+          - rustdesk_bind_address != STORAGE_NFS_CLIENT
+        fail_msg: >-
+          The default route is on {{ rustdesk_lan_interface | default('nothing') }}
+          ({{ rustdesk_bind_address | default('no address') }}); RustDesk must
+          bind to the LAN, never to the storage network {{ STORAGE_NETWORK.cidr }}.
+      tags: ['deploy-app']
+
     - name: Deploy Rustdesk via Podman
       ansible.builtin.import_role:
         name: podman/deploy-app
@@ -62,6 +76,7 @@
         app_user: "{{ rustdesk_user }}"
         app_datasets: "{{ rustdesk_datasets }}"
         app_k8s_manifest_path: "{{ rustdesk_k8s_manifest_path }}"
+        app_kube_network: "{{ rustdesk_kube_network }}"
       tags: ['deploy-app']
 
     # Open to the internet, not just the LAN: remote support reaches the

@@ -47,6 +47,9 @@ ExecStartPre=/usr/bin/timeout {{ kube_mount_guard_timeout }} /bin/sh -c 'until {
 {% endif %}
 [Kube]
 Yaml={{ kube_manifest_file }}
+{% if kube_network %}
+Network={{ kube_network }}
+{% endif %}
 
 [Install]
 WantedBy=default.target

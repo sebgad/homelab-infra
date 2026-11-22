@@ -9,9 +9,11 @@
 #   app_datasets        - List of NFS dataset definitions passed as k8s_nfs_mounts to the template
 #   app_podman_secrets  - Dict of secrets to store via podman/secrets role
 #   app_systemd_state   - State for the systemd service: started or restarted (default: restarted)
+#   app_kube_network    - Network= of the kube unit, e.g. "pasta:..." (default: podman's bridge)
 
 app_user_home: "/home/{{ app_user }}"
 app_k8s_manifest_path: "{{ app_user_home }}/k8s/deployment/{{ app_name }}.yml"
 app_datasets: []
 app_podman_secrets: {}
 app_systemd_state: restarted
+app_kube_network: ""
