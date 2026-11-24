@@ -367,7 +367,7 @@ the bay is gone too, use the full runbook above.
    ```
 
    Then run `playbooks/proxmox_servers/nfs-server-hook.yml` and `vzdump-backup.yml`, which
-   put the hookscript, start order and backup jobs back.
+   put the hookscript, start order, nightly snippet sync and backup jobs back.
 
 10. Verify as in phase 7.
 
@@ -387,8 +387,9 @@ Ranked by how likely each is to hurt.
    an NFS server loss on the same day is unrecoverable.
 3. **The ZFS encryption key is unmanaged and undocumented** (see above).
 4. **Proxmox host configuration is barely captured** — only the internal storage bridge
-   (`playbooks/proxmox_servers/setup-network.yml`) and nfs-server's shutdown hookscript and the
-   dns-server → nfs-server → podman-server startup order (`playbooks/proxmox_servers/nfs-server-hook.yml`). `vmbr0`, the storage definitions and
+   (`playbooks/proxmox_servers/setup-network.yml`) and nfs-server's shutdown hookscript, the
+   nightly snippet sync and the dns-server → nfs-server → podman-server startup order
+   (`playbooks/proxmox_servers/nfs-server-hook.yml`). `vmbr0`, the storage definitions and
    `/etc/pve` are not. The VMs are restored from weekly `vzdump` dumps or rebuilt from
    scripts; the hypervisor underneath them cannot be.
 5. **The restore has never been tested.** Everything above is reasoning about the system,

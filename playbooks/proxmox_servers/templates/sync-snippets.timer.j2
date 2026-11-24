@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+# From playbooks/proxmox_servers/nfs-server-hook.yml.
+[Unit]
+Description=Sync snippets every night
+
+[Timer]
+OnCalendar=*-*-* 01:00:00
+Unit=sync-snippets.service
+
+[Install]
+WantedBy=timers.target

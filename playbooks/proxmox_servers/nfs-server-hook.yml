@@ -15,6 +15,12 @@
 #     once names resolve and stops after every guest with disks on its
 #     storages is down, so the hook runs last. The play fails if such a guest
 #     is ordered at or before nfs-server.
+#   - the nightly sync-snippets timer, which mirrors the snippets on
+#     nfs-server's storage into the hook's snippet directory with
+#     rsync --delete. It used to be hand-made and deleted the hookscript every
+#     night, so the next boot failed with "hookscript ... does not exist" and
+#     nfs-server never started (2026-11-24). It now excludes the hookscript
+#     and skips the run while nfs-server's storage is not mounted.
 #
 # Disabling rather than stopping pvestatd: during shutdown pvestatd's stop
 # job is queued behind pve-guests, so stopping it from the hook would
@@ -52,6 +58,8 @@
     nfs_server_order: "{{ nfs_server_startup | regex_search('order=[0-9]+') | split('=') | last | int }}"
     hook_storage: local
     hook_name: nfs-server-hook.sh
+    # The nfs storage the snippets are mirrored from (see sync-snippets).
+    snippets_sync_source_storage: nfs-server
 
   tasks:
     - name: Check this is a Proxmox host
@@ -178,6 +186,40 @@
     - name: Check the hookscript parses
       ansible.builtin.command: "bash -n {{ (hook_storage_cfg.stdout | from_json).path }}/snippets/{{ hook_name }}"
       changed_when: false
+      tags: ['nfs-server-hook']
+
+    # The nightly mirror of nfs-server's snippets into the hook's directory.
+    # It must not delete the hookscript, which exists only on this side.
+    - name: Find the snippet sync paths
+      ansible.builtin.set_fact:
+        snippets_sync_source_mount: "{{ source_mount }}"
+        snippets_sync_source: "{{ source_mount }}/snippets"
+        snippets_sync_dest: "{{ (hook_storage_cfg.stdout | from_json).path }}/snippets"
+      vars:
+        source_cfg: >-
+          {{ pve_storages.stdout | from_json | selectattr('storage', 'eq', snippets_sync_source_storage) | first }}
+        source_mount: "{{ source_cfg.path | default('/mnt/pve/' ~ snippets_sync_source_storage) }}"
+      tags: ['nfs-server-hook']
+
+    - name: Install the snippet sync units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop:
+        - sync-snippets.service
+        - sync-snippets.timer
+      register: snippets_sync_units
+      tags: ['nfs-server-hook']
+
+    - name: Enable the snippet sync timer
+      ansible.builtin.systemd:
+        name: sync-snippets.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ snippets_sync_units is changed }}"
       tags: ['nfs-server-hook']
 
     # Only the lines needed here: the rest of a VM config is not.

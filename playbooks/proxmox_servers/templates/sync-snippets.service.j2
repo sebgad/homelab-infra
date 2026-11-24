@@ -1,0 +1,23 @@
+# {{ ansible_managed }}
+# From playbooks/proxmox_servers/nfs-server-hook.yml.
+#
+# Mirrors the snippets kept on nfs-server's storage into {{ snippets_sync_dest }},
+# where the VM configs reference them as {{ hook_storage }}:snippets/... -- so a
+# guest's cloud-init snippets are there even while nfs-server is down.
+#
+# --delete makes this an exact mirror, so anything that lives only here would be
+# deleted every night. {{ hook_name }} is one such file: it is written here by
+# the playbook, not kept on the NFS share, and without it nfs-server refuses to
+# start (it did, after the power outage of 2026-11-24). The exclude keeps
+# rsync from deleting it.
+[Unit]
+Description=Synchronize Snippets
+# Never mirror an unmounted mountpoint: with nfs-server down the source would
+# be an empty local directory (or none at all).
+ConditionPathIsMountPoint={{ snippets_sync_source_mount }}
+ConditionPathIsDirectory={{ snippets_sync_source }}
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rsync -av --delete --exclude=/{{ hook_name }} {{ snippets_sync_source }}/ {{ snippets_sync_dest }}/
+Nice=5
