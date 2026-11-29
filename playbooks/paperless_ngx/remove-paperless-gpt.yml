@@ -3,8 +3,9 @@
 # the paperless pod long ago (paperless-ai-suggest replaced it); its vhost, its
 # prompts NFS share and that share's ZFS dataset outlived it.
 #
-# The ollama-backend route (add_paperless_gpt_route.yml) is NOT part of this:
-# despite the name, paperless-ai-suggest reaches the LLM through it.
+# The ollama-backend.conf vhost on podman-server is NOT part of this: it is
+# playbooks/ollama/ollama.yml's. Paperless reaches the LLM on the desktop
+# directly (paperless_ai_llm_endpoint), not through nginx.
 #
 # Run it AFTER redeploying paperless without the prompts dataset
 #   playbooks/paperless_ngx/paperless-ngx.yml
