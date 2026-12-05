@@ -43,6 +43,32 @@ spec:
         # scheduling it at all.
         - name: PAPERLESS_EMAIL_TASK_CRON
           value: "{{ paperless_email_task_cron | default('*/10 * * * *') }}"
+{% if paperless_smtp_host | default('') | length > 0 %}
+        # Outgoing mail. Switched on by paperless_smtp_host being set - which
+        # also makes the two secret keys below mandatory, so an unset SMTP
+        # config leaves paperless startable rather than failing on a missing
+        # secret key.
+        - name: PAPERLESS_EMAIL_HOST
+          value: "{{ paperless_smtp_host }}"
+        - name: PAPERLESS_EMAIL_PORT
+          value: "{{ paperless_smtp_port | default(465) }}"
+        - name: PAPERLESS_EMAIL_HOST_USER
+          valueFrom:
+            secretKeyRef:
+              name: {{ paperless_app_name }}
+              key: email_user
+        - name: PAPERLESS_EMAIL_HOST_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ paperless_app_name }}
+              key: email_password
+        - name: PAPERLESS_EMAIL_FROM
+          value: "{{ paperless_smtp_from }}"
+        - name: PAPERLESS_EMAIL_USE_SSL
+          value: "{{ paperless_smtp_use_ssl | default(true) | lower }}"
+        - name: PAPERLESS_EMAIL_USE_TLS
+          value: "{{ paperless_smtp_use_tls | default(false) | lower }}"
+{% endif %}
         - name: PAPERLESS_REDIS
           valueFrom:
             secretKeyRef:
