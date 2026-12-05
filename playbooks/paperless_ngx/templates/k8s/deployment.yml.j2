@@ -36,7 +36,7 @@ spec:
         - name: PAPERLESS_AI_LLM_REQUEST_TIMEOUT
           value: {{ paperless_ai_llm_request_timeout | default(600) }}
         - name: PAPERLESS_AI_LLM_OUTPUT_LANGUAGE
-          value: "de"
+          value: "{{ paperless_ai_llm_output_language | default('de-de') }}"
         - name: "PAPERLESS_CSRF_TRUSTED_ORIGINS"
           value: "https://{{ paperless_domain }}"
         # Scheduled mail check. Set to "disable" to stop celery beat from
