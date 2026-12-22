@@ -208,12 +208,22 @@
             # cache entries instead of SERVFAIL. Without it an uplink hiccup
             # takes down every name whose TTL lapses meanwhile -- on
             # 2026-11-07 that was authentik, then monitoring (300 s TTLs).
-            # client-timeout 0 answers a stale record at once and refreshes it
-            # in the background; 9.20 accepts only 0 or off, and off waits out
-            # the 10 s resolver timeout, longer than clients wait for a reply.
+            #
+            # client-timeout off: a stale record is only a fallback for a
+            # refresh that failed, never the first answer. It used to be 0,
+            # which answers stale at once and refreshes in the background --
+            # and after the nightly WAN address change that handed out the
+            # previous day's address for any name not asked for since, so the
+            # first visit to paperless each day hung and the second worked.
+            # 9.20 accepts only 0 or off (other values are adjusted to 0).
+            # With off, stale is served once resolver-query-timeout runs out;
+            # its 10 s default is longer than clients wait for a reply, so it
+            # is cut to 3 s. Uncached lookups through the forwarders take up
+            # to ~1.6 s.
             stale-cache-enable yes;
             stale-answer-enable yes;
-            stale-answer-client-timeout 0;
+            stale-answer-client-timeout off;
+            resolver-query-timeout 3000;
             max-stale-ttl 86400;
 
             dnssec-validation auto;
