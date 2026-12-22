@@ -79,6 +79,12 @@ spec:
           value: true # Set to true to disable email+master password login and require SSO
         - name: SSO_SIGNUPS_MATCH_EMAIL
           value: true # Match first SSO login to existing account by email
+        # Needs Vaultwarden 1.38.0+. Lets a user trust a device, so an SSO login
+        # there unlocks the vault without the master password. The master
+        # password is still needed to trust the first device and as the recovery
+        # path: Vaultwarden has no admin approval for this.
+        - name: SSO_TRUSTED_DEVICE_ENCRYPTION
+          value: "true"
 {% endif %}
       ports:
         - containerPort: 80
