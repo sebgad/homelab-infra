@@ -229,11 +229,10 @@ Done, across
 | `gotenberg` | `gotenberg:8.37.0` | `paperless_gotenberg_image: "docker.io/gotenberg/gotenberg:8"` | major |
 | `redis` | `library/redis` (untagged) | `paperless_redis_image: "docker.io/library/redis:8-alpine"` | major |
 | `database` | `library/postgres:17` | `paperless_postgres_image: "docker.io/library/postgres:18"` | major — moved to 18 by hand, see [paperless-postgres-18-upgrade.md](paperless-postgres-18-upgrade.md) |
-| `ai-suggest` | `library/python:3.13-alpine` | `paperless_python_image: "docker.io/library/python:3.13-alpine"` | minor, on purpose |
 | `tika` | `apache/tika:latest` | `paperless_tika_image: "docker.io/apache/tika:4.0.0"` | **exact** — upstream publishes no line tags |
 
 The template carries no literal versions at all, and
-`inventories/production/group_vars/paperless_ngx/env.yml` carries all six under
+`inventories/production/group_vars/paperless_ngx/env.yml` carries all five under
 one commented heading.
 
 ### Worked example: Immich

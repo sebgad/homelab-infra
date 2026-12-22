@@ -53,28 +53,14 @@
   become: yes
   gather_facts: yes
   tasks:
-    # ============================================================================
-    # AI suggestion sidecar script, bind mounted into the pod
-    # ============================================================================
-    - name: Ensure AI suggestion script directory exists
+    # The ai-suggest sidecar is gone from the pod (2026-12-22): suggestions are
+    # fast enough on demand. This removes the script folder it bind-mounted.
+    # Idempotent; drop the task once every host has run it.
+    - name: Remove the former ai-suggest sidecar script folder
       ansible.builtin.file:
-        path: "{{ paperless_ai_suggest_script_dir }}"
-        state: directory
-        mode: '0755'
-        owner: "{{ paperless_user }}"
-        group: "{{ paperless_user }}"
-      when: paperless_ai_suggest_enabled | default(false)
-      tags: ['deploy-app', 'ai-suggest']
-
-    - name: Install AI suggestion script
-      ansible.builtin.copy:
-        src: files/paperless_ai_suggest.py
-        dest: "{{ paperless_ai_suggest_script_dir }}/paperless_ai_suggest.py"
-        mode: '0755'
-        owner: "{{ paperless_user }}"
-        group: "{{ paperless_user }}"
-      when: paperless_ai_suggest_enabled | default(false)
-      tags: ['deploy-app', 'ai-suggest']
+        path: "{{ paperless_user_home }}/k8s/scripts/ai-suggest"
+        state: absent
+      tags: ['deploy-app']
 
     - name: Deploy Paperless via Podman
       ansible.builtin.import_role:

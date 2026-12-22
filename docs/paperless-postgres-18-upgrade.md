@@ -94,7 +94,7 @@ to 24 hours old.
 **2. Stop everything that writes, and dump:**
 
 ```bash
-podman stop paperless-backend paperless-ai-suggest
+podman stop paperless-backend
 podman exec paperless-database pg_dump -U paperless -Fc paperless \
   > /home/paperless/paperless-pg17.dump
 ```
@@ -122,7 +122,7 @@ ansible-playbook -i inventories/production/hosts.ini \
   playbooks/paperless_ngx/paperless_ngx.yml \
   --tags podman-user-setup,deploy-app,podman-kube-start --ask-vault-password
 
-podman stop paperless-backend paperless-ai-suggest
+podman stop paperless-backend
 ```
 
 If the backend did manage a migration run, that is recoverable — step 5 restores
@@ -156,7 +156,7 @@ podman exec paperless-database psql -U paperless -d postgres \
 podman exec paperless-database psql -U paperless -d postgres \
   -c 'ALTER DATABASE paperless_new RENAME TO paperless;'
 
-podman start paperless-backend paperless-ai-suggest
+podman start paperless-backend
 ```
 
 ## Verification
