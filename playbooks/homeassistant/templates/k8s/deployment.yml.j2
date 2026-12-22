@@ -155,8 +155,12 @@ spec:
     - mountPath: /etc/localtime
       name: etc-localtime
     ports:
+      # Loopback only: nginx is the one client, and HA trusts the
+      # X-Forwarded-For of whatever reaches this port (trusted proxies in
+      # the HA UI, .storage/http).
       - containerPort: 8123
         hostPort: {{ homeassistant_upstream_server_port }}
+        hostIP: 127.0.0.1
   - name: database
     image: {{ homeassistant_postgres_image }}
     env:

@@ -107,6 +107,156 @@
       tags: ['deploy-app', 'zigbee-dongle']
 
     # ========================================================================
+    # Login: reverse proxy, IP ban and OIDC via authentik
+    # ========================================================================
+    # configuration.yaml stays hand-edited; only a marked block at its end is
+    # Ansible's (templates/homeassistant/configuration-block.yaml.j2). The
+    # OIDC integration is hass-oidc-auth, unpacked on the control node -
+    # podman-server has no unzip - and copied into custom_components.
+    # Rollout and recovery: docs/homeassistant-oidc.md. Takes effect at the
+    # next restart (podman-kube-start).
+    - name: Login settings and the OIDC integration
+      tags: ['deploy-app', 'homeassistant-config']
+      vars:
+        homeassistant_config_dir: "{{ homeassistant_datasets['homeassistant-config'].nfs.client_mount_point }}"
+        homeassistant_oidc_component_dir: "{{ homeassistant_config_dir }}/custom_components/auth_oidc"
+        homeassistant_oidc_downloads: "{{ (playbook_dir ~ '/../../.ansible/downloads') | realpath }}"
+        homeassistant_oidc_unpacked: >-
+          {{ homeassistant_oidc_downloads }}/hass-oidc-auth-{{ homeassistant_oidc_version }}
+        homeassistant_login_block_marker: "ANSIBLE MANAGED BLOCK - login (playbooks/homeassistant)"
+      block:
+        - name: Check the login settings leave a way in
+          ansible.builtin.assert:
+            that:
+              - homeassistant_local_login_enabled | bool or homeassistant_oidc_enabled | bool
+              - not homeassistant_oidc_enabled | bool or homeassistant_oidc_client_id | length > 0
+            fail_msg: >-
+              The local login or OIDC has to stay on, and OIDC needs
+              homeassistant_oidc_client_id from the authentik provider.
+
+        # ── hass-oidc-auth ──────────────────────────────────────────────────
+        - name: Create the download folders on the control node
+          ansible.builtin.file:
+            path: "{{ homeassistant_oidc_unpacked }}"
+            state: directory
+            mode: '0755'
+          delegate_to: localhost
+          become: false
+          when: homeassistant_oidc_enabled | bool
+
+        - name: Download hass-oidc-auth on the control node
+          ansible.builtin.get_url:
+            url: >-
+              https://github.com/christiaangoossens/hass-oidc-auth/releases/download/v{{
+              homeassistant_oidc_version }}/hass-oidc-auth.zip
+            dest: "{{ homeassistant_oidc_unpacked }}.zip"
+            checksum: "sha256:{{ homeassistant_oidc_sha256 }}"
+            mode: '0644'
+          delegate_to: localhost
+          become: false
+          when: homeassistant_oidc_enabled | bool
+
+        # The zip holds the integration's files at its top level.
+        - name: Unpack hass-oidc-auth on the control node
+          ansible.builtin.unarchive:
+            src: "{{ homeassistant_oidc_unpacked }}.zip"
+            dest: "{{ homeassistant_oidc_unpacked }}"
+            remote_src: true
+            creates: "{{ homeassistant_oidc_unpacked }}/manifest.json"
+          delegate_to: localhost
+          become: false
+          when: homeassistant_oidc_enabled | bool
+
+        - name: Check the unpacked integration is the pinned version
+          ansible.builtin.assert:
+            that:
+              - homeassistant_oidc_manifest.domain == 'auth_oidc'
+              - homeassistant_oidc_manifest.version == homeassistant_oidc_version
+            fail_msg: "{{ homeassistant_oidc_unpacked }} is not auth_oidc {{ homeassistant_oidc_version }}."
+          vars:
+            homeassistant_oidc_manifest: >-
+              {{ lookup('ansible.builtin.file', homeassistant_oidc_unpacked ~ '/manifest.json') | from_json }}
+          when: homeassistant_oidc_enabled | bool
+
+        - name: Read the installed integration's manifest
+          ansible.builtin.slurp:
+            src: "{{ homeassistant_oidc_component_dir }}/manifest.json"
+          register: homeassistant_oidc_installed
+          failed_when: false
+
+        # copy never deletes, so a version change starts from an empty folder
+        # instead of leaving the old release's files next to the new ones.
+        - name: Remove the integration when it is another version or turned off
+          ansible.builtin.file:
+            path: "{{ homeassistant_oidc_component_dir }}"
+            state: absent
+          when:
+            - homeassistant_oidc_installed.content is defined
+            - not homeassistant_oidc_enabled | bool
+              or (homeassistant_oidc_installed.content | b64decode | from_json).version != homeassistant_oidc_version
+
+        # No owner here: the export is all_squash to the dataset owner, as for
+        # the Grafana provisioning below.
+        - name: Create the integration folder
+          ansible.builtin.file:
+            path: "{{ homeassistant_oidc_component_dir }}"
+            state: directory
+            mode: '0755'
+          when: homeassistant_oidc_enabled | bool
+
+        - name: Install hass-oidc-auth into custom_components
+          ansible.builtin.copy:
+            src: "{{ homeassistant_oidc_unpacked }}/"
+            dest: "{{ homeassistant_oidc_component_dir }}/"
+            mode: '0644'
+            directory_mode: '0755'
+          when: homeassistant_oidc_enabled | bool
+
+        # ── configuration.yaml ──────────────────────────────────────────────
+        # diff: false on everything touching the file: a diff prints the whole
+        # file, and it carries the InfluxDB token inline.
+        - name: Read configuration.yaml
+          ansible.builtin.slurp:
+            src: "{{ homeassistant_config_dir }}/configuration.yaml"
+          register: homeassistant_configuration_yaml
+          no_log: true
+
+        # YAML allows each top-level key once; HA refuses a file that repeats one.
+        - name: Check the managed keys are not also set by hand
+          ansible.builtin.assert:
+            that: homeassistant_hand_set_keys | length == 0
+            fail_msg: >-
+              configuration.yaml sets {{ homeassistant_hand_set_keys | join(', ') }}
+              outside the block Ansible manages. homeassistant: and auth_oidc:
+              belong in inventories/<env>/group_vars/homeassistant/env.yml;
+              http: lives in the HA UI since HA migrated it to .storage/http.
+              Remove them from the file.
+            quiet: true
+          vars:
+            homeassistant_hand_set_keys: >-
+              {{ homeassistant_configuration_yaml.content | b64decode
+                 | regex_replace('(?s)# BEGIN ' ~ (homeassistant_login_block_marker | regex_escape)
+                   ~ '.*?# END ' ~ (homeassistant_login_block_marker | regex_escape), '')
+                 | regex_findall('(?m)^(homeassistant|http|auth_oidc):') | unique }}
+
+        - name: Remove the old commented-out http example
+          ansible.builtin.replace:
+            path: "{{ homeassistant_config_dir }}/configuration.yaml"
+            regexp: '^#http:\n(?:#  .*\n)+\n?'
+            replace: ''
+          diff: false
+
+        - name: Render the login settings into configuration.yaml
+          ansible.builtin.blockinfile:
+            path: "{{ homeassistant_config_dir }}/configuration.yaml"
+            marker: "# {mark} {{ homeassistant_login_block_marker }}"
+            block: "{{ lookup('ansible.builtin.template', 'homeassistant/configuration-block.yaml.j2') }}"
+            insertafter: EOF
+            mode: '0640'
+            backup: true
+          diff: false
+
+    # ========================================================================
     # Grafana provisioning tree
     # ========================================================================
     # The mount replaces the image's own /etc/grafana/provisioning, so the
@@ -323,4 +473,49 @@
       become_user: "{{ homeassistant_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['podman-kube-start']
+
+    # Through nginx, as a browser gets there. A 400 here usually means HA's
+    # trusted proxies (UI-managed, .storage/http) do not cover the address
+    # nginx's connections arrive from (docs/homeassistant-oidc.md).
+    - name: Wait for Home Assistant behind nginx
+      ansible.builtin.uri:
+        url: "https://{{ homeassistant_domain }}/manifest.json"
+      register: homeassistant_up
+      until: homeassistant_up.status == 200
+      retries: 30
+      delay: 10
+      become: false
+      tags: ['podman-kube-start']
+
+    - name: Read the login providers Home Assistant offers
+      ansible.builtin.uri:
+        url: "https://{{ homeassistant_domain }}/auth/providers"
+        return_content: true
+      register: homeassistant_auth_providers
+      become: false
+      tags: ['podman-kube-start']
+
+    - name: Check the local login is on or off as configured
+      ansible.builtin.assert:
+        that: >-
+          ('homeassistant' in (homeassistant_auth_providers.json.providers | map(attribute='type') | list))
+          == (homeassistant_local_login_enabled | bool)
+        fail_msg: >-
+          Home Assistant offers {{ homeassistant_auth_providers.json.providers | map(attribute='type') | list }},
+          but homeassistant_local_login_enabled is {{ homeassistant_local_login_enabled }}.
+      tags: ['podman-kube-start']
+
+    # HA serves its frontend before custom integrations are set up, and
+    # auth_oidc first installs its Python requirements, so the page shows up
+    # well after manifest.json does.
+    - name: Wait for the OIDC welcome page
+      ansible.builtin.uri:
+        url: "https://{{ homeassistant_domain }}/auth/oidc/welcome"
+      register: homeassistant_oidc_welcome
+      until: homeassistant_oidc_welcome.status == 200
+      retries: 30
+      delay: 10
+      become: false
+      when: homeassistant_oidc_enabled | bool
       tags: ['podman-kube-start']

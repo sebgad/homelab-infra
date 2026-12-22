@@ -1,0 +1,35 @@
+# Rendered by playbooks/homeassistant (tag homeassistant-config) from
+# inventories/<env>/group_vars/homeassistant/env.yml. Change it there, not here:
+# the next run overwrites this block. Keep homeassistant: and auth_oidc: out of
+# the rest of this file - a second copy of a top-level key breaks it. Keep http:
+# out of the whole file: HA moved it into .storage/http (2026-09-26) and raises
+# a repair while it is still in YAML; change it in the UI.
+homeassistant:
+{% if homeassistant_local_login_enabled | bool %}
+  auth_providers:
+    - type: homeassistant
+{% else %}
+  # No local username/password login: auth_oidc below is the only way in.
+  # Back in without it: docs/homeassistant-oidc.md, "Recovery".
+  auth_providers: []
+{% endif %}
+{% if homeassistant_oidc_enabled | bool %}
+
+auth_oidc:
+  client_id: "{{ homeassistant_oidc_client_id }}"
+  discovery_url: "{{ homeassistant_oidc_discovery_url }}"
+  display_name: "{{ homeassistant_oidc_display_name }}"
+  additional_scopes:
+    - {{ homeassistant_oidc_username_scope }}
+  claims:
+    username: {{ homeassistant_oidc_username_claim }}
+  roles:
+    user: "{{ homeassistant_oidc_user_group }}"
+    admin: "{{ homeassistant_oidc_admin_group }}"
+  features:
+    # authentik sends groups in the profile scope; it has no groups scope.
+    include_groups_scope: false
+    automatic_user_linking: {{ homeassistant_oidc_link_existing_users | bool | lower }}
+    require_existing_user: true
+    automatic_person_creation: false
+{% endif %}
