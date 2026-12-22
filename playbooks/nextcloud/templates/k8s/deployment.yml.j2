@@ -33,11 +33,15 @@ spec:
   # podman server's LAN address, which from inside a pasta pod is the pod
   # itself, so IMAP is refused. Through the host gateway it reaches dovecot's
   # published ports, and IMAPS verifies against dovecot's mail.* certificate.
+  #
+  # authentik's public name resolves to the LAN address too
+  # (DNS_SPLIT_HORIZON_ZONES), so user_oidc reaches it the same way.
   hostAliases:
     - ip: {{ NEXTCLOUD_HOST_GATEWAY_IP }}
       hostnames:
         - {{ domain }}
         - mail.{{ DNS_ZONE.internal.name }}
+        - authentik.{{ ROOT_DOMAIN }}
   containers:
     - name: webserver
       image: {{ nextcloud_webserver_image }}
