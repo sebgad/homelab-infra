@@ -20,7 +20,10 @@ Two things to know before using it:
 1. Writes an `[all]` block into `/boot/firmware/config.txt` for the DAC overlay
    and, optionally, to switch off onboard audio, Bluetooth and WLAN. Any change
    here reboots the host (`librespot_allow_reboot`), because the firmware reads
-   that file before Linux starts.
+   that file before Linux starts. `dtparam=audio=off` is preceded by an empty
+   `dtoverlay=`: a `dtparam` applies to the overlay loaded last, and the stock
+   file loads `vc4-kms-v3d` above the block, so without it the parameter
+   switches off HDMI audio and leaves the 3.5 mm jack alone.
 2. Installs the raspotify signing key, apt repository, `raspotify` and
    `alsa-utils`, and makes sure `avahi-daemon` is running — without mDNS the
    endpoint plays fine once selected but never appears to be selected.

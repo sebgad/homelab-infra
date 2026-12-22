@@ -150,8 +150,9 @@ node. Leave `spotify_alsa_device` unset for the first run: the playbook prints
 the devices the Pi offers, and you fill it in and run again.
 
 Tags: `boot-config` for `config.txt` and the overlay, `librespot` for the
-package and its configuration, `wifi` for the radio's power saving, `base` for
-unattended-upgrades, `verify` for the final status check.
+package and its configuration, `airplay` for shairport-sync and the shared DAC
+(below), `wifi` for the radio's power saving, `base` for unattended-upgrades,
+`verify` for the final status check.
 
 ## Verifying
 
@@ -293,6 +294,77 @@ Adding a reboot button is one entry in `spotify_mqtt_actions`:
     payload: reboot
     icon: "mdi:restart"
     command: ["/usr/bin/systemctl", "reboot"]
+```
+
+## AirPlay
+
+With `spotify_airplay_enabled: true` the same Pi is also an AirPlay speaker,
+for iPhones, Macs and the Linux desktop. It is shairport-sync from Debian's own
+archive, which is built without AirPlay 2: a classic AirPlay receiver, so it
+plays from one source at a time and cannot join an AirPlay 2 multi-room group.
+
+```yaml
+spotify_airplay_enabled: true
+# spotify_airplay_name: audiozhu         # defaults to spotify_device_name
+spotify_airplay_allow_interruption: true  # a new sender takes over
+```
+
+### One DAC, two players
+
+The DAC opens for one process at a time, so librespot and shairport-sync cannot
+both hold `hw:CARD=USB,DEV=0`. With AirPlay on, the playbook writes
+`/etc/asound.conf` with a dmix PCM, `shared_dac`, over `spotify_alsa_device`,
+and points both players at that instead. `spotify_alsa_device` keeps meaning the
+hardware; only what the players open changes.
+
+The dmix slave runs at 44.1 kHz/16 bit — what both players send — with the same
+500 ms buffer librespot asks for on its own, so a single source reaches the DAC
+unconverted and the Wi-Fi headroom stays. If Spotify and AirPlay play at once,
+you hear both mixed; stop one.
+
+The players run as different users (librespot as root inside raspotify's user
+namespace, shairport-sync as `shairport-sync`), which is why the dmix IPC is
+keyed without the uid and mode `0666`.
+
+### Deploying
+
+```fish
+ansible-playbook -i inventories/production/hosts.ini \
+  playbooks/spotify/spotify.yml --tags boot-config,librespot,airplay,verify
+```
+
+### On the Linux desktop
+
+PipeWire finds AirPlay receivers itself once its RAOP discovery module is
+loaded, and lists each as an ordinary output device. On Arch/CachyOS the module
+is in a separate package:
+
+```fish
+sudo pacman -S pipewire-zeroconf
+mkdir -p ~/.config/pipewire/pipewire.conf.d
+printf '%s\n' 'context.modules = [' \
+  '  { name = libpipewire-module-raop-discover args = { } }' \
+  ']' > ~/.config/pipewire/pipewire.conf.d/raop-discover.conf
+systemctl --user restart pipewire pipewire-pulse wireplumber
+```
+
+The Pi then shows up as a sink (`wpctl status`, or the desktop's sound
+settings). Discovery needs `avahi-daemon` running on the desktop.
+
+If it appears but plays nothing, or drops out, suspect the desktop's firewall.
+AirPlay 1 has the receiver send timing requests back to the sender over UDP,
+to ports PipeWire picks at random, and a default-deny ufw drops them:
+
+```fish
+sudo ufw allow from 192.168.178.194 proto udp comment 'AirPlay timing from audio-zhu'
+```
+
+### Verifying
+
+```bash
+systemctl status shairport-sync
+journalctl -u shairport-sync -f     # follow while you pick it on the phone
+aplay -L | grep -A1 shared_dac      # the shared PCM is defined
 ```
 
 ## Multi-room, later

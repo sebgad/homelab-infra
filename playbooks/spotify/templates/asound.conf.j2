@@ -1,0 +1,46 @@
+# {{ ansible_managed }}
+# /etc/asound.conf -- one DAC, two players.
+#
+# Managed by playbooks/spotify/spotify.yml. Edits here are overwritten on the
+# next run.
+#
+# raspotify and shairport-sync both play to "{{ spotify_shared_pcm }}". The DAC
+# itself, {{ spotify_dac_hw }}, opens for one process at a time: the
+# second player would fail with "Device or resource busy". dmix opens it once
+# and mixes every client into it instead.
+#
+# The slave runs at what both players send anyway - 44.1 kHz, 16 bit, stereo -
+# so with one source playing the samples reach the DAC unchanged. The plug in
+# front only converts for a client that asks for something else.
+#
+# The buffer is the 500 ms librespot asks for when it has the DAC to itself.
+# Behind dmix the hardware buffer is the slave's, not the client's, so a
+# shorter one here would undo the Wi-Fi headroom it was sized for.
+#
+# The players run as different users (librespot as root in a user namespace,
+# shairport-sync as its own), so the shared memory and semaphores dmix
+# coordinates through are keyed without the uid and readable by everyone.
+
+pcm.{{ spotify_shared_pcm }} {
+    type plug
+    slave.pcm "{{ spotify_shared_pcm }}_dmix"
+    hint {
+        show on
+        description "{{ spotify_dac_hw }}, shared by Spotify Connect and AirPlay"
+    }
+}
+
+pcm.{{ spotify_shared_pcm }}_dmix {
+    type dmix
+    ipc_key 70347
+    ipc_key_add_uid false
+    ipc_perm 0666
+    slave {
+        pcm "{{ spotify_dac_hw }}"
+        format S16_LE
+        rate 44100
+        channels 2
+        period_time 100000
+        buffer_time 500000
+    }
+}

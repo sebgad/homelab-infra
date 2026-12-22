@@ -1,0 +1,41 @@
+// {{ ansible_managed }}
+// /etc/shairport-sync.conf -- AirPlay receiver on the Spotify relay.
+//
+// Managed by playbooks/spotify/spotify.yml. Edits here are overwritten on the
+// next run; change the spotify_airplay_* variables in group_vars instead.
+// Anything not set here is the shairport-sync default.
+//
+// Debian builds shairport-sync without AirPlay 2, so this is a classic
+// AirPlay receiver: an iPhone, a Mac and PipeWire's RAOP sink all reach it,
+// but it cannot join an AirPlay 2 multi-room group.
+
+general =
+{
+	// What iPhones and the desktop list it as.
+	name = "{{ spotify_airplay_display_name }}";
+	output_backend = "alsa";
+
+	// The DAC has no hardware volume, so there is no mixer_control_name below
+	// and shairport-sync scales the samples itself - the same as librespot's
+	// softvol.
+};
+
+sessioncontrol =
+{
+	// "yes": a second device that starts playing takes over, instead of being
+	// refused until the first one lets go. In a shared room the phone that
+	// last pressed play wins, which is what Spotify Connect does too.
+	allow_session_interruption = "{{ 'yes' if spotify_airplay_allow_interruption | default(true) | bool else 'no' }}";
+};
+
+alsa =
+{
+	// The dmix PCM from /etc/asound.conf, not the DAC itself: raspotify plays
+	// through the same one, and the hardware opens for one process at a time.
+	output_device = "{{ spotify_shared_pcm }}";
+
+	// Pinned to what the dmix slave runs at, so nothing is resampled on the
+	// way. AirPlay 1 streams 44.1 kHz/16 bit to begin with.
+	output_rate = 44100;
+	output_format = "S16_LE";
+};

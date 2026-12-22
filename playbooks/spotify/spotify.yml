@@ -17,6 +17,18 @@
   become: yes
   gather_facts: yes
 
+  vars:
+    # AirPlay next to Spotify Connect means two players on one DAC, which opens
+    # for one process at a time. With it on, both play to this dmix PCM from
+    # /etc/asound.conf instead of to spotify_alsa_device directly.
+    spotify_airplay: "{{ spotify_airplay_enabled | default(false) | bool }}"
+    spotify_shared_pcm: shared_dac
+    # dmix sits on the hardware itself; plughw: is a plug over the same hw:.
+    spotify_dac_hw: "{{ spotify_alsa_device | default('') | regex_replace('^plughw:', 'hw:') }}"
+    spotify_airplay_display_name: >-
+      {{ spotify_airplay_name
+         | default(spotify_device_name | default(inventory_hostname)) }}
+
   pre_tasks:
     # raspotify dropped ARMv6 (Pi 1, Pi Zero v1), and this repo's Pi OS install
     # script writes the 64-bit image, so anything else here is a surprise worth
@@ -30,6 +42,30 @@
           scripts/rpi-install-lite.sh.
       tags: ['always']
 
+    # Before the role, so librespot is never pointed at a PCM that does not
+    # exist yet. No restart follows a change: alsa-lib re-reads this file
+    # whenever a player opens the device, which both do at every play.
+    - name: Share the DAC between Spotify Connect and AirPlay
+      when: spotify_airplay
+      tags: ['librespot', 'airplay']
+      block:
+        - name: Check there is a DAC to share
+          ansible.builtin.assert:
+            that: spotify_alsa_device | default('') is match('(hw|plughw):')
+            fail_msg: >-
+              spotify_airplay_enabled needs spotify_alsa_device set to the DAC's
+              hardware device (hw:CARD=...,DEV=...) - dmix sits directly on the
+              hardware. Run without AirPlay once to have the playbook list the
+              devices.
+
+        - name: Define the shared PCM in /etc/asound.conf
+          ansible.builtin.template:
+            src: asound.conf.j2
+            dest: /etc/asound.conf
+            owner: root
+            group: root
+            mode: '0644'
+
   roles:
     # Same treatment as every other host: security updates apply themselves,
     # and the timezone is set.
@@ -41,7 +77,9 @@
     - role: audio/librespot
       vars:
         librespot_device_name: "{{ spotify_device_name | default(inventory_hostname) }}"
-        librespot_alsa_device: "{{ spotify_alsa_device | default('') }}"
+        librespot_alsa_device: >-
+          {{ spotify_shared_pcm if spotify_airplay
+             else spotify_alsa_device | default('') }}
         librespot_bitrate: "{{ spotify_bitrate | default(320) }}"
         librespot_format: "{{ spotify_format | default('') }}"
         librespot_mixer_type: "{{ spotify_mixer_type | default('softvol') }}"
@@ -65,6 +103,45 @@
         librespot_wifi_power_save: "{{ spotify_wifi_power_save | default(false) }}"
         librespot_wifi_interface: "{{ spotify_wifi_interface | default('wlan0') }}"
 
+  tasks:
+    # ==========================================================================
+    # AirPlay (shairport-sync)
+    # ==========================================================================
+    # An AirPlay receiver beside the Connect endpoint, for the iPhone and for
+    # the Linux desktop, whose PipeWire lists it as an ordinary output. From
+    # Debian's own archive: classic AirPlay, no nqptp, nothing to pin. It needs
+    # avahi-daemon to be found, which the role above has already made sure of.
+    #
+    # Turning spotify_airplay_enabled back off moves librespot back onto the
+    # DAC, but leaves shairport-sync installed and running - stop it by hand.
+    - name: Set up the AirPlay receiver
+      when: spotify_airplay
+      tags: ['airplay']
+      block:
+        - name: Install shairport-sync
+          ansible.builtin.apt:
+            name: shairport-sync
+            state: present
+            update_cache: yes
+            cache_valid_time: 3600
+
+        # After the install, so the package's own conffile is already in place
+        # and dpkg has nothing to ask about; it keeps this one on upgrade.
+        - name: Configure shairport-sync
+          ansible.builtin.template:
+            src: shairport-sync.conf.j2
+            dest: /etc/shairport-sync.conf
+            owner: root
+            group: root
+            mode: '0644'
+          notify: Restart shairport-sync
+
+        - name: Enable and start shairport-sync
+          ansible.builtin.systemd:
+            name: shairport-sync
+            state: started
+            enabled: yes
+
   post_tasks:
     - name: Check that the service is running
       ansible.builtin.systemd:
@@ -83,6 +160,32 @@
           devices are only offered to accounts with Premium, and only on the
           same LAN segment, since discovery is mDNS.
       tags: ['verify']
+
+    - name: Check that the AirPlay receiver is running
+      ansible.builtin.systemd:
+        name: shairport-sync
+      register: spotify_airplay_state
+      changed_when: false
+      when: spotify_airplay
+      tags: ['verify', 'airplay']
+
+    - name: Report the AirPlay receiver
+      ansible.builtin.debug:
+        msg: >-
+          shairport-sync is
+          {{ spotify_airplay_state.status.ActiveState | default('unknown') }}.
+          It should appear as an AirPlay speaker named
+          "{{ spotify_airplay_display_name }}"
+          on iPhones and Macs, and as an output device on a desktop whose
+          PipeWire loads module-raop-discover - see docs/spotify-relay.md.
+      when: spotify_airplay
+      tags: ['verify', 'airplay']
+
+  handlers:
+    - name: Restart shairport-sync
+      ansible.builtin.systemd:
+        name: shairport-sync
+        state: restarted
 
 # ============================================================================
 # Home Assistant control over MQTT

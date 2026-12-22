@@ -43,6 +43,12 @@
 # Appended after the stock settings, under its own [all] filter section:
 # config.txt is read top to bottom and the last setting wins, so
 # dtparam=audio=off here overrides the audio=on that ships above it.
+#
+# The empty dtoverlay= is what makes that true. A dtparam is applied to the
+# overlay loaded last, not to the base device tree, and the stock file loads
+# vc4-kms-v3d above this block - so without it, audio=off lands on the KMS
+# overlay (switching off HDMI audio) and the 3.5 mm jack stays a sound card.
+# An empty dtoverlay= closes that overlay's scope and returns to the base tree.
 - name: Configure the audio hardware in config.txt
   ansible.builtin.blockinfile:
     path: "{{ librespot_boot_config_path }}"
@@ -50,6 +56,7 @@
     block: |
       [all]
       {% if librespot_disable_onboard_audio | bool %}
+      dtoverlay=
       dtparam=audio=off
       {% endif %}
       {% if librespot_dtoverlay | length > 0 %}
