@@ -8,15 +8,18 @@
     # ============================================================================
     # UFW Firewall Configuration
     # ============================================================================
+    # Tagged so the firewall can be applied without touching bind9.
     - name: Set UFW default incoming policy to deny
       community.general.ufw:
         direction: incoming
         policy: deny
+      tags: ['ufw']
 
     - name: Set UFW default outgoing policy to allow
       community.general.ufw:
         direction: outgoing
         policy: allow
+      tags: ['ufw']
 
     - name: Configure UFW firewall rules for SSH and DNS
       community.general.ufw:
@@ -28,10 +31,21 @@
         - { port: "22", protocol: "tcp" }      # SSH
         - { port: "53", protocol: "tcp" }      # DNS TCP
         - { port: "53", protocol: "udp" }      # DNS UDP
+      tags: ['ufw']
+
+    - name: Allow Cockpit from the admin hosts
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ item }}"
+        to_port: "9090"
+        proto: tcp
+      loop: "{{ ADMIN_HOSTS }}"
+      tags: ['ufw']
 
     - name: Enable UFW
       community.general.ufw:
         state: enabled
+      tags: ['ufw']
 
     # ============================================================================
     # Ensure BIND is listening on all interfaces
