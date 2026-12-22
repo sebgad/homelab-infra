@@ -14,9 +14,27 @@
 Description={{ kube_unit_description }}
 After={{ kube_after_targets }}
 Wants={{ kube_wants_targets }}
+# Cap the restarts below: after {{ kube_restart_burst }} starts within {{ kube_restart_interval }}
+# systemd gives up and leaves the unit failed.
+# A broken manifest fails within seconds, so it hits the cap after a few
+# minutes instead of looping forever. A mount guard that times out spends
+# {{ kube_mount_guard_timeout }}s per attempt plus {{ kube_restart_sec }}s between attempts,
+# so it stays under the cap and keeps waiting for its shares.
+StartLimitIntervalSec={{ kube_restart_interval }}
+StartLimitBurst={{ kube_restart_burst }}
 
-{% if kube_mount_guard_paths %}
 [Service]
+# restartPolicy in the manifest only restarts containers that already run. If
+# `podman kube play` itself fails, the unit fails and nothing starts it again.
+# On 2026-12-21 that kept dovecot down for a day after a reboot: its first
+# network setup failed while every pod on the host started at once, AppArmor
+# stopped podman from tearing down the half-built rootless netns, and the
+# retry found port 993 still taken. A second attempt a little later finds a
+# quiet host. Manual stops and clean exits are not restarted.
+Restart=on-failure
+RestartSec={{ kube_restart_sec }}
+{% if kube_mount_guard_paths %}
+
 # Podman resolves a hostPath bind mount once, at container start. If an NFS
 # mount has not landed yet the pod silently binds the empty directory
 # underneath the mountpoint and keeps that view until it is restarted -- which
@@ -24,7 +42,8 @@ Wants={{ kube_wants_targets }}
 # earlier while a valid one sat on the NFS share. A user unit cannot order
 # itself after a system .mount unit, so block here until every share is really
 # mounted. Failing once the timeout runs out is deliberate: a pod that cannot
-# see its data should stop loudly, not come up on stale local files.
+# see its data should fail loudly, not come up on stale local files. Restart=
+# then runs the guard again, so the pod still comes up once the shares land.
 #
 # findmnt, not mountpoint(1). This runs as the plain app user, outside the
 # podman user namespace, while podman resolves these binds inside it -- so a
