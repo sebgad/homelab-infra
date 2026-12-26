@@ -71,6 +71,10 @@ http {
             fastcgi_buffers 16 16k;
             fastcgi_buffer_size 32k;
             fastcgi_read_timeout 300;
+
+            # Roundcube sends this too (its x_frame_options default). Drop its copy
+            # so the one set above is the only one.
+            fastcgi_hide_header X-Frame-Options;
         }
 
         # Deny access to sensitive files
