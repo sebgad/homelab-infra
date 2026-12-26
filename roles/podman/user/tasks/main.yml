@@ -89,6 +89,22 @@
   register: podman_user_info
   tags: ['podman-user-setup']
 
+# useradd hands every new user the first free subordinate range by itself, which
+# is rarely the requested one. Dropped only for a user created just now, which
+# cannot own any files yet; the tasks below then add the requested range.
+- name: Drop the subordinate range useradd picked for a new user
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    regexp: "^{{ podman_user }}:"
+    state: absent
+  loop:
+    - /etc/subuid
+    - /etc/subgid
+  when:
+    - podman_user_before.ansible_facts.getent_passwd[podman_user] is none
+    - podman_user_fixed_subid_start | string | length > 0
+  tags: ['podman-user-setup']
+
 # ============================================================================
 # Get user ID from created or existing user
 # ============================================================================
