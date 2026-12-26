@@ -69,6 +69,9 @@
   become: yes
   gather_facts: yes
 
+  vars:
+    authentik_ldaps_cert_source: "{{ SHARED_CERT_DIRECTORY }}/*.{{ DNS_ZONE.internal.name }}"
+
   tasks:
     # ============================================================================
     # Configure nginx reverse proxy for Authentik
@@ -128,17 +131,63 @@
         nginx_upstream_ssl: true
       tags: ['nginx-reverse-proxy']
 
-    - name: Install acme.sh certificate for Authentik LDAPS
-      ansible.builtin.shell: |
-        {{ PODMAN_SERVER_ACME_HOME }}/acme.sh \
-          --install-cert -d *.{{ DNS_ZONE.internal.name }} \
-          --fullchain-file {{ authentik_datasets.authentik_certs.nfs.client_mount_point }}/fullchain.pem \
-          --key-file {{ authentik_datasets.authentik_certs.nfs.client_mount_point }}/privkey.pem \
-          --ca-file {{ authentik_datasets.authentik_certs.nfs.client_mount_point }}/chain.pem \
-          --home {{ PODMAN_SERVER_ACME_HOME }}
-      environment:
-        LE_WORKING_DIR: "{{ PODMAN_SERVER_ACME_HOME }}"
+    # Copied by the hook acme.yml registered for the internal wildcard, never by
+    # an acme.sh --install-cert of our own: acme.sh keeps one install target per
+    # certificate, so that call takes /srv/certs out of the renewal, and the next
+    # acme.yml run takes authentik out again. That is how LDAPS came to serve a
+    # certificate from June until it had expired.
+    - name: Copy renewed certificates to Authentik in the post_install hook
+      ansible.builtin.blockinfile:
+        path: "{{ authentik_ldaps_cert_source }}/post_install.sh"
+        block: |
+          CERT_SRC="{{ authentik_ldaps_cert_source }}"
+          CERT_DST="{{ authentik_datasets.authentik_certs.nfs.client_mount_point }}"
+
+          # The certs dataset is exported all_squash, so the copies belong to
+          # the user authentik runs as, whoever writes them. Authentik watches
+          # the directory and imports what changes, no restart needed.
+          install -m 0600 "$CERT_SRC/privkey.pem" "$CERT_DST/privkey.pem"
+          install -m 0644 "$CERT_SRC/fullchain.pem" "$CERT_DST/fullchain.pem"
+        marker: "# {mark} Install Authentik LDAPS certificate"
+      tags: ['acme-certificate']
+
+    # The hook itself only runs at the next renewal.
+    - name: Run the post_install hook once
+      ansible.builtin.command:
+        argv:
+          - sh
+          - "{{ authentik_ldaps_cert_source }}/post_install.sh"
       changed_when: true
+      tags: ['acme-certificate']
+
+    - name: Read the fingerprint of the current certificate
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -noout
+          - -fingerprint
+          - -sha256
+          - -in
+          - "{{ authentik_ldaps_cert_source }}/fullchain.pem"
+      register: authentik_ldaps_cert_current
+      changed_when: false
+      tags: ['acme-certificate']
+
+    # Authentik imports the files within moments, or at its hourly run if it
+    # missed the change. The LDAP outpost asks for its settings every 5 minutes.
+    - name: Wait until LDAPS serves the current certificate
+      ansible.builtin.shell: |
+        set -o pipefail
+        timeout 10 openssl s_client -connect 127.0.0.1:{{ authentik_upstream_ldap_port_ssl }} </dev/null 2>/dev/null \
+          | openssl x509 -noout -fingerprint -sha256
+      args:
+        executable: /bin/bash
+      register: authentik_ldaps_cert_served
+      until: authentik_ldaps_cert_served.stdout == authentik_ldaps_cert_current.stdout
+      retries: 48
+      delay: 15
+      changed_when: false
       tags: ['acme-certificate']
 
 - name: Run and verify Authentik deployment
