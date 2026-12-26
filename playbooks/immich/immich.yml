@@ -99,6 +99,14 @@
           - "proxy_read_timeout 600s"
           - "proxy_send_timeout 600s"
           - "send_timeout 600s"
+          # Immich sends these too since v4. Drop its copies so the ones above
+          # are the only ones: a header sent twice is invalid to strict parsers,
+          # and browsers would take Immich's shorter HSTS because it comes first.
+          - "proxy_hide_header Strict-Transport-Security"
+          - "proxy_hide_header X-Content-Type-Options"
+          - "proxy_hide_header X-Frame-Options"
+          - "proxy_hide_header X-XSS-Protection"
+          - "proxy_hide_header Referrer-Policy"
       tags: ['nginx-reverse-proxy']
 
 - name: Run and verify Immich deployment
