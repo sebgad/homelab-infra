@@ -276,6 +276,10 @@ rustdesk. A run scoped to `deploy-app` and `podman-kube-start` skips them, and t
 service comes up but nobody can reach it — UFW drops the traffic silently. Run
 each of those playbooks with `--tags ufw` as well.
 
+Then run `podman_servers` → `egress-filter.yml`, which limits what the service users
+can connect to. It tests itself as the immich user and against nginx, so both have to
+exist first.
+
 ### Phase 7 — verify
 
 - `monitoring` → `monitoring.yml`, then check the ZFS snapshot and backup-job dashboards

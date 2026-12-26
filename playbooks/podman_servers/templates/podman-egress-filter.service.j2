@@ -1,0 +1,19 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Egress filter for the podman service users
+# Not nftables.service: that one flushes the whole ruleset, UFW's included.
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f {{ podman_egress_ruleset }}
+ExecReload=/usr/sbin/nft -f {{ podman_egress_ruleset }}
+ExecStop=/usr/sbin/nft delete table inet podman_egress
+
+[Install]
+WantedBy=sysinit.target

@@ -264,6 +264,14 @@ their asserts.
 `nginx_upstream_ssl`, and the security headers listed in
 [roles/nginx-reverse-proxy/defaults/main.yml](../roles/nginx-reverse-proxy/defaults/main.yml).
 
+### Connections to the LAN or to other services
+
+Service users reach the internet, DNS and the host's nginx (443). Everything else on
+the host, the LAN and the storage network is refused, for a new service too. If it
+needs such a connection, add it to `podman_egress_host_exceptions` (another service's
+port on this host) or `podman_egress_lan_exceptions` in
+`group_vars/podman_servers/env.yml` and run `playbooks/podman_servers/egress-filter.yml`.
+
 ## 8. Deploy and verify
 
 Run the service's playbook against `production` from the **Playbook Runner** dashboard — ▶ on the
@@ -298,5 +306,6 @@ curl -I https://<service>.<zone>
 - [ ] `playbooks/<service>/<app>.yml` with tagged plays
 - [ ] Dataset keys match pod volume names
 - [ ] `zfs.owner`/`zfs.group` match the container's runtime UID
+- [ ] Egress exception added, if it connects to the LAN or another service's port
 - [ ] Deployed and reachable through nginx
 

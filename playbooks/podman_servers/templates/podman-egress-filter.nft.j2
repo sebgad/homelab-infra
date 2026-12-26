@@ -1,0 +1,52 @@
+#!/usr/sbin/nft -f
+# {{ ansible_managed }}
+# What the rootless service users may connect to. Rules and exceptions:
+# podman_egress_* in group_vars/podman_servers/env.yml.
+
+# Created first so that the delete works on the first load too. The whole file is
+# one transaction: there is no moment without a filter during a reload.
+table inet podman_egress
+delete table inet podman_egress
+
+table inet podman_egress {
+    chain output {
+        type filter hook output priority filter; policy accept;
+
+        # Service users and their subordinate IDs. Not written as "everyone but":
+        # packets without a socket owner, the kernel's NFS client among them, match
+        # neither form and have to pass.
+        meta skuid { 1001-59999, 100000-4294967293 } jump service_user
+    }
+
+    chain service_user {
+        ct state established,related accept
+
+        ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept
+        fib daddr type local goto to_host
+
+{% for rule in podman_egress_lan_exceptions %}
+        meta skuid {{ rule.uid }} ip daddr {{ rule.address }} tcp dport {{ rule.port }} accept comment "{{ rule.comment }}"
+{% endfor %}
+{% if podman_egress_lan_uids | length > 0 %}
+        meta skuid { {{ podman_egress_lan_uids | join(', ') }} } ip daddr {{ LAN_SUBNET }} ip daddr != { {{ podman_egress_protected_hosts | join(', ') }} } accept
+{% endif %}
+
+        ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } goto blocked
+        ip6 daddr { fc00::/7, fe80::/10, ff00::/8 } goto blocked
+    }
+
+    # The host's own addresses, loopback included.
+    chain to_host {
+        tcp dport { {{ podman_egress_host_ports | join(', ') }} } accept
+{% for rule in podman_egress_host_exceptions %}
+        meta skuid {{ rule.uid }} tcp dport {{ rule.port }} accept comment "{{ rule.comment }}"
+{% endfor %}
+        goto blocked
+    }
+
+    chain blocked {
+        counter
+        meta l4proto tcp reject with tcp reset
+        reject with icmpx type admin-prohibited
+    }
+}

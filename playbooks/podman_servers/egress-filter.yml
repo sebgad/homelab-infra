@@ -1,0 +1,86 @@
+---
+# Limits what the rootless service users can connect to. UFW only filters what
+# comes in. Design: docs/superpowers/specs/2026-12-26-podman-egress-filter-design.md
+#
+# To switch it off on the host: systemctl disable --now podman-egress-filter
+- name: Filter outgoing connections of the podman service users
+  hosts: podman_servers
+  become: yes
+  gather_facts: no
+  tags: ['egress-filter']
+
+  vars:
+    podman_egress_ruleset: /etc/podman-egress-filter.nft
+    # Any service user without an exception for the ports tested below.
+    podman_egress_test_user: "{{ immich_user }}"
+    podman_egress_checks:
+      - { address: "127.0.0.1", port: 443, open: true }
+      - { address: "127.0.0.53", port: 53, open: true }
+      - { address: "127.0.0.1", port: 22, open: false }
+      - { address: "127.0.0.1", port: 9090, open: false }
+      - { address: "{{ STORAGE_NFS_SERVER }}", port: 2049, open: false }
+
+  tasks:
+    - name: Install nftables
+      ansible.builtin.apt:
+        name: nftables
+        state: present
+
+    - name: Write the ruleset
+      ansible.builtin.template:
+        src: podman-egress-filter.nft.j2
+        dest: "{{ podman_egress_ruleset }}"
+        owner: root
+        group: root
+        mode: '0644'
+        validate: /usr/sbin/nft -c -f %s
+
+    - name: Write the systemd unit
+      ansible.builtin.template:
+        src: podman-egress-filter.service.j2
+        dest: /etc/systemd/system/podman-egress-filter.service
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Load the filter and test it
+      block:
+        # Reloaded, not restarted: a reload swaps the table in one step. It
+        # starts the unit if it is not running.
+        - name: Load the filter now and at every boot
+          ansible.builtin.systemd:
+            name: podman-egress-filter.service
+            state: reloaded
+            enabled: true
+            daemon_reload: true
+
+        - name: Connect as a service user
+          ansible.builtin.command:
+            argv:
+              - runuser
+              - -u
+              - "{{ podman_egress_test_user }}"
+              - --
+              - timeout
+              - '3'
+              - bash
+              - -c
+              - "exec 3<>/dev/tcp/{{ item.address }}/{{ item.port }}"
+          loop: "{{ podman_egress_checks }}"
+          loop_control:
+            label: "{{ item.address }}:{{ item.port }} {{ 'open' if item.open else 'blocked' }}"
+          register: podman_egress_check
+          changed_when: false
+          failed_when: (podman_egress_check.rc == 0) != item.open
+          when: not ansible_check_mode
+
+      rescue:
+        - name: Take the filter down again
+          ansible.builtin.systemd:
+            name: podman-egress-filter.service
+            state: stopped
+            enabled: false
+
+        - name: Report the failure
+          ansible.builtin.fail:
+            msg: "The egress filter did not behave as expected and is off again. See the failed task above."
