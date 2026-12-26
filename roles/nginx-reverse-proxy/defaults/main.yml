@@ -30,12 +30,16 @@ nginx_lan_only_locations: []
 # requests still show in the access log as 502. HTTPS vhosts only.
 nginx_log_query_strings: true
 
+# X-Forwarded-For is $remote_addr, not $proxy_add_x_forwarded_for: nothing sits
+# in front of this nginx, so an address the client sends along is made up, and
+# apps that read the first entry (authentik) would log it as the client's. The
+# playbooks with proxy_headers of their own do the same.
 proxy_headers: |
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
         proxy_set_header Connection "upgrade";
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
 
