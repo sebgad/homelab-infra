@@ -1,0 +1,25 @@
+---
+# https front for llama.cpp's OpenAI API on the desktop, LAN-only like every
+# vhost in the internal zone. HyCanvas refuses AI providers without https.
+- name: Configure nginx for the LLM API
+  hosts: podman_servers
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Generate nginx site configuration for the LLM API
+      ansible.builtin.import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "llm-api"
+        nginx_upstream_server: "{{ OLLAMA_API_UPSTREAM_URL }}:{{ OLLAMA_API_UPSTREAM_PORT }}"
+        nginx_domain: "{{ OLLAMA_API_URL }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+        # A reply arrives only once it is fully generated, and requests queue
+        # behind each other: the server works on one at a time.
+        extra_params:
+          - "proxy_read_timeout 300s"
+      tags: ['nginx-reverse-proxy']
