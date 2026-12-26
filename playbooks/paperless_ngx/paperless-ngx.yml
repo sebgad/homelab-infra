@@ -71,7 +71,25 @@
         app_user: "{{ paperless_user }}"
         app_datasets: "{{ paperless_datasets }}"
         app_k8s_manifest_path: "{{ paperless_k8s_manifest_path }}"
-        app_podman_secrets: "{{ paperless_podman_secrets }}"
+        app_podman_secrets: >-
+          {{ paperless_podman_secrets
+             | combine({'socialaccount_providers': paperless_socialaccount_providers | to_json}
+                       if paperless_use_sso | bool else {}) }}
+        # Kept out of the manifest, whose diffs are shown.
+        paperless_socialaccount_providers:
+          openid_connect:
+            OAUTH_PKCE_ENABLED: true
+            APPS:
+              - provider_id: authentik
+                name: authentik
+                client_id: "{{ paperless_sso_client_id }}"
+                secret: "{{ paperless_sso_secret_key }}"
+                settings:
+                  server_url: >-
+                    {{ 'https://authentik.' ~ DNS_ZONE.external.name
+                       ~ '/application/o/paperless/.well-known/openid-configuration' }}
+                  fetch_userinfo: true
+            SCOPE: [openid, profile, email]
       tags: ['deploy-app']
 
 - name: Generate SSL certificate and configure nginx for Paperless

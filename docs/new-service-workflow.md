@@ -147,6 +147,11 @@ dict inside the vault:
 These keys become the `secretKeyRef` keys in the pod manifest. Never put secret values in
 `env.yml`, and never commit a decrypted vault.
 
+The manifest is written with its diff shown, so a secret belongs in it only as a
+`secretKeyRef`, also when it is part of a longer value (`socialaccount_providers` in
+`playbooks/paperless_ngx/paperless-ngx.yml` is an example). A task that writes a secret into
+any other file needs `diff: false`, or `--diff` prints it.
+
 ## 6. Create the k8s pod manifest
 
 `playbooks/<service>/templates/k8s/deployment.yml.j2` — the path is fixed, because

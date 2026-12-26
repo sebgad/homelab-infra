@@ -110,6 +110,7 @@
         src: templates/config.php.j2
         dest: "{{ NETCUP_DATASETS.config.nfs.client_mount_point }}/config.php"
         mode: '0644'
+      diff: false # the file carries the Netcup API key and password
       tags: ['deploy-app']
 
     - name: Change file permissions for config.php

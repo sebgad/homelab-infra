@@ -209,6 +209,7 @@
         owner: root
         group: telegraf
         mode: '0640'
+      diff: false # the file carries the InfluxDB token
       notify: Restart ZFS snapshot Telegraf agent
 
     - name: Deploy Telegraf systemd unit for ZFS snapshot metrics

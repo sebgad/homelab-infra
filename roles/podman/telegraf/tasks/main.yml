@@ -37,6 +37,7 @@
     src: telegraf.conf.j2
     dest: "{{ telegraf_config_dir }}/telegraf.conf"
     mode: '0600'
+  diff: false # the file carries the InfluxDB token
   register: telegraf_config
 
 - name: Deploy Telegraf systemd user unit

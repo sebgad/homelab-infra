@@ -21,7 +21,9 @@
         dest: /usr/local/bin/podman_monitor.py
         owner: root
         group: root
-        mode: '0755'
+        # The script carries the MQTT password. Only root runs it.
+        mode: '0700'
+      diff: false
 
     - name: Install podman-monitor systemd service
       ansible.builtin.copy:

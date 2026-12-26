@@ -35,6 +35,7 @@
         src: config/config.inc.php.j2
         dest: "{{ roundcube_k8s_root_path }}/storage/roundcube-config/config.inc.php"
         mode: '0664'
+      diff: false # the file carries the OAuth client secret
       tags: ['copy-config-to-nfs']
 
 - name: Deploy webserver config template to webserver config path

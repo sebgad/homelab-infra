@@ -227,6 +227,7 @@
         owner: root
         group: root
         mode: '0700'
+      diff: false # the file carries the MQTT password
       notify: Restart spotify-mqtt-control
 
     - name: Install the MQTT control systemd unit

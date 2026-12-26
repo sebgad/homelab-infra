@@ -545,6 +545,7 @@
         owner: root
         group: root
         mode: '0600'
+      diff: false # the file is a key
 
     # ============================================================================
     # File Creation - Systemd Services

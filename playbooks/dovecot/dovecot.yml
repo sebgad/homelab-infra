@@ -156,7 +156,16 @@
           {{ dovecot_datasets['dovecot-conf_d'].nfs.client_mount_point }}/{{ item | basename | replace('.j2', '') }}
         mode: '0644'
       with_fileglob:
-        - "./templates/conf.d/*.j2"
+        - "./templates/conf.d/*.conf.j2"
+      tags: ['copy-config-to-nfs']
+
+    # Apart from the loop above, which may show its diffs.
+    - name: Render the password file to the Podman server
+      ansible.builtin.template:
+        src: conf.d/passwd.j2
+        dest: "{{ dovecot_datasets['dovecot-conf_d'].nfs.client_mount_point }}/passwd"
+        mode: '0644'
+      diff: false # the file carries the password hashes
       tags: ['copy-config-to-nfs']
   # ============================================================================
   # Start dovecot kube service
