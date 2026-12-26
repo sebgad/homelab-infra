@@ -92,14 +92,9 @@
         x_xss_protection: "1; mode=block"
         x_frame_options: "SAMEORIGIN"
         x_content_type_options: "nosniff"
-        # Mirrors the CSP immich ships in /usr/src/app/server/helmet.json
-        # (opt-in there via IMMICH_HELMET_FILE); served from nginx instead so
-        # every security header for this vhost lives in one place.
-        content_security_policy: >-
-          default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' https://www.gstatic.com; style-src
-          'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' blob:
-          https://pay.futo.org https://static.immich.cloud https://tiles.immich.cloud; worker-src 'self' blob:;
-          frame-src 'none'; frame-ancestors 'self'; form-action 'self'; object-src 'none'; base-uri 'self'
+        # No content_security_policy here: Immich sends its own since v4, with
+        # looser rules on single endpoints such as the email template preview.
+        # A second policy from nginx applies on top and blocks what those allow.
         extra_params:
           - "proxy_read_timeout 600s"
           - "proxy_send_timeout 600s"
