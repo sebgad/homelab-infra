@@ -62,6 +62,19 @@
       tags:
         - "podman_service"
 
+    # The role covers the files it installs. The top directory, the hooks and
+    # older files kept the number of a former group, and whichever group got
+    # that number next could have read the mail server's private key.
+    - name: Hand the whole certificate directory to the ssl-cert group
+      ansible.builtin.file:
+        path: "{{ SHARED_CERT_DIRECTORY }}"
+        state: directory
+        recurse: true
+        owner: root
+        group: ssl-cert
+      tags:
+        - "cert-permissions"
+
     - name: Restart Cockpit to apply new certificate
       ansible.builtin.systemd:
         name: cockpit.socket
