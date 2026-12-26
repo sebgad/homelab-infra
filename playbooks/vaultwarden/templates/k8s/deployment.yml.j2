@@ -77,6 +77,11 @@ spec:
           value: 0
         - name: SSO_ONLY
           value: true # Set to true to disable email+master password login and require SSO
+        # SIGNUPS_ALLOWED does not cover SSO: without this, the first login of
+        # anyone authentik lets in creates an account. For a new user, set it to
+        # "true" for their first login.
+        - name: SSO_SIGNUPS_ALLOWED
+          value: "false"
         - name: SSO_SIGNUPS_MATCH_EMAIL
           value: true # Match first SSO login to existing account by email
         # Needs Vaultwarden 1.38.0+. Lets a user trust a device, so an SSO login
