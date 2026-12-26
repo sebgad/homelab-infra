@@ -335,3 +335,108 @@
         or NEXTCLOUD_PODMAN_SECRETS.talk_turn_secret not in nextcloud_talk_turn_current.stdout
       no_log: true
       tags: ['talk-register']
+
+    # ============================================================================
+    # Login security: app passwords only for clients, two-factor login enforced
+    # ============================================================================
+    # hide_default_login (sociallogin) only hides the password form, and WebDAV
+    # took the account password, so an account without a second factor fell to
+    # its password alone. token_auth_enforced makes apps and WebDAV take app
+    # passwords only; the enforcement makes every web login, password or SSO,
+    # ask for the second factor - except for the device accounts in the exempt
+    # group, which only sync through app passwords. App passwords never ask for
+    # a second factor, so no client has to be paired again.
+    - name: Login security
+      tags: ['login-security']
+      become: true
+      become_user: "{{ NEXTCLOUD_USER }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      vars:
+        nextcloud_occ: "podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend php occ"
+        nextcloud_2fa_exempting: "{{ nextcloud_2fa_enforced | bool and nextcloud_2fa_excluded_users | length > 0 }}"
+        # What `occ twofactorauth:enforce` prints for the wanted state.
+        nextcloud_2fa_wanted: >-
+          {{ ('Two-factor authentication is enforced for all users'
+              ~ ((', except members of ' ~ nextcloud_2fa_excluded_group) if nextcloud_2fa_exempting | bool else ''))
+             if nextcloud_2fa_enforced | bool
+             else 'Two-factor authentication is not enforced' }}
+        nextcloud_exempt_members: >-
+          {{ (nextcloud_groups.stdout | from_json).get(nextcloud_2fa_excluded_group, [])
+             if nextcloud_groups.stdout is defined else [] }}
+      block:
+        - name: Read token_auth_enforced
+          ansible.builtin.command: "{{ nextcloud_occ }} config:system:get token_auth_enforced"
+          register: nextcloud_token_auth
+          changed_when: false
+          failed_when: nextcloud_token_auth.rc > 1
+
+        - name: Set token_auth_enforced
+          ansible.builtin.command: >-
+            {{ nextcloud_occ }} config:system:set token_auth_enforced
+            --type=boolean --value={{ nextcloud_token_auth_enforced | bool | lower }}
+          when: nextcloud_token_auth.stdout | trim != nextcloud_token_auth_enforced | bool | lower
+          changed_when: true
+
+        - name: List the Nextcloud users
+          ansible.builtin.command: "{{ nextcloud_occ }} user:list --output=json"
+          register: nextcloud_users
+          changed_when: false
+
+        - name: Check the accounts exempt from two-factor login exist
+          ansible.builtin.assert:
+            that: >-
+              nextcloud_2fa_excluded_users
+              | difference(nextcloud_users.stdout | from_json | list) | length == 0
+            fail_msg: >-
+              nextcloud_2fa_excluded_users names accounts Nextcloud does not have:
+              {{ nextcloud_2fa_excluded_users | difference(nextcloud_users.stdout | from_json | list) | join(', ') }}
+            quiet: true
+
+        - name: List the Nextcloud groups
+          ansible.builtin.command: "{{ nextcloud_occ }} group:list --output=json"
+          register: nextcloud_groups
+          changed_when: false
+
+        - name: Create the group exempt from two-factor login
+          ansible.builtin.command: "{{ nextcloud_occ }} group:add {{ nextcloud_2fa_excluded_group | quote }}"
+          when:
+            - nextcloud_2fa_exempting | bool
+            - nextcloud_2fa_excluded_group not in (nextcloud_groups.stdout | from_json)
+          changed_when: true
+
+        - name: Add the exempt accounts to the group
+          ansible.builtin.command: >-
+            {{ nextcloud_occ }} group:adduser {{ nextcloud_2fa_excluded_group | quote }} {{ item | quote }}
+          loop: >-
+            {{ nextcloud_2fa_excluded_users | difference(nextcloud_exempt_members)
+               if nextcloud_2fa_exempting | bool else [] }}
+          changed_when: true
+
+        - name: Remove accounts the inventory no longer exempts
+          ansible.builtin.command: >-
+            {{ nextcloud_occ }} group:removeuser {{ nextcloud_2fa_excluded_group | quote }} {{ item | quote }}
+          loop: "{{ nextcloud_exempt_members | difference(nextcloud_2fa_excluded_users) }}"
+          changed_when: true
+
+        - name: Read the two-factor enforcement
+          ansible.builtin.command: "{{ nextcloud_occ }} twofactorauth:enforce"
+          register: nextcloud_2fa_state
+          changed_when: false
+
+        # --on sets the enforced and excluded groups to exactly what is given.
+        - name: Enforce two-factor login as configured
+          ansible.builtin.command: >-
+            {{ nextcloud_occ }} twofactorauth:enforce
+            {{ '--on' if nextcloud_2fa_enforced | bool else '--off' }}
+            {{ ('--exclude=' ~ nextcloud_2fa_excluded_group | quote) if nextcloud_2fa_exempting | bool else '' }}
+          register: nextcloud_2fa_set
+          when: nextcloud_2fa_state.stdout | trim != nextcloud_2fa_wanted | trim
+          changed_when: true
+
+        - name: Check the enforcement took
+          ansible.builtin.assert:
+            that: nextcloud_2fa_set.stdout | trim == nextcloud_2fa_wanted | trim
+            fail_msg: "occ reports: {{ nextcloud_2fa_set.stdout }} - wanted: {{ nextcloud_2fa_wanted }}"
+            quiet: true
+          when: nextcloud_2fa_set is not skipped
