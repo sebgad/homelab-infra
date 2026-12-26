@@ -1,0 +1,120 @@
+---
+- name: Create user and store uuid
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    - name: Setup podman user
+      ansible.builtin.import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ hycanvas_user }}"
+        podman_user_fixed_uid: "{{ hycanvas_user_uid | default('') }}"
+        podman_user_fixed_gid: "{{ hycanvas_user_gid | default('') }}"
+        podman_user_fixed_subid_start: "{{ hycanvas_user_subid_start | default('') }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts', 'podman-kube-start']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+  tasks:
+    - name: Set podman user facts from podman_servers
+      ansible.builtin.set_fact:
+        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets']
+
+- name: Create ZFS datasets on NFS servers
+  hosts: nfs_servers
+  become: yes
+  roles:
+    - role: storage/zfs-nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+    datasets: "{{ hycanvas_datasets }}"
+  tags: ["create-zfs-datasets"]
+
+- name: Create NFS mounts on podman servers
+  hosts: podman_servers
+  become: yes
+  roles:
+    - role: storage/nfs
+  vars:
+    podman_user_uid: "{{ podman_user_uid }}"
+    podman_subuid_start: "{{ podman_subuid_start }}"
+
+    datasets: "{{ hycanvas_datasets }}"
+  tags: ["create-nfs-mounts"]
+
+- name: Deploy HyCanvas via Podman
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+  tasks:
+    - name: Deploy HyCanvas via Podman
+      ansible.builtin.import_role:
+        name: podman/deploy-app
+        tasks_from: main
+      vars:
+        app_name: "{{ hycanvas_app_name }}"
+        app_user: "{{ hycanvas_user }}"
+        app_datasets: "{{ hycanvas_datasets }}"
+        app_k8s_manifest_path: "{{ hycanvas_k8s_manifest_path }}"
+        app_podman_secrets: "{{ hycanvas_podman_secrets }}"
+      tags: ['deploy-app']
+
+- name: Generate SSL certificate and configure nginx for HyCanvas
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # ============================================================================
+    # Configure nginx reverse proxy for HyCanvas
+    # ============================================================================
+    - name: Generate nginx site configuration for HyCanvas
+      become: yes
+      ansible.builtin.import_role:
+        name: nginx-reverse-proxy
+        tasks_from: main
+      vars:
+        app_name: "{{ hycanvas_app_name }}"
+        nginx_upstream_server: "{{ hycanvas_upstream_server }}:{{ hycanvas_upstream_port }}"
+        nginx_domain: "{{ hycanvas_domain }}"
+        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+        # Uploads arrive in 8 MiB chunks, so the role's 20M body limit is enough
+        # for files of any size.
+        referrer_policy: "strict-origin-when-cross-origin"
+        x_frame_options: "SAMEORIGIN"
+        x_content_type_options: "nosniff"
+        # The realtime websocket is quiet while nobody edits, and an export can
+        # take minutes.
+        extra_params:
+          - "proxy_read_timeout 600s"
+          - "proxy_send_timeout 600s"
+      tags: ['nginx-reverse-proxy']
+
+- name: Run and verify HyCanvas deployment
+  hosts: podman_servers
+  become: yes
+  gather_facts: yes
+
+  tasks:
+  # ============================================================================
+  # Start HyCanvas kube service
+  # ============================================================================
+    - name: Start kube service as podman user
+      ansible.builtin.systemd:
+        name: "{{ hycanvas_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become: true
+      become_user: "{{ hycanvas_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['podman-kube-start']

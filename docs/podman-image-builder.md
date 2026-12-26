@@ -1,7 +1,7 @@
 # Podman image builder
 
-The `sebgad/*` images (`nextcloud-fpm-alpine-updated`, `nginx-stable-alpine-updated`,
-`vaultwarden-alpine-updated`, see [image-update-strategy.md](image-update-strategy.md))
+The `sebgad/*` images (`hycanvas-immich`, `nextcloud-fpm-alpine-updated`,
+`nginx-stable-alpine-updated`, `vaultwarden-alpine-updated`, see [image-update-strategy.md](image-update-strategy.md))
 are rebuilt daily on a VM of their own. The VM builds them, pushes them to Docker Hub,
 scans the published images with trivy, sends a summary to the monitoring InfluxDB and
 powers itself off.
@@ -25,7 +25,12 @@ this repository does not manage yet). From there, all system units on the VM:
 | | `podman-images-sync.service` | clones podman-images, or resets it to `origin/main` |
 | | `podman-images-build.service` | `create-podman-images.sh` with rootless podman |
 | after the build | `podman-images-report.service` | sends the results to InfluxDB, whether the build succeeded or not |
-| boot + 40 min | `podman-images-poweroff.timer` | powers the VM off, finished or not |
+| boot + 90 min | `podman-images-poweroff.timer` | powers the VM off, finished or not |
+
+The other images only upgrade packages. `hycanvas-immich` compiles HyCanvas from
+source and runs its tests, and sets the size of the VM: 4 GB of memory and 2 cores.
+A build limited to 1.4 GB fails. With 3 GB and one Ryzen 3600 core it takes 10 minutes,
+plus the download of the base images.
 
 To keep the VM up for maintenance, stop the poweroff timer first:
 
