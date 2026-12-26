@@ -2,18 +2,36 @@
 # For configuration options and examples, please see:
 # https://gethomepage.dev/configs/settings/
 
+title: Home
+description: Launcher for the services at home
+
+# Fixed theme and palette: custom.css is written for exactly this combination.
+# Setting them also removes the theme and colour switches from the page.
+theme: dark
+color: slate
+
 headerStyle: clean
+cardStyle: hairline
+hideVersion: true
 
+# Group names have to match services.yaml. Their order here is the order on the
+# page.
 layout:
-  Network:
-    FritzBox:
-      style: row
-      columns: 4
+  Everyday:
+    style: row
+    columns: 4
+  Smart Home:
+    style: row
+    columns: 4
+    initiallyCollapsed: true
+  Admin:
+    style: row
+    columns: 4
+    initiallyCollapsed: true
 
-providers:
-  openweathermap: openweathermapapikey
-  weatherapi: weatherapiapikey
-
-background:
-  image: https://images.unsplash.com/photo-1502790671504-542ad42d5189?auto=format&fit=crop&w=2560&q=80
-  opacity: 10
+# Typing anywhere on the page opens this search over the tiles.
+quicklaunch:
+  searchDescriptions: true
+  hideInternetSearch: true
+  hideVisitURL: true
+  mobileButtonPosition: bottom-right

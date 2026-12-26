@@ -1,0 +1,181 @@
+/*
+ * Look of the launcher, on top of theme "dark" and colour "slate" from
+ * settings.yaml. Homepage does not document its class names, so after an update
+ * that breaks the look, compare the selectors below with the page's markup.
+ * Everything here is cosmetic: without it the page still works.
+ */
+
+:root {
+  --launcher-card: rgb(148 163 184 / 0.07);
+  --launcher-card-hover: rgb(148 163 184 / 0.14);
+  --launcher-border: rgb(148 163 184 / 0.14);
+  --launcher-accent: rgb(125 211 252 / 0.55);
+}
+
+/*
+ * Background: plain dark with a soft gradient, no picture to load. Homepage
+ * paints the first three itself, hence !important. The gradient sits on
+ * #page_wrapper, which does not scroll.
+ */
+html,
+body,
+#__next {
+  background: #0b1120 !important;
+}
+
+#page_wrapper {
+  background:
+    radial-gradient(60rem 36rem at 12% -8%, rgb(56 189 248 / 0.16), transparent 70%),
+    radial-gradient(52rem 34rem at 95% 0%, rgb(129 140 248 / 0.15), transparent 70%);
+}
+
+#inner_wrapper > .container {
+  max-width: 80rem;
+}
+
+/* Header: date and time on the left, weather on the right. */
+#information-widgets {
+  margin-top: 2.5rem;
+  padding: 0 0.25rem;
+}
+
+#information-widgets-right {
+  justify-content: space-between;
+  row-gap: 0.75rem;
+}
+
+.information-widget-datetime span {
+  color: #f1f5f9;
+  font-size: clamp(1.2rem, 0.9rem + 1.4vw, 1.5rem);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+/* Group headings, with an arrow that is always visible, not only on hover. */
+.services-group {
+  margin-bottom: 1.25rem;
+}
+
+.services-group > button {
+  gap: 0.375rem;
+  padding: 0.25rem;
+  border-radius: 0.5rem;
+}
+
+.services-group > button svg {
+  margin-left: 0;
+  color: #94a3b8;
+  font-size: 1.125rem;
+  opacity: 1;
+}
+
+/* Down when open, right when collapsed. Homepage points it up when collapsed. */
+.services-group > button[aria-expanded="false"] svg {
+  rotate: -90deg;
+  transform: none;
+}
+
+.services-group > button:hover :is(h2, svg) {
+  color: #f1f5f9;
+}
+
+.service-group-name {
+  color: #94a3b8;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* The panel clips its content, so leave room for the lift and the focus ring. */
+.services-list {
+  gap: 0.75rem;
+  margin-top: 0.375rem;
+  padding: 0.25rem;
+}
+
+/* Cards */
+.service-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+  margin-bottom: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--launcher-border);
+  border-radius: 0.875rem;
+  background: var(--launcher-card);
+  box-shadow: none;
+  transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+.service-card:hover {
+  border-color: var(--launcher-accent);
+  background: var(--launcher-card-hover);
+  transform: translateY(-2px);
+}
+
+.service-card:focus-within:has(:focus-visible) {
+  border-color: var(--launcher-accent);
+  outline: 2px solid var(--launcher-accent);
+}
+
+.service-card a:focus-visible {
+  outline: none;
+}
+
+.service-name {
+  color: #f1f5f9;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.service-description {
+  margin-top: 0.125rem;
+  color: #a3b1c6;
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+/* The leaf is a dark green that disappears on a dark card. */
+.service[data-name="Paperless-ngx"] .service-icon img {
+  filter: brightness(2.4);
+}
+
+/* Widget values in a card, currently only the FRITZ!Box */
+.service-block {
+  margin: 0.25rem 0.125rem 0;
+  border-radius: 0.5rem;
+  white-space: nowrap;
+}
+
+.service-block-value {
+  color: #f1f5f9;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.service-block-label {
+  color: #a3b1c6;
+  font-size: 0.625rem;
+  font-weight: 500;
+}
+
+/* Launcher search */
+dialog {
+  border: 1px solid var(--launcher-border);
+  border-radius: 0.875rem;
+  overflow: hidden;
+}
+
+dialog li .text-xs {
+  color: #a3b1c6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .service-card,
+  .service-card:hover {
+    transform: none;
+    transition: none;
+  }
+}

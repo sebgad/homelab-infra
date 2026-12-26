@@ -4,14 +4,13 @@
 
 - datetime:
     locale: de
+    text_size: xl
     format:
-        dateStyle: long
-        timeStyle: long
-
-- resources:
-    cpu: true
-    memory: true
-    disk: /
+      weekday: long
+      day: numeric
+      month: long
+      hour: "2-digit"
+      minute: "2-digit"
 
 - openmeteo:
     label: Ettlingen # optional
@@ -21,7 +20,4 @@
     units: metric # or imperial
     cache: 5 # Time in minutes to cache API responses, to stay within limits
     format: # optional, Intl.NumberFormat options
-      maximumFractionDigits: 1
-
-
-
+      maximumFractionDigits: 0

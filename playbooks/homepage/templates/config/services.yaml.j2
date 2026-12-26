@@ -1,113 +1,120 @@
 ---
 # For configuration options and examples, please see:
 # https://gethomepage.dev/configs/services/
+#
+# Group names have to match the layout in settings.yaml.
 
-- Homeassistant:
-    - Homeassistant:
-        href: https://homeassistant.{{ ROOT_DOMAIN }}
-        description: Home Assistant for our happy home
-        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/home-assistant.svg
-
-    - InfluxDB:
-        href: https://homeassistant-influxdb.{{ DNS_ZONE.internal.name }}
-        description: InfluxDB for our happy home
-        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/influxdb.svg
-
-    - Grafana:
-        href: https://homeassistant-grafana.{{ ROOT_DOMAIN }}
-        description: Grafana for our happy home
-        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/grafana.svg
-
-    - Emqx:
-        href: https://homeassistant-emqx.{{ DNS_ZONE.internal.name }}
-        description: EMQX for our happy home
-        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/emqx.svg
-
-    - Zigbee2MQTT:
-        href: https://homeassistant-zigbee2mqtt.{{ DNS_ZONE.internal.name }}
-        description: Zigbee2MQTT for our happy home
-        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/zigbee2mqtt.svg
-
-- Cloud:
+- Everyday:
     - Nextcloud:
         href: https://nextcloud.{{ ROOT_DOMAIN }}
-        description: Nextcloud for our happy home
+        description: Files, calendar and contacts
         icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/nextcloud.svg
-
-    - Paperless-ngx:
-        href: https://paperless-ngx.{{ ROOT_DOMAIN }}
-        description: Paperless-ngx for our happy home
-        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/paperless-ngx.svg
 
     - Immich:
         href: https://immich.{{ ROOT_DOMAIN }}
-        description: Immich for our happy home
+        description: Photos and videos
         icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/immich.svg
 
-    - Open-Web-UI:
-         href: https://openweb-ui.{{ DNS_ZONE.internal.name }}/
-         description: Open-Web-UI for our happy home
-         icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/open-webui.svg
+    - Roundcube:
+        href: https://roundcube.{{ DNS_ZONE.internal.name }}
+        description: Email in the browser
+        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/roundcube.svg
 
-- Entertainment:
+    - Paperless-ngx:
+        href: https://paperless-ngx.{{ ROOT_DOMAIN }}
+        description: Scanned documents, searchable
+        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/paperless-ngx.svg
+
+    - Home Assistant:
+        href: https://homeassistant.{{ ROOT_DOMAIN }}
+        description: Lights, climate and automations
+        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/home-assistant.svg
+
     - Jellyfin:
         href: https://jellyfin.{{ DNS_ZONE.internal.name }}
-        description: Jellyfin for our happy home
+        description: Films, series and music
         icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/jellyfin.svg
-
-- Security:
-    - Authentik:
-        href: https://authentik.{{ ROOT_DOMAIN }}
-        description: Authentik for our happy home
-        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/authentik.svg
 
     - Vaultwarden:
         href: https://vaultwarden.{{ ROOT_DOMAIN }}
-        description: Vaultwarden for our happy home
-        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/vaultwarden.svg
+        description: Password manager
+        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/vaultwarden-light.svg
 
-- Tools:
-    - BentoPdf:
+    - Open WebUI:
+        href: https://openweb-ui.{{ DNS_ZONE.internal.name }}/
+        description: Chat with local AI models
+        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/open-webui.svg
+
+    - BentoPDF:
         href: https://bentopdf.{{ DNS_ZONE.internal.name }}
-        description: BentoPdf for our happy home
+        description: Edit, merge and convert PDFs
         icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/bentopdf.svg
 
-- Monitoring:
-    - Grafana:
-        href: https://monitoring.{{ ROOT_DOMAIN }}
-        description: Grafana for our happy home
+    - HyCanvas:
+        href: https://hycanvas.{{ DNS_ZONE.internal.name }}
+        description: Create designs and graphics
+        icon: https://hycanvas.{{ DNS_ZONE.internal.name }}/favicon.svg
+
+- Smart Home:
+    - Home Grafana:
+        href: https://homeassistant-grafana.{{ ROOT_DOMAIN }}
+        description: Charts of the smart home data
         icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/grafana.svg
 
-    - InfluxDB:
-        href: https://monitoring-influxdb.{{ DNS_ZONE.internal.name }}
-        description: InfluxDB for our happy home
+    - Home InfluxDB:
+        href: https://homeassistant-influxdb.{{ DNS_ZONE.internal.name }}
+        description: Database for the sensor history
         icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/influxdb.svg
 
-- Virtual Machines:
+    - Zigbee2MQTT:
+        href: https://homeassistant-zigbee2mqtt.{{ DNS_ZONE.internal.name }}
+        description: Zigbee devices and pairing
+        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/zigbee2mqtt.svg
+
+    - EMQX:
+        href: https://homeassistant-emqx.{{ DNS_ZONE.internal.name }}
+        description: MQTT message broker
+        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/emqx.svg
+
+- Admin:
+    - Authentik:
+        href: https://authentik.{{ ROOT_DOMAIN }}
+        description: Accounts and single sign-on
+        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/authentik.svg
+
+    - Server Grafana:
+        href: https://monitoring.{{ ROOT_DOMAIN }}
+        description: Server charts and alerts
+        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/grafana.svg
+
+    - Server InfluxDB:
+        href: https://monitoring-influxdb.{{ DNS_ZONE.internal.name }}
+        description: Database for the server metrics
+        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/influxdb.svg
+
     - Proxmox:
         href: https://pve.{{ DNS_ZONE.internal.name }}:8006
-        description: Proxmox for our happy home
-        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/proxmox.svg
+        description: Virtual machines and backups
+        icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/proxmox-light.svg
 
-    - Podman-Server:
+    - Podman Server:
         href: https://podman-server.{{ DNS_ZONE.internal.name }}:9090
-        description: Podman Server for our happy home
+        description: Console of the container host
         icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/ubuntu-linux.svg
 
-    - NFS-Server:
+    - NFS Server:
         href: https://nfs-server.{{ DNS_ZONE.internal.name }}:9090
-        description: NFS Server for our happy home
+        description: Console of the storage host
         icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/ubuntu-linux.svg
 
-    - DNS-Server:
+    - DNS Server:
         href: https://dns-server.{{ DNS_ZONE.internal.name }}:9090
-        description: DNS Server for our happy home
+        description: Console of the internal DNS host
         icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/ubuntu-linux.svg
 
-- Network:
-    - FritzBox:
+    - FRITZ!Box:
         href: {{ homepage_router_url }}
-        description: FritzBox for our happy home
+        description: Router and internet connection
         icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/fritzbox.svg
         widget:
           type: fritzbox
