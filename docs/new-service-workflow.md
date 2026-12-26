@@ -261,7 +261,8 @@ their asserts.
 `client_max_body_size`, `proxy_headers` (overrides the default block),
 `extra_definitions` (raw nginx config emitted above the server block, e.g. a
 `map $http_upgrade …` for websockets), `extra_params`, `custom_headers`,
-`nginx_upstream_ssl`, and the security headers listed in
+`nginx_upstream_ssl`, `nginx_log_query_strings: false` (for an app that takes a
+credential in the URL), and the security headers listed in
 [roles/nginx-reverse-proxy/defaults/main.yml](../roles/nginx-reverse-proxy/defaults/main.yml).
 
 ### Connections to the LAN or to other services

@@ -194,6 +194,14 @@ spec:
     env:
       - name: TZ
         value: Europe/Berlin
+      # The frontend asks for this before it opens its websocket, which is what
+      # controls the devices. zigbee2mqtt also writes it to configuration.yaml,
+      # so dropping it here later does not turn the login off.
+      - name: ZIGBEE2MQTT_CONFIG_FRONTEND_AUTH_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: {{ homeassistant_app_name }}
+            key: zigbee2mqtt_auth_token
     volumeMounts:
     - mountPath: /app/data
       name: zigbee2mqtt-data

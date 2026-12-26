@@ -53,6 +53,17 @@
   become: yes
   gather_facts: yes
   tasks:
+    # Letters and digits only: the browser passes the token in a URL, and
+    # zigbee2mqtt reads a leading "!" as a reference to another file.
+    - name: Check the vault carries the zigbee2mqtt frontend token
+      ansible.builtin.assert:
+        that:
+          - homeassistant_podman_secrets.zigbee2mqtt_auth_token | default('') is match('^[A-Za-z0-9]{32,}$')
+        fail_msg: >-
+          homeassistant_podman_secrets needs zigbee2mqtt_auth_token, at least 32
+          letters and digits, e.g. from `openssl rand -hex 32`.
+      tags: ['deploy-app', 'k8s-manifest', 'podman-secrets']
+
     - name: Deploy Homeassistant via Podman
       ansible.builtin.import_role:
         name: podman/deploy-app
@@ -419,6 +430,8 @@
         nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
         nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
         nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+        # The frontend sends its token as ?token= on the websocket URL.
+        nginx_log_query_strings: false
       tags: ['nginx-reverse-proxy']
 
     - name: Generate nginx site configuration for emqx
@@ -518,4 +531,39 @@
       delay: 10
       become: false
       when: homeassistant_oidc_enabled | bool
+      tags: ['podman-kube-start']
+
+    # Asked inside the container, where the token already is. zigbee2mqtt
+    # accepts every websocket and closes the ones without the token with 4401.
+    # The port opens only once the Zigbee adapter is up, hence the retries.
+    - name: Check the zigbee2mqtt frontend refuses clients without the token
+      ansible.builtin.command:
+        argv:
+          - podman
+          - exec
+          - homeassistant-zigbee2mqtt
+          - node
+          - -e
+          - |
+            const connect = (query) => new Promise((resolve) => {
+              const ws = new WebSocket("ws://127.0.0.1:8080/api" + query);
+              ws.onmessage = () => { resolve("accepted"); ws.close(); };
+              ws.onclose = (event) => resolve("closed " + event.code);
+              setTimeout(() => resolve("timeout"), 8000);
+            });
+            (async () => {
+              const without = await connect("");
+              const withToken = await connect("?token=" + process.env.ZIGBEE2MQTT_CONFIG_FRONTEND_AUTH_TOKEN);
+              console.log("without token: " + without + ", with token: " + withToken);
+              process.exit(without === "closed 4401" && withToken === "accepted" ? 0 : 1);
+            })();
+      register: homeassistant_zigbee2mqtt_login
+      until: homeassistant_zigbee2mqtt_login.rc == 0
+      retries: 20
+      delay: 10
+      changed_when: false
+      become: true
+      become_user: "{{ homeassistant_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['podman-kube-start']

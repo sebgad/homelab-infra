@@ -23,6 +23,13 @@ nginx_lan_allowed_sources:
 # location proxied to the same upstream. HTTPS vhosts only.
 nginx_lan_only_locations: []
 
+# Set to false for an app that takes a credential in the URL. The access log
+# then records the path without the query string, and the error log only starts
+# at crit: every nginx error line quotes the full request, so a browser tab
+# reconnecting while the app restarts would write the credential there. Failed
+# requests still show in the access log as 502. HTTPS vhosts only.
+nginx_log_query_strings: true
+
 proxy_headers: |
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;

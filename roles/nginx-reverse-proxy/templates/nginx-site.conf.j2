@@ -17,6 +17,13 @@ server {
     }
 }
 
+{% if not nginx_log_query_strings | bool %}
+# "combined" without the query string (nginx_log_query_strings)
+log_format {{ site_name }}-no-query '$remote_addr - $remote_user [$time_local] '
+                                    '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+                                    '"-" "$http_user_agent"';
+
+{% endif %}
 {% if extra_definitions is defined %}
     # Extra custom definitions
 {{ extra_definitions | indent(4) }}
@@ -85,8 +92,13 @@ server {
     proxy_hide_header X-Powered-By;
 
     # Logging
+{% if nginx_log_query_strings | bool %}
     access_log /var/log/nginx/{{ domain }}.access.log;
     error_log /var/log/nginx/{{ domain }}.error.log warn;
+{% else %}
+    access_log /var/log/nginx/{{ domain }}.access.log {{ site_name }}-no-query;
+    error_log /var/log/nginx/{{ domain }}.error.log crit;
+{% endif %}
 
     # Buffer settings
     client_max_body_size {{ client_max_body_size | default('20M') }};
