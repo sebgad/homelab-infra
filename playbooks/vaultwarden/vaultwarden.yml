@@ -65,6 +65,34 @@
         app_podman_secrets: "{{ vaultwarden_podman_secrets }}"
       tags: ['deploy-app']
 
+    # The admin panel saves every setting to config.json, which then beats the
+    # environment, so changes to the manifest silently did nothing. Whatever the
+    # manifest sets is dropped from the file; the rest (SMTP and so on) stays.
+    # Takes effect with the restart below. Prints names only, never values.
+    - name: Let the manifest win over Vaultwarden's config.json
+      ansible.builtin.command:
+        argv: "{{ ['python3', '-c', vaultwarden_config_script, vaultwarden_config_file] + vaultwarden_manifest_env }}"
+      vars:
+        vaultwarden_config_file: "{{ vaultwarden_datasets.backend.nfs.client_mount_point }}/config.json"
+        vaultwarden_manifest_env: >-
+          {{ lookup('ansible.builtin.file', 'templates/k8s/deployment.yml.j2')
+             | regex_findall('(?m)^ +- name: ([A-Z][A-Z0-9_]+)$') }}
+        vaultwarden_config_script: |
+          import json, os, sys
+          path, names = sys.argv[1], {name.lower() for name in sys.argv[2:]}
+          if os.path.exists(path):
+              with open(path) as file:
+                  config = json.load(file)
+              dropped = sorted(names & config.keys())
+              if dropped:
+                  with open(path + ".new", "w", opener=lambda p, flags: os.open(p, flags, 0o600)) as file:
+                      json.dump({k: v for k, v in config.items() if k not in names}, file, indent=2)
+                  os.replace(path + ".new", path)
+                  print(" ".join(dropped))
+      register: vaultwarden_config_dropped
+      changed_when: vaultwarden_config_dropped.stdout | length > 0
+      tags: ['deploy-app']
+
 - name: Generate SSL certificate and configure nginx for Vaultwarden
   hosts: podman_servers
   become: yes
