@@ -1,0 +1,31 @@
+# {{ ansible_managed }}
+# /etc/pve/firewall/cluster.fw -- the Proxmox VE firewall for the whole
+# datacenter. Managed by playbooks/proxmox_servers/firewall.yml from
+# inventories/<env>/group_vars/proxmox_servers/env.yml; the next run
+# overwrites changes made in the web UI (which also drops these comments).
+#
+# Incoming traffic to the host is dropped unless a default rule or a rule
+# below lets it in. The default rules let the management IP set reach the
+# web UI (8006), SSH (22), VNC (5900-5999) and SPICE (3128). Guests are not
+# filtered: none of their NICs has firewall=1.
+
+[OPTIONS]
+enable: {{ 1 if proxmox_firewall_enabled | bool else 0 }}
+policy_in: DROP
+policy_out: ACCEPT
+
+[ALIASES]
+# Proxmox adds local_network to the management set below. Detected, it is
+# the whole LAN; pinned to the host itself, only the management hosts are
+# left.
+local_network {{ ansible_host }}
+
+[IPSET management]
+{% for address in proxmox_firewall_management_hosts %}
+{{ address }}
+{% endfor %}
+
+[RULES]
+{% for network in proxmox_firewall_ping_from %}
+IN Ping(ACCEPT) -source {{ network }} -log nolog
+{% endfor %}

@@ -1,0 +1,18 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# Armed by playbooks/proxmox_servers/firewall.yml before it changes
+# cluster.fw, disarmed once the play has reached the host again over a new
+# SSH connection and the web UI. If this runs, the change locked the
+# control node out: put the previous cluster.fw back. pve-firewall picks it
+# up within about ten seconds.
+set -eu
+live=/etc/pve/firewall/cluster.fw
+previous={{ proxmox_firewall_staging }}/cluster.fw.previous
+
+if [ -f "$previous" ]; then
+    cat "$previous" > "$live"
+    logger -t pve-firewall-rollback "restored the previous cluster.fw"
+else
+    rm -f "$live"
+    logger -t pve-firewall-rollback "removed cluster.fw, firewall off"
+fi

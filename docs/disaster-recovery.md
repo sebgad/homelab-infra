@@ -367,7 +367,11 @@ the bay is gone too, use the full runbook above.
    ```
 
    Then run `playbooks/proxmox_servers/nfs-server-hook.yml` and `vzdump-backup.yml`, which
-   put the hookscript, start order, nightly snippet sync and backup jobs back.
+   put the hookscript, start order, nightly snippet sync and backup jobs back, and
+   `firewall.yml`, which limits the web UI and SSH to `ADMIN_HOSTS` and masks rpcbind.
+   Two-factor login for `root@pam` is not in the repository: set the WebAuthn settings
+   (Datacenter → Options, ID `pve.int.sebastianyue.de`) and register the YubiKeys and new
+   recovery keys again in the web UI.
 
 10. Verify as in phase 7.
 
@@ -387,11 +391,12 @@ Ranked by how likely each is to hurt.
    an NFS server loss on the same day is unrecoverable.
 3. **The ZFS encryption key is unmanaged and undocumented** (see above).
 4. **Proxmox host configuration is barely captured** — only the internal storage bridge
-   (`playbooks/proxmox_servers/setup-network.yml`) and nfs-server's shutdown hookscript, the
+   (`playbooks/proxmox_servers/setup-network.yml`), nfs-server's shutdown hookscript, the
    nightly snippet sync and the dns-server → nfs-server → podman-server startup order
-   (`playbooks/proxmox_servers/nfs-server-hook.yml`). `vmbr0`, the storage definitions and
-   `/etc/pve` are not. The VMs are restored from weekly `vzdump` dumps or rebuilt from
-   scripts; the hypervisor underneath them cannot be.
+   (`playbooks/proxmox_servers/nfs-server-hook.yml`) and the firewall
+   (`playbooks/proxmox_servers/firewall.yml`). `vmbr0`, the storage definitions, two-factor
+   login and the rest of `/etc/pve` are not. The VMs are restored from weekly `vzdump`
+   dumps or rebuilt from scripts; the hypervisor underneath them cannot be.
 5. **The restore has never been tested.** Everything above is reasoning about the system,
    not a transcript of a drill that worked.
 

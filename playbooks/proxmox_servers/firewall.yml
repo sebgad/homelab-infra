@@ -1,0 +1,233 @@
+---
+# The Proxmox VE firewall on the host, and rpcbind off. Tags: rpcbind,
+# proxmox-firewall.
+#
+# Until 2026-12-24 the firewall was disabled, so the web UI, SSH, SPICE and
+# rpcbind answered the whole LAN and the storage bridge - every pod on
+# podman-server included, since pasta gives pods the LAN. Now only
+# proxmox_firewall_management_hosts (ADMIN_HOSTS) reach the management ports,
+# and the LAN may ping. Guests are not filtered: no NIC has firewall=1, so
+# the datacenter switch changes nothing for VM traffic.
+#
+# Proxmox adds local_network, detected as the whole LAN, to the management
+# IP set on its own; cluster.fw pins that alias to the host itself.
+#
+# Lock-out guard: before cluster.fw changes, a transient systemd timer is
+# armed that puts the previous file back after
+# proxmox_firewall_rollback_seconds. The play disarms it only after a new
+# SSH connection (not the multiplexed one already open, which the firewall
+# would keep as established) and the web UI both answer the control node.
+# If the play fails in between, wait for the timer; nothing needs undoing by
+# hand.
+#
+# rpcbind: the only NFS storage is mounted as NFSv4.2, which needs no local
+# rpcbind. Masked so nothing socket-activates it again.
+
+- name: Proxmox firewall and rpcbind
+  hosts: proxmox_servers
+  become: no
+  gather_facts: no
+
+  vars:
+    proxmox_firewall_staging: /root/pve-firewall
+    proxmox_firewall_live: /etc/pve/firewall/cluster.fw
+    proxmox_firewall_rollback_unit: pve-firewall-rollback
+    proxmox_web_ui: "https://pve.{{ DNS_ZONE.internal.name }}:8006/"
+    proxmox_nfs_storage: nfs-server
+
+  pre_tasks:
+    - name: Check this is a Proxmox host
+      ansible.builtin.command: dpkg-query -W -f=${Status} pve-manager
+      register: proxmox_package
+      changed_when: false
+      failed_when: proxmox_package.stdout != 'install ok installed'
+      tags: ['always']
+
+  tasks:
+    # ==========================================================================
+    # rpcbind
+    # ==========================================================================
+    - name: Stop and mask rpcbind
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+        masked: true
+      loop:
+        - rpcbind.socket
+        - rpcbind.service
+      tags: ['rpcbind']
+
+    - name: Check the NFS storage is still active without rpcbind
+      ansible.builtin.command: "pvesm status --storage {{ proxmox_nfs_storage }}"
+      register: proxmox_storage_status
+      changed_when: false
+      until: (proxmox_storage_status.stdout_lines | last).split()[2] == 'active'
+      retries: 6
+      delay: 5
+      tags: ['rpcbind']
+
+    # ==========================================================================
+    # Firewall
+    # ==========================================================================
+    - name: Firewall
+      tags: ['proxmox-firewall']
+      block:
+        - name: Read the address this play connects from
+          ansible.builtin.command: printenv SSH_CLIENT
+          register: proxmox_ssh_client
+          changed_when: false
+
+        - name: Check the control node stays a management host
+          ansible.builtin.assert:
+            that:
+              - ansible_host is match('^[0-9]{1,3}(\.[0-9]{1,3}){3}$')
+              - proxmox_firewall_management_hosts | length > 0
+              - proxmox_firewall_management_hosts
+                | reject('match', '^[0-9]{1,3}(\.[0-9]{1,3}){3}$') | list | length == 0
+              - proxmox_control_node in proxmox_firewall_management_hosts
+            fail_msg: >-
+              This play connects from {{ proxmox_control_node }}, which is not in
+              proxmox_firewall_management_hosts
+              ({{ proxmox_firewall_management_hosts | join(', ') }}) - the firewall
+              would lock it out. Entries must be plain IPv4 addresses, and
+              ansible_host must be the host's address, not a name.
+          vars:
+            proxmox_control_node: "{{ proxmox_ssh_client.stdout.split()[0] }}"
+
+        - name: Create the staging folder
+          ansible.builtin.file:
+            path: "{{ proxmox_firewall_staging }}"
+            state: directory
+            mode: '0700'
+
+        # Rendered outside /etc/pve: pmxcfs refuses the owner and mode changes
+        # of a replaced file, so the live file is written in place below.
+        - name: Render cluster.fw
+          ansible.builtin.template:
+            src: cluster.fw.j2
+            dest: "{{ proxmox_firewall_staging }}/cluster.fw"
+            mode: '0600'
+
+        - name: Install the rollback script
+          ansible.builtin.template:
+            src: firewall-rollback.sh.j2
+            dest: "{{ proxmox_firewall_staging }}/rollback.sh"
+            mode: '0700'
+
+        - name: Compare with the live cluster.fw
+          ansible.builtin.command:
+            argv: [cmp, -s, "{{ proxmox_firewall_staging }}/cluster.fw", "{{ proxmox_firewall_live }}"]
+          register: proxmox_firewall_cmp
+          changed_when: false
+          failed_when: proxmox_firewall_cmp.rc > 2
+
+        - name: Change the live firewall under the lock-out guard
+          when: proxmox_firewall_cmp.rc != 0
+          block:
+            - name: Keep the live cluster.fw for the rollback
+              ansible.builtin.shell:
+                cmd: |
+                  set -eu
+                  if [ -f {{ proxmox_firewall_live }} ]; then
+                    cat {{ proxmox_firewall_live }} > {{ proxmox_firewall_staging }}/cluster.fw.previous
+                  else
+                    rm -f {{ proxmox_firewall_staging }}/cluster.fw.previous
+                  fi
+              changed_when: true
+
+            - name: Arm the rollback timer
+              ansible.builtin.shell:
+                cmd: |
+                  set -eu
+                  systemctl stop {{ proxmox_firewall_rollback_unit }}.timer 2>/dev/null || true
+                  systemctl reset-failed {{ proxmox_firewall_rollback_unit }}.service 2>/dev/null || true
+                  systemd-run --unit={{ proxmox_firewall_rollback_unit }} \
+                    --on-active={{ proxmox_firewall_rollback_seconds }} \
+                    --description="Undo a firewall change that locked out the control node" \
+                    /bin/sh {{ proxmox_firewall_staging }}/rollback.sh
+              changed_when: true
+
+            - name: Write the live cluster.fw
+              ansible.builtin.shell:
+                cmd: cat {{ proxmox_firewall_staging }}/cluster.fw > {{ proxmox_firewall_live }}
+              changed_when: true
+
+            # pve-firewall re-reads its configuration about every ten seconds.
+            - name: Wait for pve-firewall to load the management set
+              ansible.builtin.command: ipset list PVEFW-0-management-v4
+              register: proxmox_management_set
+              changed_when: false
+              failed_when: false
+              until: >-
+                not proxmox_firewall_enabled | bool
+                or (proxmox_management_set.rc == 0
+                    and (proxmox_management_set.stdout.partition('Members:')[2]
+                         | regex_replace('/32', '')).split() | sort
+                        == (proxmox_firewall_management_hosts + [ansible_host]) | unique | sort)
+              retries: 12
+              delay: 5
+
+            # ControlPath=none: the play's own multiplexed connection is
+            # established and would pass whatever the firewall says now.
+            - name: Open a new SSH connection from the control node
+              ansible.builtin.command:
+                argv:
+                  - ssh
+                  - -o
+                  - BatchMode=yes
+                  - -o
+                  - ControlMaster=no
+                  - -o
+                  - ControlPath=none
+                  - -o
+                  - ConnectTimeout=10
+                  - -i
+                  - "{{ ansible_ssh_private_key_file | expanduser }}"
+                  - "{{ ansible_user }}@{{ ansible_host }}"
+                  - "true"
+              delegate_to: localhost
+              changed_when: false
+
+            - name: Reach the web UI from the control node
+              ansible.builtin.uri:
+                url: "{{ proxmox_web_ui }}"
+                timeout: 10
+              delegate_to: localhost
+
+            - name: Disarm the rollback timer
+              ansible.builtin.systemd:
+                name: "{{ proxmox_firewall_rollback_unit }}.timer"
+                state: stopped
+
+          rescue:
+            - name: Leave the rollback to the timer
+              ansible.builtin.fail:
+                msg: >-
+                  The firewall change failed or locked the control node out. If
+                  the rollback timer was armed by then, it puts the previous
+                  cluster.fw back within {{ proxmox_firewall_rollback_seconds }}
+                  seconds of the change; wait for it, then check
+                  proxmox_firewall_management_hosts. If even that fails, use the
+                  local console: sh {{ proxmox_firewall_staging }}/rollback.sh
+
+        - name: Read the firewall status
+          ansible.builtin.command: pve-firewall status
+          register: proxmox_firewall_status
+          changed_when: false
+
+        - name: Check the firewall is on or off as configured
+          ansible.builtin.assert:
+            that: >-
+              ('enabled/running' in proxmox_firewall_status.stdout)
+              == (proxmox_firewall_enabled | bool)
+            fail_msg: "pve-firewall reports: {{ proxmox_firewall_status.stdout }}"
+            quiet: true
+
+        - name: Check the NFS storage is still active behind the firewall
+          ansible.builtin.command: "pvesm status --storage {{ proxmox_nfs_storage }}"
+          register: proxmox_storage_status
+          changed_when: false
+          until: (proxmox_storage_status.stdout_lines | last).split()[2] == 'active'
+          retries: 6
+          delay: 5
