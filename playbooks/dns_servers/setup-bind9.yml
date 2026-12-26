@@ -21,25 +21,34 @@
         policy: allow
       tags: ['ufw']
 
-    - name: Configure UFW firewall rules for SSH and DNS
+    - name: Configure UFW firewall rules for DNS
       community.general.ufw:
         rule: allow
         from_ip: "{{ LAN_SUBNET }}"
         to_port: "{{ item.port }}"
         proto: "{{ item.protocol }}"
       loop:
-        - { port: "22", protocol: "tcp" }      # SSH
         - { port: "53", protocol: "tcp" }      # DNS TCP
         - { port: "53", protocol: "udp" }      # DNS UDP
       tags: ['ufw']
 
-    - name: Allow Cockpit from the admin hosts
+    - name: Allow SSH and Cockpit from the admin hosts
       community.general.ufw:
         rule: allow
-        from_ip: "{{ item }}"
-        to_port: "9090"
+        from_ip: "{{ item.0 }}"
+        to_port: "{{ item.1 }}"
         proto: tcp
-      loop: "{{ ADMIN_HOSTS }}"
+      loop: "{{ ADMIN_HOSTS | product(['22', '9090']) | list }}"
+      tags: ['ufw']
+
+    # After the rule above, so the run never cuts off its own SSH connection.
+    - name: Remove the former SSH rule for the whole LAN
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ LAN_SUBNET }}"
+        to_port: "22"
+        proto: tcp
+        delete: true
       tags: ['ufw']
 
     - name: Enable UFW
