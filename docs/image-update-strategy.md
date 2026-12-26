@@ -267,7 +267,7 @@ allowed it, checked to resolve to the running image.
 | dovecot | | `2.4.5` — upstream abandoned `latest-2.4` in 2025-11, no `2.4` tag | |
 | homeassistant | `emqx:6`, `influxdb:2`, `postgres:18`, `zigbee2mqtt:2`, `home-assistant:2026.10` | | `grafana:latest-slim` |
 | homepage | `v2` | | |
-| immich | `v3` ×2, `redis:8` | vector Postgres | |
+| immich | `v4` ×2, `redis:8` | vector Postgres `19-vectorchord1.5.0-pgvector0.8.7` | |
 | jellyfin | `12` | | |
 | monitoring | `grafana:13.2`, `influxdb:2` | | |
 | netcup | | `v7.0.0` — no line tags upstream | |

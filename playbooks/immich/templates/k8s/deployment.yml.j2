@@ -90,6 +90,11 @@ spec:
           value: immich
         - name: POSTGRES_INITDB_ARGS
           value: "--data-checksums"
+        # The image refuses to start on a network filesystem unless told
+        # otherwise, and the data lives on NFS (hard mount, sync export on ZFS)
+        # like every other database here.
+        - name: IGNORE_DATABASE_FSTYPE
+          value: "true"
         - name: TZ
           value: Europe/Berlin
       volumeMounts:
