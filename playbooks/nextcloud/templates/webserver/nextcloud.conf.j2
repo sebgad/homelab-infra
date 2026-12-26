@@ -216,8 +216,28 @@ server {
 
     # Collabora Online Office Suite
 
+    # Collabora's admin console is LAN-only. It is guarded by nothing but
+    # HTTP basic auth on cooladmin, with no lockout, and behind it sit every
+    # open document with its user, the kill switch for their sessions and the
+    # server settings. Nothing outside the LAN needs it: Nextcloud talks to
+    # Collabora through discovery, WOPI and the document websocket only.
+    #
+    # The pages are served under any /browser/<anything>/admin/, not just
+    # dist/. The ^~ below keeps nginx from looking at regex locations for
+    # /browser at all, so the admin rule has to be nested inside it.
+
     # static files
     location ^~ /browser {
+        location ~* ^/browser/[^/]+/+admin/ {
+{% for source in [LAN_SUBNET, '127.0.0.1', '::1'] %}
+            allow {{ source }};
+{% endfor %}
+            deny all;
+
+            proxy_pass http://localhost:9980;
+            proxy_set_header Host $http_host;
+        }
+
         proxy_pass http://localhost:9980;
         proxy_set_header Host $http_host;
     }
@@ -234,6 +254,23 @@ server {
         proxy_set_header Host $http_host;
     }
 
+    # Admin console websocket and the Prometheus metrics, LAN-only as above.
+    # A regex, and first among the /cool ones: the main websocket's pattern
+    # would otherwise also match /cool/adminws/ws, and ^/(c|l)ool takes
+    # /lool/... and /cool/getMetrics.
+    location ~* ^/(c|l)ool/+(adminws|getMetrics) {
+{% for source in [LAN_SUBNET, '127.0.0.1', '::1'] %}
+        allow {{ source }};
+{% endfor %}
+        deny all;
+
+        proxy_pass http://localhost:9980;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "Upgrade";
+        proxy_set_header Host $http_host;
+        proxy_read_timeout 36000s;
+    }
+
     # main websocket
     location ~ ^/cool/(.*)/ws$ {
         proxy_pass http://localhost:9980;
@@ -247,14 +284,5 @@ server {
     location ~ ^/(c|l)ool {
         proxy_pass http://localhost:9980;
         proxy_set_header Host $http_host;
-    }
-
-    # Admin Console websocket
-    location ^~ /cool/adminws {
-        proxy_pass http://localhost:9980;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "Upgrade";
-        proxy_set_header Host $http_host;
-        proxy_read_timeout 36000s;
     }
 }
