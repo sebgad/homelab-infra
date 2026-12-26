@@ -24,6 +24,7 @@ spec:
       hostPort: 1883
     - containerPort: 18083
       hostPort: {{ homeassistant_emqx_upstream_port }}
+      hostIP: 127.0.0.1 # nginx is the only client
     volumeMounts:
       - mountPath: /opt/emqx/data
         name: mosquitto-data
@@ -49,6 +50,7 @@ spec:
     ports:
       - containerPort: 3000
         hostPort:  {{ homeassistant_grafana_upstream_port }}
+        hostIP: 127.0.0.1 # nginx is the only client
     env:
       - name: GF_SERVER_ROOT_URL
         value: https://{{ homeassistant_grafana_url }}
@@ -147,6 +149,7 @@ spec:
     ports:
       - containerPort: 8086
         hostPort: {{ homeassistant_influxdb_upstream_port }}
+        hostIP: 127.0.0.1 # nginx is the only client
   - name: backend
     image: {{ homeassistant_image }}
     volumeMounts:
@@ -213,6 +216,7 @@ spec:
     ports:
     - containerPort: 8080
       hostPort: {{ homeassistant_zigbee2mqtt_upstream_port }}
+      hostIP: 127.0.0.1 # nginx is the only client
   volumes:
     - hostPath:
         path: /etc/localtime

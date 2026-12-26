@@ -234,23 +234,23 @@ server {
 {% endfor %}
             deny all;
 
-            proxy_pass http://localhost:9980;
+            proxy_pass http://127.0.0.1:9980;
             proxy_set_header Host $http_host;
         }
 
-        proxy_pass http://localhost:9980;
+        proxy_pass http://127.0.0.1:9980;
         proxy_set_header Host $http_host;
     }
 
     # WOPI discovery URL
     location ^~ /hosting/discovery {
-        proxy_pass http://localhost:9980;
+        proxy_pass http://127.0.0.1:9980;
         proxy_set_header Host $http_host;
     }
 
     # Capabilities
     location ^~ /hosting/capabilities {
-        proxy_pass http://localhost:9980;
+        proxy_pass http://127.0.0.1:9980;
         proxy_set_header Host $http_host;
     }
 
@@ -264,7 +264,7 @@ server {
 {% endfor %}
         deny all;
 
-        proxy_pass http://localhost:9980;
+        proxy_pass http://127.0.0.1:9980;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "Upgrade";
         proxy_set_header Host $http_host;
@@ -273,7 +273,7 @@ server {
 
     # main websocket
     location ~ ^/cool/(.*)/ws$ {
-        proxy_pass http://localhost:9980;
+        proxy_pass http://127.0.0.1:9980;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "Upgrade";
         proxy_set_header Host $http_host;
@@ -282,7 +282,7 @@ server {
 
     # download, presentation and image upload
     location ~ ^/(c|l)ool {
-        proxy_pass http://localhost:9980;
+        proxy_pass http://127.0.0.1:9980;
         proxy_set_header Host $http_host;
     }
 }

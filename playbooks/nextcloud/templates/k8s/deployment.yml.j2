@@ -51,6 +51,7 @@ spec:
       ports:
         - containerPort: 80
           hostPort: {{ NEXTCLOUD_UPSTREAM_PORT }}
+          hostIP: 127.0.0.1 # nginx is the only client
       volumeMounts:
         - mountPath: /etc/nginx/nginx.conf
           name: webserver-conf
@@ -77,6 +78,7 @@ spec:
       ports:
         - containerPort: 9980
           hostPort: 9980
+          hostIP: 127.0.0.1 # nginx is the only client
     - name: postgres
       # The database Nextcloud is being moved onto. Runs beside mariadb for the
       # length of the migration: occ db:convert-type reads the old one and
@@ -277,6 +279,7 @@ spec:
         # and proxies /standalone-signaling/ to it.
         - containerPort: 8081
           hostPort: {{ NEXTCLOUD_TALK_SIGNALING_PORT }}
+          hostIP: 127.0.0.1 # nginx is the only client
         # TURN. Clients reach this directly, so it has to survive the router as
         # well as the host firewall, on both protocols.
         - containerPort: {{ NEXTCLOUD_TALK_TURN_PORT }}

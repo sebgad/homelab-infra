@@ -100,6 +100,7 @@ spec:
     ports:
       - containerPort: 3000
         hostPort: {{ monitoring_grafana_upstream_port }}
+        hostIP: 127.0.0.1 # nginx is the only client
     volumeMounts:
     - mountPath: /var/lib/grafana
       name: grafana
@@ -136,6 +137,7 @@ spec:
     ports:
       - containerPort: 8086
         hostPort: {{ monitoring_influxdb_upstream_port }}
+        hostIP: 127.0.0.1 # nginx is the only client
     volumeMounts:
     - mountPath: /var/lib/influxdb2
       name: influxdb-data

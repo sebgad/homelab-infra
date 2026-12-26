@@ -23,6 +23,7 @@ spec:
       ports:
         - containerPort: 3000
           hostPort: {{ homepage_upstream_server_port }}
+          hostIP: 127.0.0.1 # nginx is the only client
       volumeMounts:
         - mountPath: /app/config
           name: homepage-config

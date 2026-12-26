@@ -171,6 +171,7 @@ spec:
       ports:
         - containerPort: 8000
           hostPort: {{ paperless_upstream_port }}
+          hostIP: 127.0.0.1 # nginx is the only client
       volumeMounts:
         - mountPath: /usr/src/paperless/data
           name: backend-data

@@ -25,6 +25,7 @@ spec:
       ports:
         - containerPort: 80
           hostPort: {{ roundcube_upstream_server_port }}
+          hostIP: 127.0.0.1 # nginx is the only client
       volumeMounts:
         - mountPath: /etc/nginx/nginx.conf
           name: webserver-conf
@@ -52,9 +53,6 @@ spec:
             secretKeyRef:
               name: {{ roundcube_app_name }}
               key: database_password
-      ports:
-        - containerPort: 80
-          hostPort: {{ roundcube_upstream_server_port }}
       volumeMounts:
         - mountPath: /etc/localtime
           name: etc-localtime

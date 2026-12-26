@@ -18,6 +18,7 @@ spec:
       ports:
         - containerPort: 8080
           hostPort: {{ bentopdf_upstream_server_port }}
+          hostIP: 127.0.0.1 # nginx is the only client
       volumeMounts:
         - mountPath: /etc/localtime
           name: etc-localtime

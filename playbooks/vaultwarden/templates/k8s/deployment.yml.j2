@@ -89,6 +89,7 @@ spec:
       ports:
         - containerPort: 80
           hostPort: {{ vaultwarden_upstream_port }}
+          hostIP: 127.0.0.1 # nginx is the only client
       volumeMounts:
         - mountPath: /data
           name: backend

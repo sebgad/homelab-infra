@@ -178,6 +178,7 @@ spec:
       ports:
         - containerPort: <container-port>
           hostPort: {{ <service>_upstream_port }}
+          hostIP: 127.0.0.1 # nginx is the only client; drop it only if others connect directly
       volumeMounts:
         - mountPath: /data
           name: <volume-name>

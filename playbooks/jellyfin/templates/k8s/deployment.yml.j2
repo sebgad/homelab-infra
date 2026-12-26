@@ -18,6 +18,7 @@ spec:
     ports:
     - containerPort: 8096
       hostPort: {{ jellyfin_upstream_server_port }}
+      hostIP: 127.0.0.1 # nginx is the only client
     volumeMounts:
     - mountPath: /config
       name: backend-config

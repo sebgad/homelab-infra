@@ -108,8 +108,10 @@ spec:
       ports:
         - containerPort: 9443
           hostPort: {{ authentik_upstream_server_port_ssl }}
+          hostIP: 127.0.0.1 # nginx is the only client
         - containerPort: 9000
           hostPort: {{ authentik_upstream_server_port }}
+          hostIP: 127.0.0.1 # nginx is the only client
     - name: worker
       image: {{ authentik_image }}
       command: ["ak", "worker"]

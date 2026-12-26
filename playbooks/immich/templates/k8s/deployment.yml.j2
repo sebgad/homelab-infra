@@ -36,6 +36,7 @@ spec:
       ports:
         - containerPort: 2283
           hostPort: {{ immich_upstream_server_port }}
+          hostIP: 127.0.0.1 # nginx is the only client
       volumeMounts:
         - mountPath: /data
           name: immich-data
