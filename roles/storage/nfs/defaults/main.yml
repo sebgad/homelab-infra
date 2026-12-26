@@ -24,3 +24,8 @@ nfs_ordering_mount_options:
 nfs_mount_retry_timeout: 600
 nfs_mount_retry_interval: 10
 nfs_mount_retry_script: /usr/local/sbin/nfs-mount-retry
+
+# Highest source port the kernel's NFS client may use; the kernel default is
+# 1023. It picks one at random from 665 up, and a connection from a port blocks
+# a pod from publishing that same port. 992 keeps it below dovecot's IMAPS port.
+nfs_client_max_resvport: 992

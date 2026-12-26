@@ -1,0 +1,5 @@
+# Managed by Ansible (roles/storage/nfs).
+# The NFS client picks a random source port between 665 and this one. By default
+# the range reaches 1023 and includes 993, the port dovecot publishes for IMAPS:
+# a connection from 993 makes dovecot fail with "address already in use".
+options sunrpc max_resvport={{ nfs_client_max_resvport }}

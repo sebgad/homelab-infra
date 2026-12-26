@@ -26,11 +26,13 @@ StartLimitBurst={{ kube_restart_burst }}
 [Service]
 # restartPolicy in the manifest only restarts containers that already run. If
 # `podman kube play` itself fails, the unit fails and nothing starts it again.
-# On 2026-12-21 that kept dovecot down for a day after a reboot: its first
-# network setup failed while every pod on the host started at once, AppArmor
-# stopped podman from tearing down the half-built rootless netns, and the
-# retry found port 993 still taken. A second attempt a little later finds a
-# quiet host. Manual stops and clean exits are not restarted.
+# On 2026-12-21 that kept dovecot down for a day after a reboot: port 993 was
+# already in use when the pod started, most likely as the source port of an NFS
+# client connection (storage/nfs now keeps the client below it, see
+# nfs_client_max_resvport). A later attempt succeeds if the port was only taken
+# briefly. The AppArmor denial for pasta logged alongside comes from podman's
+# cleanup after the failure and is not the cause. Manual stops and clean exits
+# are not restarted.
 Restart=on-failure
 RestartSec={{ kube_restart_sec }}
 {% if kube_mount_guard_paths %}

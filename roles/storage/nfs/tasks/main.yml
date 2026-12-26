@@ -27,6 +27,18 @@
     state: present
 
 # ============================================================================
+# Keep the NFS client off ports the pods publish
+# ============================================================================
+# Read when the sunrpc module loads, so it takes effect at the next reboot.
+- name: Limit the source ports of the NFS client
+  ansible.builtin.template:
+    src: sunrpc-resvport.conf.j2
+    dest: /etc/modprobe.d/sunrpc-resvport.conf
+    owner: root
+    group: root
+    mode: '0644'
+
+# ============================================================================
 # Create NFS mount points
 # ============================================================================
 - name: Create NFS mount directories
