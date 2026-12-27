@@ -59,6 +59,17 @@
         proto: tcp
       tags: ['ufw']
 
+    # These connections name the client's address themselves (PROXY protocol), so
+    # nobody else may open one.
+    - name: Allow the HTTPS connections identity-server passes on
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ IDENTITY_SERVER_LAN_ADDRESS }}"
+        to_port: "{{ HTTPS_PASSTHROUGH_PORT }}"
+        proto: tcp
+      when: nginx_proxy_protocol_from is defined
+      tags: ['ufw']
+
     # Removing a rule from the lists above does not remove it from the host,
     # so the rules this host no longer wants are deleted explicitly:
     # - SSH and Cockpit from the whole LAN, now the admin hosts only.
