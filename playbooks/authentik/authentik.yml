@@ -85,9 +85,9 @@
         app_name: "{{ authentik_app_name }}"
         nginx_upstream_server: "{{ authentik_upstream_server }}:{{ authentik_upstream_server_port_ssl }}"
         nginx_domain: "{{ authentik_domain }}"
-        nginx_ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
+        nginx_ssl_certificate_path: "{{ login_ssl_certificate_dir }}/fullchain.pem"
+        nginx_ssl_certificate_key_path: "{{ login_ssl_certificate_dir }}/privkey.pem"
+        nginx_ssl_trusted_certificate_path: "{{ login_ssl_certificate_dir }}/ca.pem"
         # Authentik's pages carry inline <script> blocks (window.authentik
         # config, flow config, theme switcher) and it cannot put a nonce on
         # them itself. Hashes are no good either: the config differs per flow
@@ -131,11 +131,10 @@
         nginx_upstream_ssl: true
       tags: ['nginx-reverse-proxy']
 
-    # Copied by the hook acme.yml registered for the internal wildcard, never by
-    # an acme.sh --install-cert of our own: acme.sh keeps one install target per
-    # certificate, so that call takes /srv/certs out of the renewal, and the next
-    # acme.yml run takes authentik out again. That is how LDAPS came to serve a
-    # certificate from June until it had expired.
+    # Copied by the hook that runs when a new internal wildcard is installed,
+    # never by an acme.sh --install-cert of our own: acme.sh keeps one install
+    # target per certificate, so the two would take turns losing it. That is how
+    # LDAPS came to serve a certificate from June until it had expired.
     - name: Copy renewed certificates to Authentik in the post_install hook
       ansible.builtin.blockinfile:
         path: "{{ authentik_ldaps_cert_source }}/post_install.sh"
