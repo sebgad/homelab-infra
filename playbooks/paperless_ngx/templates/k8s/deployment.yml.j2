@@ -12,14 +12,6 @@ metadata:
   name: {{ paperless_app_name }}
 spec:
   restartPolicy: always
-  # authentik.<domain> resolves to the podman server's LAN address
-  # (DNS_SPLIT_HORIZON_ZONES), which from inside this pasta pod is the pod
-  # itself. Send the pod's calls to authentik through the host gateway to the
-  # host nginx instead; TLS verifies, nginx serves the same certificate there.
-  hostAliases:
-    - ip: {{ PODMAN_HOST_GATEWAY_IP }}
-      hostnames:
-        - authentik.{{ ROOT_DOMAIN }}
   containers:
     - name: backend
       image: {{ paperless_image }}

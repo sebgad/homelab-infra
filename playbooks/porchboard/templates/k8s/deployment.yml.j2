@@ -8,7 +8,7 @@ metadata:
   name: {{ porchboard_app_name }}
 spec:
   restartPolicy: always
-  # These names resolve to the podman server's LAN address (authentik through
+  # These names resolve to the podman server's LAN address (Immich through
   # DNS_SPLIT_HORIZON_ZONES), which from inside this pasta pod is the pod
   # itself. Send the pod's calls through the host gateway to the host nginx
   # instead; TLS verifies, nginx serves the same certificates there.
@@ -19,9 +19,6 @@ spec:
       hostnames:
         - {{ OLLAMA_API_URL }}
         - {{ immich_domain }}
-{% if porchboard_sso_enabled %}
-        - authentik.{{ ROOT_DOMAIN }}
-{% endif %}
   containers:
     - name: backend
       image: {{ porchboard_image }}
