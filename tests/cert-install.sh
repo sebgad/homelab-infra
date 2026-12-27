@@ -63,12 +63,13 @@ rejected() { # <drop name>: installed files untouched, drop moved aside, failure
   ok "old key kept" grep -qx old "$t/certs/ex.test/privkey.pem"
   ok "hook not run" test ! -e "$t/certs/ex.test/hook.log"
   ok "drop gone from incoming" test ! -e "$t/incoming/$1"
+  ok "ready file gone" test ! -e "$t/incoming/$1.ready"
   ok "drop kept in rejected" test -d "$t/rejected/$1"
 }
 drop=incoming/ex.test
 
 setup "valid certificate"
-make_cert "$t/$drop" ex.test; touch "$t/$drop/ready"; cp -r "$t/$drop" "$t/sent"
+make_cert "$t/$drop" ex.test; touch "$t/$drop.ready"; cp -r "$t/$drop" "$t/sent"
 run
 ok "exit status 0" test "$status" = 0
 for file in privkey fullchain cert ca; do
@@ -81,48 +82,48 @@ ok "drop removed" test ! -e "$t/$drop"
 ok "other certificate untouched" grep -qx old "$t/certs/*.int.ex.test/fullchain.pem"
 
 setup "wildcard certificate"
-make_cert "$t/incoming/_wildcard.int.ex.test" "*.int.ex.test"; touch "$t/incoming/_wildcard.int.ex.test/ready"
+make_cert "$t/incoming/_wildcard.int.ex.test" "*.int.ex.test"; touch "$t/incoming/_wildcard.int.ex.test.ready"
 run
 ok "exit status 0" test "$status" = 0
 ok "installed" no grep -qx old "$t/certs/*.int.ex.test/fullchain.pem"
 ok "hook run" test -e "$t/certs/*.int.ex.test/hook.log"
 
 setup "key of another certificate"
-make_cert "$t/$drop" ex.test; make_cert "$t/other" ex.test; cp "$t/other/privkey.pem" "$t/$drop/"; touch "$t/$drop/ready"
+make_cert "$t/$drop" ex.test; make_cert "$t/other" ex.test; cp "$t/other/privkey.pem" "$t/$drop/"; touch "$t/$drop.ready"
 run; rejected ex.test
 
 setup "fullchain cut off in the middle"
-make_cert "$t/$drop" ex.test; truncate -s -200 "$t/$drop/fullchain.pem"; touch "$t/$drop/ready"
+make_cert "$t/$drop" ex.test; truncate -s -200 "$t/$drop/fullchain.pem"; touch "$t/$drop.ready"
 run; rejected ex.test
 
 setup "fullchain without the CA certificate"
-make_cert "$t/$drop" ex.test; cp "$t/$drop/cert.pem" "$t/$drop/fullchain.pem"; touch "$t/$drop/ready"
+make_cert "$t/$drop" ex.test; cp "$t/$drop/cert.pem" "$t/$drop/fullchain.pem"; touch "$t/$drop.ready"
 run; rejected ex.test
 
 setup "expired certificate"
-make_cert "$t/$drop" ex.test -not_before 20200101000000Z -not_after 20200201000000Z; touch "$t/$drop/ready"
+make_cert "$t/$drop" ex.test -not_before 20200101000000Z -not_after 20200201000000Z; touch "$t/$drop.ready"
 run; rejected ex.test
 
 setup "certificate for another hostname"
-make_cert "$t/$drop" elsewhere.test; touch "$t/$drop/ready"
+make_cert "$t/$drop" elsewhere.test; touch "$t/$drop.ready"
 run; rejected ex.test
 
 setup "missing file"
-make_cert "$t/$drop" ex.test; rm "$t/$drop/ca.pem"; touch "$t/$drop/ready"
+make_cert "$t/$drop" ex.test; rm "$t/$drop/ca.pem"; touch "$t/$drop.ready"
 run; rejected ex.test
 
 setup "name that is not allowed"
-make_cert "$t/incoming/evil.test" evil.test; touch "$t/incoming/evil.test/ready"
+make_cert "$t/incoming/evil.test" evil.test; touch "$t/incoming/evil.test.ready"
 run; rejected evil.test
 ok "nothing created" test ! -e "$t/certs/evil.test"
 
 setup "symlink instead of a file"
-make_cert "$t/$drop" ex.test; mv "$t/$drop/privkey.pem" "$t/secret"; ln -s "$t/secret" "$t/$drop/privkey.pem"; touch "$t/$drop/ready"
+make_cert "$t/$drop" ex.test; mv "$t/$drop/privkey.pem" "$t/secret"; ln -s "$t/secret" "$t/$drop/privkey.pem"; touch "$t/$drop.ready"
 run; rejected ex.test
 
 setup "one bad and one good certificate"
-make_cert "$t/$drop" elsewhere.test; touch "$t/$drop/ready"
-make_cert "$t/incoming/_wildcard.int.ex.test" "*.int.ex.test"; touch "$t/incoming/_wildcard.int.ex.test/ready"
+make_cert "$t/$drop" elsewhere.test; touch "$t/$drop.ready"
+make_cert "$t/incoming/_wildcard.int.ex.test" "*.int.ex.test"; touch "$t/incoming/_wildcard.int.ex.test.ready"
 run; rejected ex.test
 ok "good one installed" no grep -qx old "$t/certs/*.int.ex.test/fullchain.pem"
 
@@ -134,11 +135,18 @@ ok "old certificate kept" grep -qx old "$t/certs/ex.test/fullchain.pem"
 ok "drop left alone" test -e "$t/$drop/privkey.pem"
 
 setup "failing hook"
-make_cert "$t/$drop" ex.test; touch "$t/$drop/ready"; echo "exit 3" >"$t/certs/ex.test/post_install.sh"
+make_cert "$t/$drop" ex.test; touch "$t/$drop.ready"; echo "exit 3" >"$t/certs/ex.test/post_install.sh"
 run
 ok "exit status 1" test "$status" = 1
 ok "certificate installed" no grep -qx old "$t/certs/ex.test/fullchain.pem"
 ok "drop removed" test ! -e "$t/$drop"
+
+setup "ready file without a certificate"
+touch "$t/$drop.ready"
+run
+ok "exit status 1" test "$status" = 1
+ok "old certificate kept" grep -qx old "$t/certs/ex.test/fullchain.pem"
+ok "ready file gone" test ! -e "$t/$drop.ready"
 
 setup "pushed through rrsync"
 make_cert "$t/source/*.int.ex.test" "*.int.ex.test"
@@ -151,7 +159,7 @@ RSH
 chmod +x "$t/rsh"
 push() { CERT_ROOT=$t/source CERT_DEST=$1 CERT_RSH=$t/rsh bash "$(dirname "$script")/../../identity_servers/files/cert-push.sh" "*.int.ex.test"; }
 ok "push succeeds" push host:
-ok "ready file sent" test -e "$t/incoming/_wildcard.int.ex.test/ready"
+ok "ready file sent" test -e "$t/incoming/_wildcard.int.ex.test.ready"
 run
 ok "exit status 0" test "$status" = 0
 ok "installed" cmp "$t/source/*.int.ex.test/fullchain.pem" "$t/certs/*.int.ex.test/fullchain.pem"

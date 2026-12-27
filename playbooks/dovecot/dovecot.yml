@@ -93,14 +93,9 @@
         - "{{ dovecot_imaps_port }}"
       tags: ['ufw', 'ufw-setup']
 
-    - name: Create certificate for mailserver service
-      ansible.builtin.import_role:
-        name: acme-certificate
-      vars:
-        cert_root_directory: "{{ SHARED_CERT_DIRECTORY }}"
-        acme_domain: "mail.{{ DNS_ZONE.internal.name }}"
-      tags: ['generate-certificates']
-
+    # identity-server issues the certificate and sends it here:
+    # playbooks/podman_servers/certificate-drop.yml. This is what happens then.
+    #
     # The hook used to be written with a marker that had no {mark}, so both
     # the begin and end line were identical. Drop that legacy block once.
     - name: Remove the legacy mailserver certificate block from the post_install hook
@@ -136,8 +131,8 @@
       register: dovecot_cert_hook
       tags: ['generate-certificates']
 
-    # acme.sh runs the hook itself on renewal, but the hook is only written
-    # after --install-cert has already run, so install the current cert once.
+    # The hook runs when the next certificate arrives, so install the current one
+    # once.
     # Inline, not a handler: it must run once now, even if a later task fails.
     - name: Install the freshly issued certificate into the dovecot certs mount  # noqa: no-handler
       ansible.builtin.command: "sh {{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"

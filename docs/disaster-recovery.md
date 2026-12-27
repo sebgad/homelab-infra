@@ -229,14 +229,17 @@ Run the infrastructure playbooks from the Playbook Runner dashboard, in dependen
 
 1. `dns_servers` → `setup-bind9.yml`, `setup-dns-zones.yml`
 2. `nfs_servers` → `setup-system.yml`, `setup-network.yml`, `setup-users.yml`, `setup-storage.yml`
-3. `podman_servers` → `setup-system.yml`, `acme.yml`, `reverse-proxy.yml`
+3. `identity_servers` → `identity-server-sites.yml`
+4. `podman_servers` → `setup-system.yml`, `acme.yml`, `certificate-drop.yml`
+5. `identity_servers` → `certificates.yml`, which sends podman-server its certificates
+6. `podman_servers` → `reverse-proxy.yml`
 
 The ZFS pools must exist and be **encrypted with the original key** before
 `setup-storage.yml` is useful. Creating a fresh key here makes the offsite data
 permanently unreadable — this is the irreversible step in the whole procedure.
 
-Certificates need no restore — `acme.yml` re-issues them into
-`SHARED_CERT_DIRECTORY`. It needs the netcup DNS API credentials from the vault to answer
+Certificates need no restore — `certificates.yml` and `acme.yml` re-issue them into
+`SHARED_CERT_DIRECTORY`. They need the netcup DNS API credentials from the vault to answer
 the DNS-01 challenge, which is one more thing that fails silently if phase 1 was skipped.
 
 ### Phase 5 — restore the data, before anything starts

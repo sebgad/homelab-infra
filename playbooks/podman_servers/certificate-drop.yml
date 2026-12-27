@@ -115,6 +115,76 @@
         proto: tcp
       tags: ['ufw']
 
+    - name: Create the group that may read the certificates
+      ansible.builtin.group:
+        name: ssl-cert
+        state: present
+
+    - name: Create the certificate directories
+      ansible.builtin.file:
+        path: "{{ SHARED_CERT_DIRECTORY }}/{{ item.name }}"
+        state: directory
+        owner: root
+        group: ssl-cert
+        mode: '0750'
+      loop: "{{ SERVER_CERTIFICATES | selectattr('push') }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # cert-install runs a certificate's post_install.sh after installing it.
+    # authentik.yml and dovecot.yml add their own blocks to theirs.
+    - name: Reload nginx after a new certificate for its sites
+      ansible.builtin.lineinfile:
+        path: "{{ SHARED_CERT_DIRECTORY }}/{{ item }}/post_install.sh"
+        line: systemctl reload nginx
+        create: true
+        owner: root
+        group: ssl-cert
+        mode: '0750'
+      loop:
+        - "{{ PODMAN_SERVER_PUBLIC_NAMES[0] }}"
+        - "*.{{ DNS_ZONE.internal.name }}"
+
+    - name: Copy a new certificate of podman-server to Cockpit
+      ansible.builtin.copy:
+        dest: "{{ cockpit_cert_source }}/post_install.sh"
+        content: |
+          #!/bin/bash
+          # Managed by Ansible (playbooks/podman_servers/certificate-drop.yml).
+          # Cockpit reads the files again for each new connection.
+          install -m 0644 "{{ cockpit_cert_source }}/fullchain.pem" /etc/cockpit/ws-certs.d/99-podman-server.cert
+          install -m 0600 "{{ cockpit_cert_source }}/privkey.pem" /etc/cockpit/ws-certs.d/99-podman-server.key
+        owner: root
+        group: ssl-cert
+        mode: '0750'
+      vars:
+        cockpit_cert_source: "{{ SHARED_CERT_DIRECTORY }}/podman-server.{{ DNS_ZONE.internal.name }}"
+
+    # Otherwise the acme.sh here would renew them too and overwrite what
+    # identity-server sent, with fewer names. This only makes acme.sh forget
+    # them; the certificates in use stay.
+    - name: Stop renewing these certificates on podman-server itself
+      ansible.builtin.command:
+        argv:
+          - "{{ PODMAN_SERVER_ACME_HOME }}/acme.sh"
+          - --remove
+          - --home
+          - "{{ PODMAN_SERVER_ACME_HOME }}"
+          - --ecc
+          - -d
+          - "{{ item.name }}"
+        removes: "{{ PODMAN_SERVER_ACME_HOME }}/acme.sh"
+      environment:
+        LE_WORKING_DIR: "{{ PODMAN_SERVER_ACME_HOME }}"
+      loop: "{{ SERVER_CERTIFICATES | selectattr('push') }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: acme_removed
+      changed_when: acme_removed.rc == 0 and acme_removed.stdout is search('has been removed')
+      failed_when:
+        - acme_removed.rc != 0
+        - (acme_removed.stdout ~ acme_removed.stderr) is not search('already been removed|not an issued domain')
+
     - name: Install the installer
       ansible.builtin.copy:
         src: cert-install.sh
@@ -132,6 +202,8 @@
         content: |
           [Unit]
           Description=Install certificates sent by identity-server
+          # The default, 5 starts in 10 seconds, would also stop the path unit.
+          StartLimitIntervalSec=0
 
           [Service]
           Type=oneshot
@@ -152,7 +224,7 @@
           Description=Wait for certificates sent by identity-server
 
           [Path]
-          PathExistsGlob={{ cert_drop_home }}/incoming/*/ready
+          PathExistsGlob={{ cert_drop_home }}/incoming/*.ready
 
           [Install]
           WantedBy=multi-user.target

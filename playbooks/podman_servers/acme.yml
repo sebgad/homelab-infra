@@ -1,22 +1,12 @@
 ---
+# Only the old public wildcard, until authentik and vaultwarden have moved to
+# identity-server. All other certificates come from there: certificate-drop.yml.
 - name: Configure ACME.sh SSL Certificate Management
   hosts: podman_servers
   become: yes
   gather_facts: yes
 
   tasks:
-    - name: Create certificate for internal DNS zone
-      ansible.builtin.include_role:
-        name: acme-certificate
-      vars:
-        cert_root_directory: "{{ SHARED_CERT_DIRECTORY }}"
-        acme_domain: "*.{{ DNS_ZONE.internal.name }}"
-
-    - name: Add reload nginx in post_install hook for internal DNS zone
-      ansible.builtin.lineinfile:
-        path: "{{ SHARED_CERT_DIRECTORY }}/*.{{ DNS_ZONE.internal.name }}/post_install.sh"
-        line: "systemctl reload nginx"
-
     - name: Create certificate for external DNS zone
       ansible.builtin.include_role:
         name: acme-certificate
@@ -28,39 +18,6 @@
       ansible.builtin.lineinfile:
         path: "{{ SHARED_CERT_DIRECTORY }}/*.{{ DNS_ZONE.external.name }}/post_install.sh"
         line: "systemctl reload nginx"
-
-    - name: Create certificate for podman service
-      ansible.builtin.include_role:
-        name: acme-certificate
-      vars:
-        cert_root_directory: "{{ SHARED_CERT_DIRECTORY }}"
-        acme_domain: "podman-server.{{ DNS_ZONE.internal.name }}"
-
-    - name: Create certificate for domain itself
-      ansible.builtin.include_role:
-        name: acme-certificate
-      vars:
-        cert_root_directory: "{{ SHARED_CERT_DIRECTORY }}"
-        acme_domain: "{{ DNS_ZONE.external.name }}"
-      tags:
-        - "external_domain"
-
-    - name: Add block in post_install hook for podman service
-      ansible.builtin.blockinfile:
-        path: "{{ SHARED_CERT_DIRECTORY }}/podman-server.{{ DNS_ZONE.internal.name }}/post_install.sh"
-        block: |
-          cp {{ SHARED_CERT_DIRECTORY }}/podman-server.{{ DNS_ZONE.internal.name }}/fullchain.pem \
-            /etc/cockpit/ws-certs.d/99-podman-server.cert
-          cp {{ SHARED_CERT_DIRECTORY }}/podman-server.{{ DNS_ZONE.internal.name }}/privkey.pem \
-            /etc/cockpit/ws-certs.d/99-podman-server.key
-
-          chmod 0644 /etc/cockpit/ws-certs.d/99-podman-server.cert
-          chmod 0600 /etc/cockpit/ws-certs.d/99-podman-server.key
-          chown root:root /etc/cockpit/ws-certs.d/99-podman-server.cert
-          chown root:root /etc/cockpit/ws-certs.d/99-podman-server.key
-        marker: "# Create Cockpit certificate for podman service"
-      tags:
-        - "podman_service"
 
     # The role covers the files it installs. The top directory, the hooks and
     # older files kept the number of a former group, and whichever group got
@@ -74,11 +31,6 @@
         group: ssl-cert
       tags:
         - "cert-permissions"
-
-    - name: Restart Cockpit to apply new certificate
-      ansible.builtin.systemd:
-        name: cockpit.socket
-        state: restarted
 
     # ============================================================================
     # Create systemd service for ACME.sh renewal
@@ -115,7 +67,6 @@
         content: |
           [Unit]
           Description=ACME.sh Certificate Renewal Timer
-          Requires=acme-renew.service
 
           [Timer]
           # Run at 2 AM daily

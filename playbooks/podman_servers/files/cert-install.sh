@@ -1,10 +1,11 @@
 #!/bin/bash
 # Installs the certificates identity-server has pushed. Runs as root, started by
-# cert-install.path as soon as a "ready" file appears. Tested by
-# tests/cert-install.sh.
+# cert-install.path as soon as a "<name>.ready" file appears. Tested by
+# tests/cert-install.sh and tests/cert-watch.sh.
 #
-#   CERT_INCOMING  one directory per certificate: {privkey,fullchain,cert,ca}.pem
-#                  and, sent last, an empty "ready". "_wildcard." stands for "*."
+#   CERT_INCOMING  one directory per certificate: {privkey,fullchain,cert,ca}.pem.
+#                  Sent last, next to it: an empty "<name>.ready". "_wildcard."
+#                  stands for "*."
 #   CERT_ROOT      where the certificates live, one directory per name
 #   CERT_ALLOWED   the names accepted, separated by spaces
 #   CERT_GROUP     group of the installed files (optional)
@@ -72,12 +73,14 @@ reject() { # <drop> <reason>
   echo "Rejected $(basename "$1"): $2" >&2
   mkdir -p "$rejected"
   rm -rf "${rejected:?}/$(basename "$1")"
-  mv "$1" "$rejected/"
+  [ ! -d "$1" ] || mv "$1" "$rejected/"
   status=1
 }
 
-for ready in "$CERT_INCOMING"/*/ready; do
-  drop=$(dirname "$ready")
+for ready in "$CERT_INCOMING"/*.ready; do
+  drop=${ready%.ready}
+  # First, so that a certificate sent meanwhile starts this script again.
+  rm -f "$ready"
   name=$(basename "$drop")
   name=${name/#_wildcard./\*.}
 
