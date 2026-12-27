@@ -1,0 +1,207 @@
+---
+# How podman-server gets its certificates. identity-server issues them, because
+# issuing needs the DNS credentials, and sends each renewal here with a key that
+# can only write to the drop directory. A path unit then checks and installs it.
+#
+#   identity-server  cert-push.sh ──rsync──> /var/lib/certdrop/incoming/<name>
+#   podman-server    cert-install.path ──> cert-install.sh ──> /srv/certs/<name>
+#
+# Run it before playbooks/identity_servers/certificates.yml, and again if
+# podman-server gets new SSH host keys. Failures: journalctl -u cert-install.
+- name: Prepare the sending side
+  hosts: identity_servers
+  become: yes
+  gather_facts: no
+  tags: ['certificate-drop']
+
+  tasks:
+    - name: Install rsync
+      ansible.builtin.apt:
+        name: rsync
+        state: present
+        update_cache: yes
+
+    - name: Create the configuration directory
+      ansible.builtin.file:
+        path: /etc/cert-push
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Generate the key
+      ansible.builtin.command:
+        cmd: ssh-keygen -q -t ed25519 -N "" -C cert-push@identity-server -f /etc/cert-push/id_ed25519
+        creates: /etc/cert-push/id_ed25519
+
+    - name: Read the public key
+      ansible.builtin.slurp:
+        src: /etc/cert-push/id_ed25519.pub
+      register: cert_push_public_key
+
+    - name: Install the push script
+      ansible.builtin.copy:
+        src: ../identity_servers/files/cert-push.sh
+        dest: /usr/local/sbin/cert-push
+        owner: root
+        group: root
+        mode: '0755'
+
+- name: Prepare the receiving side
+  hosts: podman_servers
+  become: yes
+  gather_facts: no
+  tags: ['certificate-drop']
+
+  vars:
+    cert_drop_home: /var/lib/certdrop
+    cert_drop_names: "{{ SERVER_CERTIFICATES | selectattr('push') | map(attribute='name') | join(' ') }}"
+    cert_push_key: >-
+      {{ hostvars[groups['identity_servers'][0]].cert_push_public_key.content | b64decode | trim }}
+
+  tasks:
+    # Brings rrsync, which confines the sender to one directory.
+    - name: Install rsync
+      ansible.builtin.apt:
+        name: rsync
+        state: present
+        update_cache: yes
+
+    - name: Check that rrsync is there
+      ansible.builtin.command: test -x /usr/bin/rrsync
+      changed_when: false
+
+    # sshd runs the forced command through the login shell, so it needs a real one.
+    - name: Create the receiving user
+      ansible.builtin.user:
+        name: certdrop
+        system: true
+        home: "{{ cert_drop_home }}"
+        create_home: false
+        shell: /bin/sh
+        password: '*'
+
+    # Everything but the incoming directory belongs to root, the key file
+    # included, so the sender cannot lift its own restrictions.
+    - name: Create the directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ cert_drop_home }}", owner: root, mode: '0755' }
+        - { path: "{{ cert_drop_home }}/.ssh", owner: root, mode: '0755' }
+        - { path: "{{ cert_drop_home }}/incoming", owner: certdrop, mode: '0700' }
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: Allow the key of identity-server, for writing to the drop directory only
+      ansible.builtin.copy:
+        dest: "{{ cert_drop_home }}/.ssh/authorized_keys"
+        content: >
+          restrict,from="{{ IDENTITY_SERVER_LAN_ADDRESS }}",command="/usr/bin/rrsync
+          -wo {{ cert_drop_home }}/incoming" {{ cert_push_key }}
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Allow SSH from identity-server
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ IDENTITY_SERVER_LAN_ADDRESS }}"
+        to_port: "22"
+        proto: tcp
+      tags: ['ufw']
+
+    - name: Install the installer
+      ansible.builtin.copy:
+        src: cert-install.sh
+        dest: /usr/local/sbin/cert-install
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Install the service that checks and installs what arrives
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/cert-install.service
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Install certificates sent by identity-server
+
+          [Service]
+          Type=oneshot
+          Environment=CERT_INCOMING={{ cert_drop_home }}/incoming
+          Environment=CERT_ROOT={{ SHARED_CERT_DIRECTORY }}
+          Environment=CERT_GROUP=ssl-cert
+          Environment="CERT_ALLOWED={{ cert_drop_names }}"
+          ExecStart=/usr/local/sbin/cert-install
+
+    - name: Install the unit that waits for certificates
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/cert-install.path
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Wait for certificates sent by identity-server
+
+          [Path]
+          PathExistsGlob={{ cert_drop_home }}/incoming/*/ready
+
+          [Install]
+          WantedBy=multi-user.target
+      register: cert_install_path_unit
+
+    - name: Enable the unit that waits for certificates
+      ansible.builtin.systemd:
+        name: cert-install.path
+        state: "{{ 'restarted' if cert_install_path_unit is changed else 'started' }}"
+        enabled: true
+        daemon_reload: true
+
+    - name: Read the host key
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      register: cert_drop_host_key
+
+- name: Connect the two
+  hosts: identity_servers
+  become: yes
+  gather_facts: no
+  tags: ['certificate-drop']
+
+  tasks:
+    - name: Trust the host key of podman-server
+      ansible.builtin.copy:
+        dest: /etc/cert-push/known_hosts
+        content: >
+          podman-server {{ (hostvars[groups['podman_servers'][0]].cert_drop_host_key.content | b64decode).split()[:2]
+          | join(' ') }}
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Configure the connection
+      ansible.builtin.copy:
+        dest: /etc/cert-push/ssh_config
+        content: |
+          # Managed by Ansible (playbooks/podman_servers/certificate-drop.yml).
+          Host podman-server
+              HostName {{ PODMAN_SERVER_LAN_ADDRESS }}
+              HostKeyAlias podman-server
+              User certdrop
+              IdentityFile /etc/cert-push/id_ed25519
+              IdentitiesOnly yes
+              UserKnownHostsFile /etc/cert-push/known_hosts
+              StrictHostKeyChecking yes
+              BatchMode yes
+              ConnectTimeout 10
+        owner: root
+        group: root
+        mode: '0600'

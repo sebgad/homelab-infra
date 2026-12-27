@@ -116,7 +116,8 @@
       --issue \
       --dns dns_netcup \
       {% if use_letsencrypt_staging %}--staging \{% endif %}
-      -d "{{ acme_domain }}"
+      -d "{{ acme_domain }}"{% for name in acme_alt_names %} -d "{{ name }}"{% endfor %}
+
   environment:
     LE_WORKING_DIR: "{{ acme_home }}"
     NC_Apikey: "{{ NETCUP_API_KEY }}"

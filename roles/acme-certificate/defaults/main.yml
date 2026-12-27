@@ -2,6 +2,9 @@
 acme_user: root
 acme_home: /root/.acme.sh
 use_letsencrypt_staging: false
+# Further names the certificate covers besides acme_domain. acme.sh issues a new
+# certificate when this list changes.
+acme_alt_names: []
 cert_root_directory: /srv/certs
 cert_owner: root
 cert_group: ssl-cert
