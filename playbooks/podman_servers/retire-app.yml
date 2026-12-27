@@ -1,0 +1,218 @@
+---
+# Takes an app off a podman server after its playbook and inventory group moved
+# to another one (docs/superpowers/specs/2026-12-27-identity-server-vm-design.md):
+#
+#   retire-app.yml -e retire_app=vaultwarden                 before the app starts on the new server
+#   retire-app.yml -e retire_app=vaultwarden --tags purge    weeks later: delete the user as well
+#
+# Without tags nothing is lost: it stops the pod, removes its unit, disables the
+# vhost and unmounts the shares. The data stays on the NFS server, and the app's
+# own playbook sets everything up again if the move is undone.
+#
+# To undo a move: revert it in the inventory and the app's playbook, then retire
+# the app on the new server with -e retire_from=identity_servers.
+#
+# The app's name is also that of its user and its vhost file.
+
+- name: Retire an app that moved to another server
+  hosts: "{{ retire_from | default('podman_servers') }}"
+  become: yes
+  gather_facts: no
+
+  vars:
+    retire_apps: [vaultwarden, authentik, netcup]
+
+  tasks:
+    - name: Check that the app is one of those that move
+      ansible.builtin.assert:
+        that: retire_app | default('') in retire_apps
+        fail_msg: "Pass -e retire_app=<app>, one of: {{ retire_apps | join(', ') }}."
+        quiet: true
+      tags: ['purge']
+
+    - name: Check that the inventory has the app on another server
+      ansible.builtin.assert:
+        that: inventory_hostname not in groups[retire_app]
+        fail_msg: >-
+          {{ inventory_hostname }} still belongs to the group {{ retire_app }}, so the app is
+          meant to run here. Move the group in hosts.ini first.
+        quiet: true
+      tags: ['purge']
+
+    - name: Look up the user of the app
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ retire_app }}"
+        fail_key: false
+      register: retire_getent
+      tags: ['purge']
+
+    - name: Record the user, its home directory and its units
+      ansible.builtin.set_fact:
+        retire_user_exists: "{{ retire_passwd is not none }}"
+        retire_uid: "{{ retire_passwd[1] if retire_passwd else '' }}"
+        retire_home: "/home/{{ retire_app }}"
+      vars:
+        retire_passwd: "{{ retire_getent.ansible_facts.getent_passwd[retire_app] }}"
+      tags: ['purge']
+
+    - name: Find the kube units of the app
+      ansible.builtin.find:
+        paths: "{{ retire_home }}/.config/containers/systemd"
+        patterns: "*.kube"
+      register: retire_units
+      tags: ['purge']
+
+    # ========================================================================
+    # Retire: stop the app here, keep its user
+    # ========================================================================
+    - name: Stop the pods
+      ansible.builtin.systemd:
+        name: "{{ item.path | basename | splitext | first }}"
+        state: stopped
+        scope: user
+      become: true
+      become_user: "{{ retire_app }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ retire_uid }}"
+      loop: "{{ retire_units.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+
+    - name: Remove the kube units, so that the pods cannot start again
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ retire_units.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+
+    # The user's Telegraf and timers go with it: they would keep reporting an
+    # app that now runs elsewhere. The app's playbook enables linger again.
+    - name: Do not start the user's services at boot
+      ansible.builtin.command:
+        argv: [loginctl, disable-linger, "{{ retire_app }}"]
+        removes: "/var/lib/systemd/linger/{{ retire_app }}"
+      when: retire_user_exists
+
+    - name: Stop everything else the user runs
+      ansible.builtin.systemd:
+        name: "user@{{ retire_uid }}.service"
+        state: stopped
+      when: retire_user_exists
+
+    - name: Disable the vhost
+      ansible.builtin.file:
+        path: "/etc/nginx/sites-enabled/{{ retire_app }}.conf"
+        state: absent
+      register: retire_vhost
+
+    # Inline, not handlers: a failure further down must not skip the reload.
+    - name: Test the nginx configuration  # noqa: no-handler
+      ansible.builtin.command: nginx -t
+      changed_when: false
+      when: retire_vhost is changed
+
+    - name: Reload nginx  # noqa: no-handler
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+      when: retire_vhost is changed
+
+    # The deepest first, in case one is mounted inside another.
+    - name: Find the shares under the home directory, mounted or in fstab
+      ansible.builtin.shell: &find_shares |
+        set -o pipefail
+        { findmnt -rn -o TARGET; awk '$1 !~ /^#/ { print $2 }' /etc/fstab; } |
+          awk -v home={{ retire_home | quote }} '$0 == home || index($0, home "/") == 1' | sort -ru
+      args:
+        executable: /bin/bash
+      register: retire_shares
+      changed_when: false
+
+    # Two steps: `absent` skips the unmount if the fstab line is already gone.
+    - name: Unmount the shares
+      ansible.posix.mount:
+        path: "{{ item }}"
+        state: unmounted
+      loop: "{{ retire_shares.stdout_lines }}"
+
+    - name: Remove the shares from fstab
+      ansible.posix.mount:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ retire_shares.stdout_lines }}"
+      register: retire_fstab
+
+    # systemd made a mount unit out of every fstab line.
+    - name: Let systemd forget the shares  # noqa: no-handler
+      ansible.builtin.systemd:
+        daemon_reload: yes
+      when: retire_fstab is changed
+
+    - name: Look for shares that are left
+      ansible.builtin.shell: *find_shares
+      args:
+        executable: /bin/bash
+      register: retire_left
+      changed_when: false
+      tags: ['purge']
+
+    - name: Look for processes that are left
+      ansible.builtin.command:
+        argv: [pgrep, -l, -u, "{{ retire_uid }}"]
+      register: retire_processes
+      changed_when: false
+      failed_when: retire_processes.rc > 1
+      when: retire_user_exists
+      tags: ['purge']
+
+    # The last line of defence for the data: the purge deletes the home
+    # directory recursively, and the NFS shares are mounted inside it.
+    - name: Check that the app is off this server
+      ansible.builtin.assert:
+        that:
+          - retire_left.stdout | length == 0
+          - retire_processes.stdout | default('') | length == 0
+        fail_msg: >-
+          {{ retire_app }} is not retired on this server. Shares: {{ retire_left.stdout_lines | join(', ') }}.
+          Processes: {{ retire_processes.stdout_lines | default([]) | join(', ') }}.
+          Run this playbook without --tags purge first.
+        quiet: true
+      tags: ['purge']
+
+    # ========================================================================
+    # Purge: delete the user, for good
+    # ========================================================================
+    - name: Check that no kube unit is left
+      ansible.builtin.assert:
+        that: retire_units.files | length == 0
+        fail_msg: "{{ retire_app }} still has a kube unit here. Run this playbook without --tags purge first."
+        quiet: true
+      tags: ['purge', 'never']
+
+    # Its podman secrets and images are in the home directory.
+    - name: Delete the user and its home directory
+      ansible.builtin.user:
+        name: "{{ retire_app }}"
+        state: absent
+        remove: yes
+      tags: ['purge', 'never']
+
+    # userdel does this itself, but not in every version, and a stale range
+    # would block the next user that needs it.
+    - name: Remove the subordinate ID ranges
+      ansible.builtin.lineinfile:
+        path: "{{ item }}"
+        regexp: "^{{ retire_app }}:"
+        state: absent
+      loop:
+        - /etc/subuid
+        - /etc/subgid
+      tags: ['purge', 'never']
+
+    - name: Delete the vhost file
+      ansible.builtin.file:
+        path: "/etc/nginx/sites-available/{{ retire_app }}.conf"
+        state: absent
+      tags: ['purge', 'never']
