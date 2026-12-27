@@ -99,6 +99,7 @@
         - zfs-backup-alerts
         - service-alerts
         - image-build-alerts
+        - certificate-alerts
       tags: ['copy-config-to-nfs', 'grafana-provisioning']
 
     # Dashboards kept in the repo. The provider is read only at Grafana's

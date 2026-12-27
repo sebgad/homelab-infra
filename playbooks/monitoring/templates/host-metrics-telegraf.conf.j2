@@ -42,6 +42,20 @@
   datasetMetrics = false
   fieldinclude = ["arcstats_size"]
 {% endif %}
+{% if inventory_hostname in groups['identity_servers'] | default([]) and monitoring_certificate_sources | default([]) %}
+
+# Time left on the certificates the services answer with, for the alert in
+# grafana/alerting/certificate-alerts.yaml.j2. Only the certificate itself, not
+# those of its issuer.
+[[inputs.x509_cert]]
+  interval = "15m"
+  sources = {{ monitoring_certificate_sources | to_json }}
+  timeout = "10s"
+  fieldinclude = ["expiry"]
+  taginclude = ["host", "source", "type", "common_name"]
+  [inputs.x509_cert.tagpass]
+    type = ["leaf"]
+{% endif %}
 
 # ── Output ────────────────────────────────────────────────────────────────────
 
