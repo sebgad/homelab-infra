@@ -4,81 +4,82 @@ metadata:
   annotations:
     io.containers.autoupdate: registry
   labels:
-    app: {{ hycanvas_app_name }}
-  name: {{ hycanvas_app_name }}
+    app: {{ porchboard_app_name }}
+  name: {{ porchboard_app_name }}
 spec:
   restartPolicy: always
   # These names resolve to the podman server's LAN address (authentik through
   # DNS_SPLIT_HORIZON_ZONES), which from inside this pasta pod is the pod
   # itself. Send the pod's calls through the host gateway to the host nginx
   # instead; TLS verifies, nginx serves the same certificates there.
-  # The LLM name is for the AI provider users set up inside HyCanvas, the Immich
+  # The LLM name is for the AI provider users set up inside Porchboard, the Immich
   # name for IMMICH_URL.
   hostAliases:
     - ip: {{ PODMAN_HOST_GATEWAY_IP }}
       hostnames:
         - {{ OLLAMA_API_URL }}
         - {{ immich_domain }}
-{% if hycanvas_sso_enabled %}
+{% if porchboard_sso_enabled %}
         - authentik.{{ ROOT_DOMAIN }}
 {% endif %}
   containers:
     - name: backend
-      image: {{ hycanvas_image }}
+      image: {{ porchboard_image }}
       env:
         - name: NODE_ENV
           value: production
         - name: APP_URL
-          value: "https://{{ hycanvas_domain }}"
+          value: "https://{{ porchboard_domain }}"
         - name: COOKIE_SECURE
           value: "true"
         # The password comes from PGPASSWORD, which the Postgres driver reads
         # for whatever the URL leaves out, so it is in the vault only once and
-        # needs no URL encoding.
+        # needs no URL encoding. Role and database keep the name from before the
+        # service was renamed from HyCanvas: they were created with the data.
         - name: DATABASE_URL
           value: "postgresql://hycanvas@127.0.0.1:5432/hycanvas"
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef:
-              name: {{ hycanvas_app_name }}
+              name: {{ porchboard_app_name }}
               key: database_user_pw
         # Signs the sessions; changing it signs everyone out.
         - name: JWT_SECRET
           valueFrom:
             secretKeyRef:
-              name: {{ hycanvas_app_name }}
+              name: {{ porchboard_app_name }}
               key: jwt_secret
-        # Encrypts what users store in HyCanvas (AI provider keys, TOTP
+        # Encrypts what users store in Porchboard (AI provider keys, TOTP
         # secrets). Falls back to JWT_SECRET when unset; kept separate so that
         # one can be changed. Changing this one makes the stored keys unreadable.
         - name: AI_SECRET
           valueFrom:
             secretKeyRef:
-              name: {{ hycanvas_app_name }}
+              name: {{ porchboard_app_name }}
               key: ai_secret
-        # Users connect their own Immich API key in the HyCanvas settings.
+        # Users connect their own Immich API key in the Porchboard settings.
         - name: IMMICH_URL
           value: "https://{{ immich_domain }}"
         - name: ASSET_QUOTA_BYTES
-          value: "{{ hycanvas_asset_quota_bytes }}"
+          value: "{{ porchboard_asset_quota_bytes }}"
         - name: AUTH_MAGICLINK_LOGIN_ENABLED
           value: "false"
-{% if hycanvas_sso_enabled %}
+{% if porchboard_sso_enabled %}
         # Callback URL for the authentik provider:
-        # https://{{ hycanvas_domain }}/api/v1/auth/oidc/callback
+        # https://{{ porchboard_domain }}/api/v1/auth/oidc/callback
         - name: OIDC_ISSUER
-          value: "https://authentik.{{ DNS_ZONE.external.name }}/application/o/hycanvas/"
+          value: "https://authentik.{{ DNS_ZONE.external.name }}/application/o/porchboard/"
         - name: OIDC_LABEL
           value: authentik
         - name: OIDC_CLIENT_ID
           valueFrom:
             secretKeyRef:
-              name: {{ hycanvas_app_name }}
+              name: {{ porchboard_app_name }}
               key: oidc_client_id
         - name: OIDC_CLIENT_SECRET
           valueFrom:
             secretKeyRef:
-              name: {{ hycanvas_app_name }}
+              name: {{ porchboard_app_name }}
               key: oidc_client_secret
         # The first login through authentik creates the account.
         - name: AUTH_PASSWORD_LOGIN_ENABLED
@@ -95,11 +96,11 @@ spec:
           # images, plus working memory and ffmpeg. A cap, not a reservation.
           memory: 3Gi
       ports:
-        # Loopback only: nginx is the one client, and it is what keeps HyCanvas
-        # LAN-only. HyCanvas also trusts the X-Forwarded-For of whatever reaches
+        # Loopback only: nginx is the one client, and it is what keeps Porchboard
+        # LAN-only. Porchboard also trusts the X-Forwarded-For of whatever reaches
         # this port.
         - containerPort: 8005
-          hostPort: {{ hycanvas_upstream_port }}
+          hostPort: {{ porchboard_upstream_port }}
           hostIP: 127.0.0.1
       volumeMounts:
         - mountPath: /app/.data/storage
@@ -107,7 +108,7 @@ spec:
     - name: postgres
       # Pinned to a major on purpose: Postgres refuses a data directory written
       # by another major, so moving majors means pg_upgrade.
-      image: {{ hycanvas_postgres_image }}
+      image: {{ porchboard_postgres_image }}
       env:
         - name: POSTGRES_DB
           value: hycanvas
@@ -116,7 +117,7 @@ spec:
         - name: POSTGRES_PASSWORD
           valueFrom:
             secretKeyRef:
-              name: {{ hycanvas_app_name }}
+              name: {{ porchboard_app_name }}
               key: database_user_pw
         - name: TZ
           value: Europe/Berlin

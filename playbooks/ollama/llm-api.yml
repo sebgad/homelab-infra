@@ -1,6 +1,6 @@
 ---
 # https front for llama.cpp's OpenAI API on the desktop, LAN-only like every
-# vhost in the internal zone. HyCanvas refuses AI providers without https.
+# vhost in the internal zone. Porchboard refuses AI providers without https.
 - name: Configure nginx for the LLM API
   hosts: podman_servers
   become: true

@@ -9,10 +9,10 @@
       ansible.builtin.import_role:
         name: podman/user
       vars:
-        podman_user: "{{ hycanvas_user }}"
-        podman_user_fixed_uid: "{{ hycanvas_user_uid | default('') }}"
-        podman_user_fixed_gid: "{{ hycanvas_user_gid | default('') }}"
-        podman_user_fixed_subid_start: "{{ hycanvas_user_subid_start | default('') }}"
+        podman_user: "{{ porchboard_user }}"
+        podman_user_fixed_uid: "{{ porchboard_user_uid | default('') }}"
+        podman_user_fixed_gid: "{{ porchboard_user_gid | default('') }}"
+        podman_user_fixed_subid_start: "{{ porchboard_user_subid_start | default('') }}"
       tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts', 'podman-kube-start']
 
 - name: Propagate podman user facts to NFS servers
@@ -33,7 +33,7 @@
   vars:
     podman_user_uid: "{{ podman_user_uid }}"
     podman_subuid_start: "{{ podman_subuid_start }}"
-    datasets: "{{ hycanvas_datasets }}"
+    datasets: "{{ porchboard_datasets }}"
   tags: ["create-zfs-datasets"]
 
 - name: Create NFS mounts on podman servers
@@ -45,44 +45,44 @@
     podman_user_uid: "{{ podman_user_uid }}"
     podman_subuid_start: "{{ podman_subuid_start }}"
 
-    datasets: "{{ hycanvas_datasets }}"
+    datasets: "{{ porchboard_datasets }}"
   tags: ["create-nfs-mounts"]
 
-- name: Deploy HyCanvas via Podman
+- name: Deploy Porchboard via Podman
   hosts: podman_servers
   become: yes
   gather_facts: yes
   tasks:
-    - name: Deploy HyCanvas via Podman
+    - name: Deploy Porchboard via Podman
       ansible.builtin.import_role:
         name: podman/deploy-app
         tasks_from: main
       vars:
-        app_name: "{{ hycanvas_app_name }}"
-        app_user: "{{ hycanvas_user }}"
-        app_datasets: "{{ hycanvas_datasets }}"
-        app_k8s_manifest_path: "{{ hycanvas_k8s_manifest_path }}"
-        app_podman_secrets: "{{ hycanvas_podman_secrets }}"
+        app_name: "{{ porchboard_app_name }}"
+        app_user: "{{ porchboard_user }}"
+        app_datasets: "{{ porchboard_datasets }}"
+        app_k8s_manifest_path: "{{ porchboard_k8s_manifest_path }}"
+        app_podman_secrets: "{{ porchboard_podman_secrets }}"
       tags: ['deploy-app']
 
-- name: Generate SSL certificate and configure nginx for HyCanvas
+- name: Generate SSL certificate and configure nginx for Porchboard
   hosts: podman_servers
   become: yes
   gather_facts: yes
 
   tasks:
     # ============================================================================
-    # Configure nginx reverse proxy for HyCanvas
+    # Configure nginx reverse proxy for Porchboard
     # ============================================================================
-    - name: Generate nginx site configuration for HyCanvas
+    - name: Generate nginx site configuration for Porchboard
       become: yes
       ansible.builtin.import_role:
         name: nginx-reverse-proxy
         tasks_from: main
       vars:
-        app_name: "{{ hycanvas_app_name }}"
-        nginx_upstream_server: "{{ hycanvas_upstream_server }}:{{ hycanvas_upstream_port }}"
-        nginx_domain: "{{ hycanvas_domain }}"
+        app_name: "{{ porchboard_app_name }}"
+        nginx_upstream_server: "{{ porchboard_upstream_server }}:{{ porchboard_upstream_port }}"
+        nginx_domain: "{{ porchboard_domain }}"
         nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
         nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
         nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
@@ -98,23 +98,23 @@
           - "proxy_send_timeout 600s"
       tags: ['nginx-reverse-proxy']
 
-- name: Run and verify HyCanvas deployment
+- name: Run and verify Porchboard deployment
   hosts: podman_servers
   become: yes
   gather_facts: yes
 
   tasks:
   # ============================================================================
-  # Start HyCanvas kube service
+  # Start Porchboard kube service
   # ============================================================================
     - name: Start kube service as podman user
       ansible.builtin.systemd:
-        name: "{{ hycanvas_app_name }}"
+        name: "{{ porchboard_app_name }}"
         state: restarted
         enabled: yes
         scope: user
       become: true
-      become_user: "{{ hycanvas_user }}"
+      become_user: "{{ porchboard_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['podman-kube-start']

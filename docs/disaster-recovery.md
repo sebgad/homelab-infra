@@ -384,8 +384,8 @@ the bay is gone too, use the full runbook above.
 Ranked by how likely each is to hurt.
 
 1. **No application-consistent database dumps.** Nine services run a database —
-   authentik, homeassistant, homepage, hycanvas, immich, nextcloud, paperless_ngx,
-   roundcube, vaultwarden — and nothing in this repository runs `pg_dump`. ZFS snapshots of a running
+   authentik, homeassistant, homepage, immich, nextcloud, paperless_ngx,
+   porchboard, roundcube, vaultwarden — and nothing in this repository runs `pg_dump`. ZFS snapshots of a running
    Postgres datadir are crash-consistent; Postgres usually replays its WAL and comes up
    clean. *Usually* is carrying real weight there, and the failure surfaces during a
    restore. A pre-snapshot dump per service into its own dataset is cheap insurance.

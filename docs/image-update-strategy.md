@@ -267,13 +267,13 @@ allowed it, checked to resolve to the running image.
 | dovecot | | `2.4.5` — upstream abandoned `latest-2.4` in 2025-11, no `2.4` tag | |
 | homeassistant | `emqx:6`, `influxdb:2`, `postgres:18`, `zigbee2mqtt:2`, `home-assistant:2026.10` | | `grafana:latest-slim` |
 | homepage | `v2` | | |
-| hycanvas | `sebgad/hycanvas-immich:0.4` — pre-1.0, so the minor is the line; `postgres:18` | | |
 | immich | `v4` ×2, `redis:8` | vector Postgres `19-vectorchord1.5.0-pgvector0.8.7` | |
 | jellyfin | `12` | | |
 | monitoring | `grafana:13.2`, `influxdb:2` | | |
 | netcup | | `v7.0.0` — no line tags upstream | |
 | nextcloud | `postgres:18`, `clamav:1.5`, `redis:8` | | `collabora/code`, `aio-talk`, 2× `sebgad/*` |
 | paperless | `3.3`, `gotenberg:8`, `redis:8-alpine`, `postgres:18`, `python:3.14-alpine` | `tika:4.1.0` | |
+| porchboard | `sebgad/porchboard:0.4` — pre-1.0, so the minor is the line; `postgres:18` | | |
 | roundcube | `1.7.x-fpm-alpine-nonroot`, `postgres:18-alpine` | | `sebgad/*` |
 | rustdesk | `rustdesk-server:1` | | |
 | vaultwarden | `postgres:18` | | `sebgad/*` |
@@ -300,7 +300,7 @@ What is left floating has no line tag upstream to pin to:
 
 Three of your images are `:latest` only — `sebgad/nginx-stable-alpine-updated`,
 `sebgad/nextcloud-fpm-alpine-updated`, `sebgad/vaultwarden-alpine-updated`.
-`sebgad/hycanvas-immich` already has its line tag, `0.4`. Publish a line tag alongside `:latest` at build time (the
+`sebgad/porchboard` already has its line tag, `0.4`. Publish a line tag alongside `:latest` at build time (the
 upstream line they are built on, e.g. `nextcloud-fpm-alpine-updated:32`) and pin
 to that. Auto-update then follows your rebuilds inside the line, and a new
 upstream major becomes a tag you choose to move to.
