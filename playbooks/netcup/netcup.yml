@@ -111,6 +111,7 @@
         dest: "{{ NETCUP_DATASETS.config.nfs.client_mount_point }}/config.php"
         mode: '0644'
       diff: false # the file carries the Netcup API key and password
+      register: netcup_config
       tags: ['deploy-app']
 
     - name: Change file permissions for config.php
@@ -164,10 +165,11 @@
   # ============================================================================
   # Start Netcup kube service
   # ============================================================================
+    # config.php is mounted on its own, so a running pod keeps the old file.
     - name: Start kube service as podman user
       ansible.builtin.systemd:
         name: "{{ NETCUP_APP_NAME }}"
-        state: started
+        state: "{{ 'restarted' if netcup_config is defined and netcup_config is changed else 'started' }}"
         enabled: yes
         scope: user
       become: true
