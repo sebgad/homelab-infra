@@ -26,6 +26,8 @@
     - name: Install required packages
       ansible.builtin.apt:
         name:
+          # The cloud image only has sudo-rs. This brings /usr/bin/sudo.ws.
+          - sudo
           - ufw
           - kitty
           - zfsutils-linux
