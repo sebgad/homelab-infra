@@ -2,11 +2,14 @@
   "uid": "podman-image-builds",
   "title": "Image builds and scans",
   "description": "The sebgad/* images built on the podman-image-builder VM: the result of each step of the last run, and trivy's findings for the published image. Managed by Ansible - playbooks/monitoring/templates/grafana/dashboards/. See docs/podman-image-builder.md.",
-  "tags": ["podman", "images", "trivy"],
+  "tags": ["homelab", "podman", "images", "trivy"],
   "editable": true,
   "schemaVersion": 39,
   "refresh": "1h",
   "time": { "from": "now-30d", "to": "now" },
+  "links": [
+    { "type": "dashboards", "title": "Homelab", "tags": ["homelab"], "asDropdown": false, "keepTime": false, "includeVars": false, "targetBlank": false }
+  ],
   "panels": [
     {
       "id": 1,

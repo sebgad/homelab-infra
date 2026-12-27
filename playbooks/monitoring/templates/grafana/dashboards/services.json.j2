@@ -1,0 +1,516 @@
+{#
+Managed by Ansible. The Flux queries come first, the panels below use them by name.
+#}
+{% set q_status %}
+import "array"
+
+// A stopped service reports nothing, so every expected one is listed here and
+// overruled by a real status where there is one.
+expected = array.from(rows: [
+{% for user in podman_monitor_users %}
+  {service: "{{ user }}", status: "No report", rank: 0}{{ '' if loop.last else ',' }}
+{% endfor %}
+])
+
+reported = from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -3m)
+  |> filter(fn: (r) => r._measurement == "podman_pod_ps" and r._field == "Status")
+  |> group(columns: ["podman_user"])
+  |> last()
+  |> group()
+  |> map(fn: (r) => ({service: r.podman_user, status: r._value, rank: 1}))
+
+union(tables: [expected, reported])
+  |> group(columns: ["service"])
+  |> sort(columns: ["rank"])
+  |> tail(n: 1)
+  |> group()
+  |> drop(columns: ["rank"])
+{% endset %}
+{% set q_containers %}
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -3m)
+  |> filter(fn: (r) => r._measurement == "podman_container_health")
+  |> filter(fn: (r) => r._field == "running" or r._field == "health_ok")
+  |> group(columns: ["podman_user", "container", "_field"])
+  |> last()
+  |> group(columns: ["podman_user"])
+  |> pivot(rowKey: ["container"], columnKey: ["_field"], valueColumn: "_value")
+  |> reduce(
+      identity: {containers: 0, problems: 0},
+      fn: (r, accumulator) => ({
+          containers: accumulator.containers + 1,
+          problems: accumulator.problems + (if r.running == 0 or r.health_ok == 0 then 1 else 0),
+      }),
+  )
+  |> group()
+  |> rename(columns: {podman_user: "service"})
+{% endset %}
+{% set q_restarts %}
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "podman_container_health" and r._field == "restarts")
+  |> group(columns: ["podman_user", "container"])
+  |> sort(columns: ["_time"])
+  |> difference(nonNegative: true)
+  |> sum()
+  |> group(columns: ["podman_user"])
+  |> sum()
+  |> group()
+  |> rename(columns: {podman_user: "service", _value: "restarts"})
+{% endset %}
+{% set q_cpu %}
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -6m)
+  |> filter(fn: (r) => r._measurement == "podman_container_cpu" and r._field == "usage_seconds")
+  |> group(columns: ["podman_user", "container"])
+  |> sort(columns: ["_time"])
+  |> derivative(unit: 1s, nonNegative: true)
+  |> mean()
+  |> group(columns: ["podman_user"])
+  |> sum()
+  |> group()
+  |> map(fn: (r) => ({service: r.podman_user, cpu: 100.0 * r._value}))
+{% endset %}
+{% set q_memory %}
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -5m)
+  |> filter(fn: (r) => r._measurement == "podman_container_stats" and r._field == "MemUsageBytes_a_MB")
+  |> last()
+  |> group(columns: ["podman_user"])
+  |> sum()
+  |> group()
+  |> rename(columns: {podman_user: "service", _value: "memory"})
+{% endset %}
+{% set q_traffic %}
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -5m)
+  |> filter(fn: (r) => r._measurement == "podman_pod_network")
+  |> filter(fn: (r) => r._field == "rx_bits_per_second" or r._field == "tx_bits_per_second")
+  |> mean()
+  |> group(columns: ["podman_user", "_field"])
+  |> sum()
+  |> group()
+  |> pivot(rowKey: ["podman_user"], columnKey: ["_field"], valueColumn: "_value")
+  |> rename(columns: {podman_user: "service", rx_bits_per_second: "received", tx_bits_per_second: "sent"})
+{% endset %}
+{% set q_updates %}
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -3h)
+  |> filter(fn: (r) => r._measurement == "podman_auto_update" and r._field == "Updated")
+  |> group(columns: ["podman_user", "ContainerName"])
+  |> last()
+  |> group(columns: ["podman_user"])
+  |> reduce(identity: {updates: 0}, fn: (r, accumulator) => ({updates: accumulator.updates + (if r._value == "pending" then 1 else 0)}))
+  |> group()
+  |> rename(columns: {podman_user: "service"})
+{% endset %}
+{% set q_states %}
+import "strings"
+
+// Empty windows are filled, or the last state would be drawn on through an
+// outage. The cut-off first and last windows are dropped, they can be empty
+// for that alone.
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "podman_container_health" and r.podman_user == "${service}")
+  |> filter(fn: (r) => r._field == "state" or r._field == "health")
+  |> group(columns: ["container", "_field"])
+  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: true)
+  |> filter(fn: (r) => r._time < v.timeRangeStop and int(v: r._time) - int(v: v.timeRangeStart) >= int(v: v.windowPeriod))
+  |> fill(value: "No report")
+  |> timeShift(duration: -v.windowPeriod)
+  |> group(columns: ["container"])
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> map(fn: (r) => ({
+      _time: r._time,
+      container: strings.trimPrefix(v: r.container, prefix: "${service}-"),
+      _value: if r.state == "running" and (r.health == "unhealthy" or r.health == "starting") then r.health else r.state,
+  }))
+  |> group(columns: ["container"])
+{% endset %}
+{% set q_images %}
+import "strings"
+
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -3h)
+  |> filter(fn: (r) => r._measurement == "podman_auto_update" and r._field == "Updated" and r.podman_user == "${service}")
+  |> group(columns: ["ContainerName"])
+  |> sort(columns: ["_time"])
+  |> last()
+  |> group()
+  |> map(fn: (r) => ({container: strings.trimPrefix(v: r.ContainerName, prefix: "${service}-"), update: r._value, image: r.Image}))
+  |> sort(columns: ["container"])
+{% endset %}
+{% set q_cpu_history %}
+import "strings"
+
+// usage_seconds is a counter of CPU time: its rise per second is the number of
+// cores in use. Derived before averaging, so the window does not matter.
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "podman_container_cpu" and r._field == "usage_seconds" and r.podman_user == "${service}")
+  |> group(columns: ["container"])
+  |> sort(columns: ["_time"])
+  |> derivative(unit: 1s, nonNegative: true)
+  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
+  |> map(fn: (r) => ({_time: r._time, container: strings.trimPrefix(v: r.container, prefix: "${service}-"), _value: 100.0 * r._value}))
+  |> group(columns: ["container"])
+{% endset %}
+{% set q_memory_history %}
+import "strings"
+
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "podman_container_stats" and r._field == "MemUsageBytes_a_MB" and r.podman_user == "${service}")
+  |> filter(fn: (r) => not strings.hasSuffix(v: r.Name, suffix: "-infra"))
+  |> group(columns: ["Name"])
+  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
+  |> map(fn: (r) => ({_time: r._time, container: strings.trimPrefix(v: r.Name, prefix: "${service}-"), _value: r._value}))
+  |> group(columns: ["container"])
+{% endset %}
+{% set q_traffic_history %}
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "podman_pod_network" and r.podman_user == "${service}")
+  |> filter(fn: (r) => r._field == "rx_bits_per_second" or r._field == "tx_bits_per_second")
+  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
+  |> group(columns: ["_time", "_field"])
+  |> sum()
+  |> group()
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> sort(columns: ["_time"])
+  |> rename(columns: {rx_bits_per_second: "Received", tx_bits_per_second: "Sent"})
+{% endset %}
+{
+  "uid": "homelab-services",
+  "title": "Services",
+  "description": "Every service at a glance, then the containers of one of them. Managed by Ansible - playbooks/monitoring/templates/grafana/dashboards/.",
+  "tags": ["homelab"],
+  "editable": true,
+  "schemaVersion": 39,
+  "refresh": "1m",
+  "timezone": "Europe/Berlin",
+  "time": { "from": "now-24h", "to": "now" },
+  "graphTooltip": 1,
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Homelab",
+      "tags": ["homelab"],
+      "asDropdown": false,
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "custom",
+        "query": "{{ podman_monitor_users | sort | join(',') }}",
+        "current": { "text": "nextcloud", "value": "nextcloud" },
+        "multi": false,
+        "includeAll": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "All services",
+      "description": "One row per service. Status, CPU, memory and traffic are current; restarts count within the selected time range, updates are images waiting for the next auto-update. Click a service to see its containers below.",
+      "gridPos": { "h": 17, "w": 24, "x": 0, "y": 0 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_status | to_json }} },
+        { "refId": "B", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_containers | to_json }} },
+        { "refId": "C", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_restarts | to_json }} },
+        { "refId": "D", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_cpu | to_json }} },
+        { "refId": "E", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_memory | to_json }} },
+        { "refId": "F", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_traffic | to_json }} },
+        { "refId": "G", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_updates | to_json }} }
+      ],
+      "transformations": [
+        { "id": "joinByField", "options": {"byField": "service", "mode": "outer"} },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": { "service": 0, "status": 1, "containers": 2, "problems": 3, "restarts": 4, "cpu": 5, "memory": 6, "received": 7, "sent": 8, "updates": 9 },
+            "renameByName": {
+              "service": "Service",
+              "status": "Status",
+              "containers": "Containers",
+              "problems": "Problems",
+              "restarts": "Restarts",
+              "cpu": "CPU",
+              "memory": "Memory",
+              "received": "Received",
+              "sent": "Sent",
+              "updates": "Updates"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "noValue": "–", "custom": {"align": "left", "cellOptions": {"type": "auto"}} },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Service" },
+            "properties": [
+              { "id": "custom.width", "value": 140 },
+              {
+                "id": "links",
+                "value": [{"title": "Show the containers of ${__value.text}", "url": "/d/homelab-services?var-service=${__value.text}&${__url_time_range}"}]
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Status" },
+            "properties": [
+              { "id": "custom.width", "value": 115 },
+              { "id": "custom.cellOptions", "value": {"type": "color-text"} },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Running": { "index": 0, "text": "✓ Running", "color": "green" },
+                      "Created": { "index": 1, "text": "! Created", "color": "orange" },
+                      "Degraded": { "index": 2, "text": "! Degraded", "color": "orange" },
+                      "Stopped": { "index": 3, "text": "✗ Stopped", "color": "red" },
+                      "Exited": { "index": 4, "text": "✗ Exited", "color": "red" },
+                      "Dead": { "index": 5, "text": "✗ Dead", "color": "red" },
+                      "No report": { "index": 6, "text": "✗ No report", "color": "red" }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Problems" },
+            "properties": [
+              { "id": "custom.width", "value": 95 },
+              { "id": "custom.cellOptions", "value": {"type": "color-text"} },
+              { "id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "red", "value": 1}]} }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Restarts" },
+            "properties": [
+              { "id": "custom.width", "value": 90 },
+              { "id": "custom.cellOptions", "value": {"type": "color-text"} },
+              { "id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 3}]} }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "CPU" },
+            "properties": [
+              { "id": "unit", "value": "percent" },
+              { "id": "decimals", "value": 1 },
+              { "id": "min", "value": 0 },
+              { "id": "fieldMinMax", "value": true },
+              { "id": "custom.width", "value": 175 },
+              { "id": "color", "value": {"mode": "fixed", "fixedColor": "#0ea5e9"} },
+              { "id": "custom.cellOptions", "value": {"type": "gauge", "mode": "basic", "valueDisplayMode": "text"} }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Memory" },
+            "properties": [
+              { "id": "unit", "value": "decmbytes" },
+              { "id": "decimals", "value": 1 },
+              { "id": "min", "value": 0 },
+              { "id": "fieldMinMax", "value": true },
+              { "id": "custom.width", "value": 175 },
+              { "id": "color", "value": {"mode": "fixed", "fixedColor": "#0ea5e9"} },
+              { "id": "custom.cellOptions", "value": {"type": "gauge", "mode": "basic", "valueDisplayMode": "text"} }
+            ]
+          },
+          { "matcher": {"id": "byName", "options": "Containers"}, "properties": [{"id": "custom.width", "value": 100}] },
+          {
+            "matcher": { "id": "byName", "options": "Received" },
+            "properties": [{"id": "custom.width", "value": 100}, {"id": "unit", "value": "bps"}, {"id": "decimals", "value": 1}]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Sent" },
+            "properties": [{"id": "custom.width", "value": 100}, {"id": "unit", "value": "bps"}, {"id": "decimals", "value": 1}]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Updates" },
+            "properties": [
+              { "id": "custom.cellOptions", "value": {"type": "color-text"} },
+              { "id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "blue", "value": 1}]} }
+            ]
+          }
+        ]
+      },
+      "options": { "showHeader": true, "cellHeight": "sm", "footer": {"show": false} }
+    },
+    { "id": 2, "type": "row", "title": "${service}", "gridPos": {"h": 1, "w": 24, "x": 0, "y": 17}, "collapsed": false, "panels": [] },
+    {
+      "id": 3,
+      "type": "state-timeline",
+      "title": "Containers of ${service}",
+      "description": "State of each container. \"unhealthy\" is a running container that fails its own health check. \"No report\" means nothing came in: it was gone, or the Telegraf agent was.",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 18 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_states | to_json }}}],
+      "interval": "5m",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "displayName": "${__field.labels.container}",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{"color": "orange", "value": null}] },
+          "custom": { "fillOpacity": 75, "lineWidth": 0, "spanNulls": false, "insertNulls": false },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "running": { "index": 0, "color": "dark-green" },
+                "starting": { "index": 1, "color": "blue" },
+                "unhealthy": { "index": 2, "color": "red" },
+                "exited": { "index": 3, "color": "red" },
+                "stopped": { "index": 4, "color": "red" },
+                "No report": { "index": 5, "color": "#64748b" }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "mergeValues": true,
+        "showValue": "never",
+        "alignValue": "left",
+        "rowHeight": 0.8,
+        "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "single", "sort": "none" }
+      }
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Images of ${service}",
+      "description": "Image of each container and the result of the last hourly update check.",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 18 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_images | to_json }}}],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": { "indexByName": {"container": 0, "update": 1, "image": 2}, "renameByName": {"container": "Container", "update": "Update", "image": "Image"} }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "noValue": "No data", "custom": {"align": "left", "cellOptions": {"type": "auto"}} },
+        "overrides": [
+          { "matcher": {"id": "byName", "options": "Container"}, "properties": [{"id": "custom.width", "value": 170}] },
+          {
+            "matcher": { "id": "byName", "options": "Update" },
+            "properties": [
+              { "id": "custom.width", "value": 140 },
+              { "id": "custom.cellOptions", "value": {"type": "color-text"} },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "false": { "index": 0, "text": "✓ up to date", "color": "green" },
+                      "pending": { "index": 1, "text": "↑ waiting", "color": "blue" },
+                      "true": { "index": 2, "text": "✓ updated", "color": "green" },
+                      "failed": { "index": 3, "text": "! check failed", "color": "orange" }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": { "showHeader": true, "cellHeight": "sm", "footer": {"show": false} }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "CPU of ${service}",
+      "description": "CPU use of each container. 100 % is one core.",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 27 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_cpu_history | to_json }}}],
+      "interval": "2m",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "displayName": "${__field.labels.container}",
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": false, "axisBorderShow": false },
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "showLegend": true, "displayMode": "table", "placement": "right", "calcs": ["last", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Memory of ${service}",
+      "description": "Memory use of each container.",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 27 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_memory_history | to_json }}}],
+      "interval": "2m",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "displayName": "${__field.labels.container}",
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": false, "axisBorderShow": false },
+          "unit": "decmbytes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "showLegend": true, "displayMode": "table", "placement": "right", "calcs": ["last", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Network traffic of ${service}",
+      "description": "Containers of a service share one network, so this is the service as a whole. Received points up, sent points down.",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 36 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_traffic_history | to_json }}}],
+      "interval": "2m",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "unit": "bps",
+          "color": { "mode": "fixed", "fixedColor": "#0ea5e9" },
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 12, "showPoints": "never", "spanNulls": false, "axisBorderShow": false }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Sent" },
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#e76624"}}, {"id": "custom.transform", "value": "negative-Y"}]
+          }
+        ]
+      },
+      "options": { "legend": {"showLegend": true, "displayMode": "list", "placement": "bottom", "calcs": ["last"]}, "tooltip": {"mode": "multi", "sort": "none"} }
+    }
+  ]
+}

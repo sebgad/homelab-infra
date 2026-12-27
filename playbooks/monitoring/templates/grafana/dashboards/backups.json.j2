@@ -1,0 +1,628 @@
+{#
+Managed by Ansible. The Flux queries come first, the panels below use them by name.
+#}
+{% set q_failed %}
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -48h)
+  |> filter(fn: (r) => r._measurement == "zfs_backup_job" and r._field == "success")
+  |> group(columns: ["job"])
+  |> last()
+  |> group()
+  |> reduce(identity: {count: 0}, fn: (r, accumulator) => ({count: accumulator.count + (if r._value == 1 then 0 else 1)}))
+{% endset %}
+{% set q_problem_count %}
+import "strings"
+
+// Newest snapshot of every dataset, on the server itself, in the copy on the
+// backup pool and in the offsite copy. A dataset is only snapshotted when it
+// changed, so an old snapshot alone is no problem. A copy is behind when it
+// lacks a snapshot that already existed 26 hours ago: both jobs run daily.
+local_copy = "backup/zfs-autobackup/"
+offsite_copy = "storage-1/storage-0-backup/zfs-autobackup/"
+
+current = from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -1h)
+  |> filter(fn: (r) => r._measurement == "zfs_dataset_snapshots" or r._measurement == "zfs_backup_remote")
+  |> filter(fn: (r) => contains(value: r._field, set: ["latest_creation", "snapshot_count", "written_since_latest_snapshot_bytes", "used_bytes"]))
+  |> last()
+  |> group()
+  |> filter(fn: (r) => r.dataset != "backup" and r.dataset != "backup/zfs-autobackup")
+  |> map(fn: (r) => ({
+      dataset: strings.trimPrefix(v: strings.trimPrefix(v: r.dataset, prefix: offsite_copy), prefix: local_copy),
+      column: if r._measurement == "zfs_backup_remote" then "offsite_" + r._field else if strings.hasPrefix(v: r.dataset, prefix: local_copy) then "copy_" + r._field else r._field,
+      _value: r._value,
+  }))
+
+a_day_ago = from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -32h, stop: -26h)
+  |> filter(fn: (r) => r._measurement == "zfs_dataset_snapshots" and r._field == "latest_creation")
+  |> filter(fn: (r) => not strings.hasPrefix(v: r.dataset, prefix: "backup"))
+  |> last()
+  |> group()
+  |> map(fn: (r) => ({dataset: r.dataset, column: "due", _value: r._value}))
+
+datasets = union(tables: [current, a_day_ago])
+  |> group()
+  |> pivot(rowKey: ["dataset"], columnKey: ["column"], valueColumn: "_value")
+  // The copies still hold datasets that are gone from the server.
+  |> filter(fn: (r) => exists r.snapshot_count)
+  |> map(fn: (r) => ({r with
+      status:
+          if r.written_since_latest_snapshot_bytes > 200000 and (not exists r.latest_creation or int(v: now()) / 1000000000 - r.latest_creation > 93600) then "snapshot overdue"
+          else if exists r.due and (not exists r.copy_latest_creation or r.copy_latest_creation < r.due) then "local copy behind"
+          else if exists r.due and (not exists r.offsite_latest_creation or r.offsite_latest_creation < r.due) then "offsite behind"
+          else "ok",
+  }))
+
+datasets
+  |> reduce(identity: {count: 0}, fn: (r, accumulator) => ({count: accumulator.count + (if r.status == "ok" then 0 else 1)}))
+{% endset %}
+{% set q_local_age %}
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -14d)
+  |> filter(fn: (r) => r._measurement == "zfs_backup_job" and r.kind == "local")
+  |> filter(fn: (r) => r._field == "success" or r._field == "last_end")
+  |> group(columns: ["job"])
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> filter(fn: (r) => r.success == 1)
+  |> max(column: "last_end")
+  |> group()
+  |> min(column: "last_end")
+  |> map(fn: (r) => ({_value: int(v: now()) / 1000000000 - r.last_end}))
+{% endset %}
+{% set q_offsite_age %}
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -14d)
+  |> filter(fn: (r) => r._measurement == "zfs_backup_job" and r.kind == "offsite")
+  |> filter(fn: (r) => r._field == "success" or r._field == "last_end")
+  |> group(columns: ["job"])
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> filter(fn: (r) => r.success == 1)
+  |> max(column: "last_end")
+  |> group()
+  |> min(column: "last_end")
+  |> map(fn: (r) => ({_value: int(v: now()) / 1000000000 - r.last_end}))
+{% endset %}
+{% set q_jobs %}
+import "join"
+import "strings"
+
+// Strings and integers cannot share the _value column before the pivot, so
+// everything goes through a string.
+jobs = from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -48h)
+  |> filter(fn: (r) => r._measurement == "zfs_backup_job")
+  |> filter(fn: (r) => r._field == "result" or r._field == "last_end" or r._field == "duration_seconds")
+  |> last()
+  |> toString()
+  |> group()
+  |> pivot(rowKey: ["job", "kind", "target"], columnKey: ["_field"], valueColumn: "_value")
+
+timers = from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -1h)
+  |> filter(fn: (r) => r._measurement == "zfs_backup_unit" and r._field == "next_elapse")
+  |> last()
+  |> group()
+  |> map(fn: (r) => ({kind: if strings.containsStr(v: r.unit, substr: "offsite") then "offsite" else "local", next: r._value}))
+
+join.left(
+    left: jobs,
+    right: timers,
+    on: (l, r) => l.kind == r.kind,
+    as: (l, r) => ({
+        job: l.job,
+        result: l.result,
+        finished: time(v: int(v: l.last_end) * 1000000000),
+        duration: int(v: l.duration_seconds),
+        next: time(v: r.next * 1000000000),
+        target: l.target,
+    }),
+)
+  |> sort(columns: ["job"])
+{% endset %}
+{% set q_results %}
+import "timezone"
+
+option location = timezone.location(name: "Europe/Berlin")
+
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "zfs_backup_job")
+  |> filter(fn: (r) => r._field == "result" or r._field == "last_end")
+  |> toString()
+  |> group(columns: ["job"])
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  // The status is reported again until the next run: keep one row per run.
+  |> unique(column: "last_end")
+  |> map(fn: (r) => ({job: r.job, _time: time(v: int(v: r.last_end) * 1000000000), _value: if r.result == "success" then 1 else if r.result == "locked" then 2 else 3}))
+  |> filter(fn: (r) => r._time >= v.timeRangeStart and r._time < v.timeRangeStop)
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> aggregateWindow(every: 1d, fn: max, createEmpty: true, timeSrc: "_start")
+  |> fill(value: 0)
+  |> keep(columns: ["_time", "_value", "job"])
+{% endset %}
+{% set q_durations %}
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "zfs_backup_job")
+  |> filter(fn: (r) => r._field == "duration_seconds" or r._field == "last_end")
+  |> toString()
+  |> group(columns: ["job"])
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  // The status is reported again until the next run: keep one row per run.
+  |> unique(column: "last_end")
+  |> map(fn: (r) => ({job: r.job, _time: time(v: int(v: r.last_end) * 1000000000), _value: int(v: r.duration_seconds)}))
+  |> filter(fn: (r) => r._time >= v.timeRangeStart)
+  |> group(columns: ["job"])
+{% endset %}
+{% set q_pools %}
+from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
+  |> filter(fn: (r) => r._measurement == "zfs_dataset_snapshots" and r.dataset == r.pool)
+  |> filter(fn: (r) => r._field == "used_bytes" or r._field == "available_bytes")
+  |> group(columns: ["pool", "_field"])
+  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)
+  |> group()
+  |> pivot(rowKey: ["_time", "pool"], columnKey: ["_field"], valueColumn: "_value")
+  |> map(fn: (r) => ({_time: r._time, pool: r.pool, _value: 100.0 * r.used_bytes / (r.used_bytes + r.available_bytes)}))
+  |> group(columns: ["pool"])
+{% endset %}
+{% set q_datasets %}
+import "strings"
+
+// Newest snapshot of every dataset, on the server itself, in the copy on the
+// backup pool and in the offsite copy. A dataset is only snapshotted when it
+// changed, so an old snapshot alone is no problem. A copy is behind when it
+// lacks a snapshot that already existed 26 hours ago: both jobs run daily.
+local_copy = "backup/zfs-autobackup/"
+offsite_copy = "storage-1/storage-0-backup/zfs-autobackup/"
+
+current = from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -1h)
+  |> filter(fn: (r) => r._measurement == "zfs_dataset_snapshots" or r._measurement == "zfs_backup_remote")
+  |> filter(fn: (r) => contains(value: r._field, set: ["latest_creation", "snapshot_count", "written_since_latest_snapshot_bytes", "used_bytes"]))
+  |> last()
+  |> group()
+  |> filter(fn: (r) => r.dataset != "backup" and r.dataset != "backup/zfs-autobackup")
+  |> map(fn: (r) => ({
+      dataset: strings.trimPrefix(v: strings.trimPrefix(v: r.dataset, prefix: offsite_copy), prefix: local_copy),
+      column: if r._measurement == "zfs_backup_remote" then "offsite_" + r._field else if strings.hasPrefix(v: r.dataset, prefix: local_copy) then "copy_" + r._field else r._field,
+      _value: r._value,
+  }))
+
+a_day_ago = from(bucket: "{{ monitoring_influxdb_init_bucket }}")
+  |> range(start: -32h, stop: -26h)
+  |> filter(fn: (r) => r._measurement == "zfs_dataset_snapshots" and r._field == "latest_creation")
+  |> filter(fn: (r) => not strings.hasPrefix(v: r.dataset, prefix: "backup"))
+  |> last()
+  |> group()
+  |> map(fn: (r) => ({dataset: r.dataset, column: "due", _value: r._value}))
+
+datasets = union(tables: [current, a_day_ago])
+  |> group()
+  |> pivot(rowKey: ["dataset"], columnKey: ["column"], valueColumn: "_value")
+  // The copies still hold datasets that are gone from the server.
+  |> filter(fn: (r) => exists r.snapshot_count)
+  |> map(fn: (r) => ({r with
+      status:
+          if r.written_since_latest_snapshot_bytes > 200000 and (not exists r.latest_creation or int(v: now()) / 1000000000 - r.latest_creation > 93600) then "snapshot overdue"
+          else if exists r.due and (not exists r.copy_latest_creation or r.copy_latest_creation < r.due) then "local copy behind"
+          else if exists r.due and (not exists r.offsite_latest_creation or r.offsite_latest_creation < r.due) then "offsite behind"
+          else "ok",
+  }))
+
+stamp = (seconds) => time(v: seconds * 1000000000)
+
+datasets
+  |> map(fn: (r) => ({
+      rank: if r.status == "ok" then 1 else 0,
+      dataset: r.dataset,
+      status: r.status,
+      snapshot: stamp(seconds: r.latest_creation),
+      local: stamp(seconds: r.copy_latest_creation),
+      offsite: stamp(seconds: r.offsite_latest_creation),
+      count: r.snapshot_count,
+      pending: r.written_since_latest_snapshot_bytes,
+      size: r.used_bytes,
+  }))
+  |> sort(columns: ["rank", "dataset"])
+  |> drop(columns: ["rank"])
+{% endset %}
+{
+  "uid": "homelab-backups",
+  "title": "Backups",
+  "description": "Are the backups running, and is every dataset covered? Managed by Ansible - playbooks/monitoring/templates/grafana/dashboards/.",
+  "tags": ["homelab"],
+  "editable": true,
+  "schemaVersion": 39,
+  "refresh": "5m",
+  "timezone": "Europe/Berlin",
+  "time": { "from": "now-30d", "to": "now" },
+  "graphTooltip": 1,
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Homelab",
+      "tags": ["homelab"],
+      "asDropdown": false,
+      "keepTime": false,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "",
+      "description": "Backup jobs whose last run in the past 48 hours did not succeed.",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_failed | to_json }}}],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Jobs ?",
+          "displayName": "Failed backup jobs",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{"color": "#94a3b8", "value": null}, {"color": "green", "value": 0}, {"color": "red", "value": 1}] }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "text": { "titleSize": 14, "valueSize": 34 },
+        "justifyMode": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "",
+      "description": "Datasets with a snapshot overdue, or missing from one of the copies. The table at the bottom names them.",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_problem_count | to_json }}}],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Datasets ?",
+          "displayName": "Datasets with a problem",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{"color": "#94a3b8", "value": null}, {"color": "green", "value": 0}, {"color": "red", "value": 1}] }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "text": { "titleSize": 14, "valueSize": 34 },
+        "justifyMode": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "",
+      "description": "Time since the last successful local backup, taking the job that is furthest behind. Orange after 26 hours, red after 50.",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_local_age | to_json }}}],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Local ?",
+          "displayName": "Local copy age",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#94a3b8", "value": null },
+              { "color": "green", "value": 0 },
+              { "color": "orange", "value": 93600 },
+              { "color": "red", "value": 180000 }
+            ]
+          },
+          "unit": "s",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "text": { "titleSize": 14, "valueSize": 34 },
+        "justifyMode": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "",
+      "description": "Time since the last successful offsite backup, taking the job that is furthest behind. Orange after 26 hours, red after 50.",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_offsite_age | to_json }}}],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Offsite ?",
+          "displayName": "Offsite copy age",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#94a3b8", "value": null },
+              { "color": "green", "value": 0 },
+              { "color": "orange", "value": 93600 },
+              { "color": "red", "value": 180000 }
+            ]
+          },
+          "unit": "s",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "text": { "titleSize": 14, "valueSize": 34 },
+        "justifyMode": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      }
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Jobs",
+      "description": "Newest result of each backup job in the past 48 hours, and when its timer fires next. \"locked\" means the previous run was still going, so this one was skipped.",
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 4 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_jobs | to_json }}}],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": { "job": 0, "result": 1, "finished": 2, "duration": 3, "next": 4, "target": 5 },
+            "renameByName": { "job": "Job", "result": "Result", "finished": "Finished", "duration": "Took", "next": "Next run", "target": "Stored in" }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "noValue": "No data", "custom": {"align": "left", "cellOptions": {"type": "auto"}} },
+        "overrides": [
+          { "matcher": {"id": "byName", "options": "Job"}, "properties": [{"id": "custom.width", "value": 260}] },
+          {
+            "matcher": { "id": "byName", "options": "Result" },
+            "properties": [
+              { "id": "custom.width", "value": 120 },
+              { "id": "custom.cellOptions", "value": {"type": "color-text"} },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "success": { "index": 0, "text": "✓ success", "color": "green" },
+                      "locked": { "index": 1, "text": "! locked", "color": "orange" },
+                      "failed": { "index": 2, "text": "✗ failed", "color": "red" }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Finished" },
+            "properties": [{"id": "unit", "value": "dateTimeFromNow"}, {"id": "custom.width", "value": 150}]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Took" },
+            "properties": [{"id": "unit", "value": "s"}, {"id": "decimals", "value": 0}, {"id": "custom.width", "value": 110}]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Next run" },
+            "properties": [{"id": "unit", "value": "dateTimeFromNow"}, {"id": "custom.width", "value": 150}]
+          }
+        ]
+      },
+      "options": { "showHeader": true, "cellHeight": "sm", "footer": {"show": false} }
+    },
+    {
+      "id": 6,
+      "type": "state-timeline",
+      "title": "Result per day",
+      "description": "Worst result of each job per day. \"no run\" is normal at both ends: today until the job has run, and the first day if it ran before the range starts.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 11 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_results | to_json }}}],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "displayName": "${__field.labels.job}",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{"color": "#94a3b8", "value": null}] },
+          "custom": { "fillOpacity": 75, "lineWidth": 1, "spanNulls": false, "insertNulls": false },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "index": 0, "text": "no run", "color": "#64748b" },
+                "1": { "index": 1, "text": "success", "color": "dark-green" },
+                "2": { "index": 2, "text": "locked", "color": "orange" },
+                "3": { "index": 3, "text": "failed", "color": "red" }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "mergeValues": false,
+        "showValue": "never",
+        "alignValue": "left",
+        "rowHeight": 0.7,
+        "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "single", "sort": "none" }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Duration per run",
+      "description": "How long each run took. A job that slowly takes longer, or suddenly much shorter, is worth a look.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 11 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_durations | to_json }}}],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "unit": "s",
+          "min": 0,
+          "displayName": "${__field.labels.job}",
+          "color": { "mode": "fixed", "fixedColor": "#94a3b8" },
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 0, "showPoints": "always", "spanNulls": false, "axisBorderShow": false, "pointSize": 5 }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "backup-kubernetes" },
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#0ea5e9"}}]
+          },
+          {
+            "matcher": { "id": "byName", "options": "backup-kubernetes-fast" },
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#e76624"}}]
+          },
+          {
+            "matcher": { "id": "byName", "options": "offsite-backup-kubernetes" },
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#00a888"}}]
+          },
+          {
+            "matcher": { "id": "byName", "options": "offsite-backup-kubernetes-fast" },
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#d28e05"}}]
+          }
+        ]
+      },
+      "options": { "legend": {"showLegend": true, "displayMode": "list", "placement": "bottom", "calcs": ["last"]}, "tooltip": {"mode": "multi", "sort": "desc"} }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Storage pools, used",
+      "description": "Share of each ZFS pool on the NFS server that is in use, snapshots included. ZFS slows down when a pool gets nearly full.",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 19 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_pools | to_json }}}],
+      "interval": "10m",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "unit": "percent",
+          "decimals": 0,
+          "min": 0,
+          "max": 100,
+          "displayName": "${__field.labels.pool}",
+          "color": { "mode": "fixed", "fixedColor": "#94a3b8" },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "thresholdsStyle": { "mode": "dashed" }
+          },
+          "thresholds": { "mode": "absolute", "steps": [{"color": "transparent", "value": null}, {"color": "orange", "value": 80}, {"color": "red", "value": 90}] }
+        },
+        "overrides": [
+          { "matcher": {"id": "byName", "options": "kubernetes"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#0ea5e9"}}] },
+          {
+            "matcher": { "id": "byName", "options": "kubernetes-fast" },
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#e76624"}}]
+          },
+          { "matcher": {"id": "byName", "options": "backup"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#00a888"}}] }
+        ]
+      },
+      "options": { "legend": {"showLegend": true, "displayMode": "list", "placement": "bottom", "calcs": ["last"]}, "tooltip": {"mode": "multi", "sort": "desc"} }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Datasets",
+      "description": "Newest snapshot of every dataset on the server and in both copies, problems first. A dataset is only snapshotted when it changed, so an old snapshot is fine as long as the copies have it too.",
+      "gridPos": { "h": 22, "w": 24, "x": 0, "y": 27 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [{"refId": "A", "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" }, "query": {{ q_datasets | to_json }}}],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": { "dataset": 0, "status": 1, "snapshot": 2, "local": 3, "offsite": 4, "count": 5, "pending": 6, "size": 7 },
+            "renameByName": {
+              "dataset": "Dataset",
+              "status": "Status",
+              "snapshot": "Snapshot",
+              "local": "Local copy",
+              "offsite": "Offsite copy",
+              "count": "Snapshots",
+              "pending": "Changed since",
+              "size": "Size"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "noValue": "never", "custom": {"align": "left", "cellOptions": {"type": "auto"}, "filterable": true} },
+        "overrides": [
+          { "matcher": {"id": "byName", "options": "Dataset"}, "properties": [{"id": "custom.minWidth", "value": 330}] },
+          {
+            "matcher": { "id": "byName", "options": "Status" },
+            "properties": [
+              { "id": "custom.width", "value": 160 },
+              { "id": "custom.cellOptions", "value": {"type": "color-text"} },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ok": { "index": 0, "text": "✓ ok", "color": "green" },
+                      "snapshot overdue": { "index": 1, "text": "✗ snapshot overdue", "color": "red" },
+                      "local copy behind": { "index": 2, "text": "✗ local copy behind", "color": "red" },
+                      "offsite behind": { "index": 3, "text": "✗ offsite behind", "color": "red" }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Snapshot" },
+            "properties": [{"id": "unit", "value": "dateTimeFromNow"}, {"id": "custom.width", "value": 120}]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Local copy" },
+            "properties": [{"id": "unit", "value": "dateTimeFromNow"}, {"id": "custom.width", "value": 120}]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Offsite copy" },
+            "properties": [{"id": "unit", "value": "dateTimeFromNow"}, {"id": "custom.width", "value": 120}]
+          },
+          { "matcher": {"id": "byName", "options": "Snapshots"}, "properties": [{"id": "custom.width", "value": 105}] },
+          {
+            "matcher": { "id": "byName", "options": "Changed since" },
+            "properties": [{"id": "unit", "value": "decbytes"}, {"id": "custom.width", "value": 130}, {"id": "decimals", "value": 1}]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Size" },
+            "properties": [{"id": "unit", "value": "decbytes"}, {"id": "custom.width", "value": 110}, {"id": "decimals", "value": 1}]
+          }
+        ]
+      },
+      "options": { "showHeader": true, "cellHeight": "sm", "footer": {"show": false} }
+    }
+  ]
+}

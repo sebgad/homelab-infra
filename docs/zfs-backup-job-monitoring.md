@@ -18,6 +18,11 @@ Run from the **Playbook Runner** dashboard (▶ on the playbook card), in this o
 Roll out `setup-storage.yml` first — until it has run there are no status files and
 the job series stay empty.
 
+The **Backups** dashboard in the monitoring Grafana shows all of this, together with the
+snapshots: `playbooks/monitoring/templates/grafana/dashboards/backups.json.j2`. It calls a
+copy *behind* when it lacks a snapshot that already existed 26 hours ago. The age alone says
+nothing, because a dataset is only snapshotted when it changed.
+
 ## Why this exists alongside snapshot monitoring
 
 Snapshot age answers *"does this dataset have a recent snapshot"*. It does not answer:

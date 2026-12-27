@@ -2,11 +2,14 @@
   "uid": "container-image-updates",
   "title": "Container image updates",
   "description": "What the next podman-auto-update.timer run would do, per container. Managed by Ansible - playbooks/monitoring/templates/grafana/dashboards/. See docs/image-update-strategy.md.",
-  "tags": ["podman", "images"],
+  "tags": ["homelab", "podman", "images"],
   "editable": true,
   "schemaVersion": 39,
   "refresh": "5m",
   "time": { "from": "now-3h", "to": "now" },
+  "links": [
+    { "type": "dashboards", "title": "Homelab", "tags": ["homelab"], "asDropdown": false, "keepTime": false, "includeVars": false, "targetBlank": false }
+  ],
   "panels": [
     {
       "id": 1,

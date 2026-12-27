@@ -1,0 +1,503 @@
+{
+  "uid": "homelab-overview",
+  "title": "Overview",
+  "description": "Is everything okay? Problems first, then services, storage and backups. Managed by Ansible - playbooks/monitoring/templates/grafana/dashboards/.",
+  "tags": ["homelab"],
+  "editable": true,
+  "schemaVersion": 39,
+  "refresh": "1m",
+  "timezone": "Europe/Berlin",
+  "time": { "from": "now-24h", "to": "now" },
+  "graphTooltip": 1,
+  "links": [
+    { "type": "dashboards", "title": "Homelab", "tags": ["homelab"], "asDropdown": false, "keepTime": false, "includeVars": false, "targetBlank": false }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "",
+      "description": "Services whose pod has not reported Running in the last {{ monitoring_grafana_service_down_minutes }} minutes. Counts the same services as the \"Service not running\" alert.",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "import \"array\"\n\n// A stopped pod reports nothing at all, so the expected services are listed\n// here and compared with the ones that did report.\nexpected = array.from(rows: [{% for user in podman_monitor_users | difference(monitoring_grafana_service_alert_exclude) %}{podman_user: \"{{ user }}\", _value: 0}{{ '' if loop.last else ', ' }}{% endfor %}])\n\nrunning = from(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -{{ monitoring_grafana_service_down_minutes }}m)\n  |> filter(fn: (r) => r._measurement == \"podman_pod_ps\" and r._field == \"Status\")\n  |> filter(fn: (r) => r._value == \"Running\")\n  |> filter(fn: (r) => not contains(value: r.podman_user, set: {{ monitoring_grafana_service_alert_exclude | to_json | replace('"', '\\"') }}))\n  |> group(columns: [\"podman_user\"])\n  |> count()\n  |> keep(columns: [\"podman_user\", \"_value\"])\n\nunion(tables: [expected, running])\n  |> group(columns: [\"podman_user\"])\n  |> sum()\n  |> group()\n  |> reduce(identity: {count: 0}, fn: (r, accumulator) => ({count: accumulator.count + (if r._value == 0 then 1 else 0)}))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "Services down",
+          "noValue": "Services ?",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "#94a3b8", "value": null }, { "color": "green", "value": 0 }, { "color": "red", "value": 1 } ] },
+          "links": [ { "title": "Services", "url": "/d/homelab-services" } ]
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "value", "graphMode": "none", "textMode": "value_and_name", "text": { "titleSize": 14, "valueSize": 34 }, "justifyMode": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "",
+      "description": "Containers whose own health check has failed for the last {{ monitoring_grafana_container_unhealthy_lookback_minutes }} minutes. Containers without a health check are not counted.",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "from(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -{{ monitoring_grafana_container_unhealthy_lookback_minutes }}m)\n  |> filter(fn: (r) => r._measurement == \"podman_container_health\" and r._field == \"health_ok\")\n  |> group(columns: [\"podman_user\", \"pod\", \"container\"])\n  |> max()\n  |> group()\n  |> reduce(identity: {count: 0}, fn: (r, accumulator) => ({count: accumulator.count + (if r._value == 0 then 1 else 0)}))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "Unhealthy containers",
+          "links": [ { "title": "Services", "url": "/d/homelab-services" } ],
+          "noValue": "Health ?",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "#94a3b8", "value": null }, { "color": "green", "value": 0 }, { "color": "red", "value": 1 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "value", "graphMode": "none", "textMode": "value_and_name", "text": { "titleSize": 14, "valueSize": 34 }, "justifyMode": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "",
+      "description": "Restarts of single containers within the selected time range. One after a reboot is normal, several in a row are a crash loop. Restarting a whole service does not count.",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "from(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"podman_container_health\" and r._field == \"restarts\")\n  |> group(columns: [\"podman_user\", \"pod\", \"container\"])\n  |> sort(columns: [\"_time\"])\n  |> difference(nonNegative: true)\n  |> sum()\n  |> group()\n  |> sum()"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "Container restarts",
+          "links": [ { "title": "Services", "url": "/d/homelab-services" } ],
+          "noValue": "Restarts ?",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "#94a3b8", "value": null }, { "color": "green", "value": 0 }, { "color": "orange", "value": 3 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "value", "graphMode": "none", "textMode": "value_and_name", "text": { "titleSize": 14, "valueSize": 34 }, "justifyMode": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "",
+      "description": "Backup jobs whose last run in the past 48 hours did not succeed. The table at the bottom shows which.",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "from(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -48h)\n  |> filter(fn: (r) => r._measurement == \"zfs_backup_job\" and r._field == \"success\")\n  |> group(columns: [\"job\"])\n  |> last()\n  |> group()\n  |> reduce(identity: {count: 0}, fn: (r, accumulator) => ({count: accumulator.count + (if r._value == 1 then 0 else 1)}))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "Failed backup jobs",
+          "links": [ { "title": "Backups", "url": "/d/homelab-backups" } ],
+          "noValue": "Backups ?",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "#94a3b8", "value": null }, { "color": "green", "value": 0 }, { "color": "red", "value": 1 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "value", "graphMode": "none", "textMode": "value_and_name", "text": { "titleSize": 14, "valueSize": 34 }, "justifyMode": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "",
+      "description": "Time since the last successful offsite backup, taking the job that is furthest behind. The jobs run once a day: orange after 26 hours, red after 50.",
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "// Computed from the end of the run rather than read from age_seconds, which\n// would stop growing if the NFS server stopped reporting.\nfrom(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -14d)\n  |> filter(fn: (r) => r._measurement == \"zfs_backup_job\" and r.kind == \"offsite\")\n  |> filter(fn: (r) => r._field == \"success\" or r._field == \"last_end\")\n  |> group(columns: [\"job\"])\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => r.success == 1)\n  |> max(column: \"last_end\")\n  |> group()\n  |> min(column: \"last_end\")\n  |> map(fn: (r) => ({_value: int(v: now()) / 1000000000 - r.last_end}))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "Offsite copy age",
+          "links": [ { "title": "Backups", "url": "/d/homelab-backups" } ],
+          "noValue": "Offsite ?",
+          "unit": "s",
+          "decimals": 1,
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "#94a3b8", "value": null }, { "color": "green", "value": 0 }, { "color": "orange", "value": 93600 }, { "color": "red", "value": 180000 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "value", "graphMode": "none", "textMode": "value_and_name", "text": { "titleSize": 14, "valueSize": 34 }, "justifyMode": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "",
+      "description": "Containers with a newer image waiting for the next auto-update, and containers whose registry could not be checked.",
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "from(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -3h)\n  |> filter(fn: (r) => r._measurement == \"podman_auto_update\" and r._field == \"Updated\")\n  |> group(columns: [\"podman_user\", \"ContainerName\"])\n  |> last()\n  |> group()\n  |> reduce(\n      identity: {pending: 0, failed: 0},\n      fn: (r, accumulator) => ({\n          pending: accumulator.pending + (if r._value == \"pending\" then 1 else 0),\n          failed: accumulator.failed + (if r._value == \"failed\" then 1 else 0),\n      }),\n  )"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Updates ?",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "#94a3b8", "value": null }, { "color": "green", "value": 0 }, { "color": "blue", "value": 1 } ] },
+          "links": [ { "title": "Container image updates", "url": "/d/container-image-updates" } ]
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "pending" }, "properties": [ { "id": "displayName", "value": "Updates waiting" } ] },
+          {
+            "matcher": { "id": "byName", "options": "failed" },
+            "properties": [
+              { "id": "displayName", "value": "Update checks failed" },
+              { "id": "thresholds", "value": { "mode": "absolute", "steps": [ { "color": "#94a3b8", "value": null }, { "color": "green", "value": 0 }, { "color": "orange", "value": 1 } ] } }
+            ]
+          }
+        ]
+      },
+      "options": { "colorMode": "value", "graphMode": "none", "textMode": "value_and_name", "text": { "titleSize": 14, "valueSize": 34 }, "orientation": "vertical", "justifyMode": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } }
+    },
+    {
+      "id": 7,
+      "type": "alertlist",
+      "title": "Active alerts",
+      "description": "Alerts that are firing or about to fire. Each one is also sent by email.",
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 4 },
+      "options": {
+        "viewMode": "list",
+        "groupMode": "default",
+        "groupBy": [],
+        "maxItems": 20,
+        "sortOrder": 3,
+        "dashboardAlerts": false,
+        "alertName": "",
+        "alertInstanceLabelFilter": "",
+        "stateFilter": { "firing": true, "pending": true, "recovering": true, "noData": true, "error": true, "normal": false }
+      }
+    },
+    {
+      "id": 8,
+      "type": "bargauge",
+      "title": "Storage pools, used",
+      "description": "Share of each ZFS pool on the NFS server that is in use, snapshots included. Orange from 80 %, red from 90 %.",
+      "gridPos": { "h": 5, "w": 8, "x": 0, "y": 11 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "from(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -1h)\n  |> filter(fn: (r) => r._measurement == \"zfs_dataset_snapshots\" and r.dataset == r.pool)\n  |> filter(fn: (r) => r._field == \"used_bytes\" or r._field == \"available_bytes\")\n  |> last()\n  |> group()\n  |> pivot(rowKey: [\"pool\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> map(fn: (r) => ({\n      pool: r.pool,\n      used: 100.0 * float(v: r.used_bytes) / (float(v: r.used_bytes) + float(v: r.available_bytes)),\n  }))\n  |> sort(columns: [\"used\"], desc: true)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "links": [ { "title": "Backups", "url": "/d/homelab-backups" } ],
+          "noValue": "No data",
+          "unit": "percent",
+          "decimals": 0,
+          "min": 0,
+          "max": 100,
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "#0ea5e9", "value": null }, { "color": "orange", "value": 80 }, { "color": "red", "value": 90 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "orientation": "horizontal", "displayMode": "basic", "valueMode": "text", "showUnfilled": true, "namePlacement": "left", "sizing": "manual", "minVizHeight": 16, "maxVizHeight": 22, "reduceOptions": { "calcs": ["lastNotNull"], "fields": "/^used$/", "values": true } }
+    },
+    {
+      "id": 9,
+      "type": "state-timeline",
+      "title": "Services",
+      "description": "Pod status of every service. \"No report\" means the pod sent nothing: it was stopped, or its Telegraf agent was.",
+      "gridPos": { "h": 12, "w": 16, "x": 8, "y": 4 },
+      "interval": "5m",
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "// Empty windows are kept and filled: without that the last status is drawn\n// on through an outage, because a stopped pod reports nothing. The cut-off\n// first and last windows are dropped, they can be empty for that alone.\nfrom(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"podman_pod_ps\" and r._field == \"Status\")\n  |> group(columns: [\"Name\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: true)\n  |> filter(fn: (r) => r._time < v.timeRangeStop and int(v: r._time) - int(v: v.timeRangeStart) >= int(v: v.windowPeriod))\n  |> fill(value: \"No report\")\n  |> timeShift(duration: -v.windowPeriod)\n  |> keep(columns: [\"_time\", \"_value\", \"Name\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "links": [ { "title": "Show ${__field.labels.Name}", "url": "/d/homelab-services?var-service=${__field.labels.Name}" } ],
+          "noValue": "No data",
+          "displayName": "${__field.labels.Name}",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "text", "value": null } ] },
+          "custom": { "fillOpacity": 75, "lineWidth": 0, "spanNulls": false, "insertNulls": false },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "Running": { "index": 0, "color": "dark-green" },
+                "Created": { "index": 1, "color": "orange" },
+                "Degraded": { "index": 2, "color": "dark-orange" },
+                "Stopped": { "index": 3, "color": "red" },
+                "Exited": { "index": 4, "color": "red" },
+                "Dead": { "index": 5, "color": "dark-red" },
+                "No report": { "index": 6, "color": "#64748b" }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": { "mergeValues": true, "showValue": "never", "alignValue": "left", "rowHeight": 0.8, "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single", "sort": "none" } }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Server CPU",
+      "description": "Share of all cores of each server that is busy.",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 16 },
+      "interval": "2m",
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "from(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"cpu\" and r.cpu == \"cpu-total\" and r._field == \"usage_idle\")\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({r with _value: 100.0 - r._value}))\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"host\"], valueColumn: \"_value\")\n  |> drop(columns: [\"_start\", \"_stop\", \"_field\", \"_measurement\", \"cpu\"])\n  |> sort(columns: [\"_time\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "unit": "percent",
+          "min": 0,
+          "color": { "mode": "fixed", "fixedColor": "#94a3b8" },
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 12, "showPoints": "never", "spanNulls": false, "axisBorderShow": false, "axisSoftMax": 25 }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "podman_server" }, "properties": [ { "id": "displayName", "value": "Podman server" }, { "id": "color", "value": { "mode": "fixed", "fixedColor": "#0ea5e9" } } ] },
+          { "matcher": { "id": "byName", "options": "nfs_server" }, "properties": [ { "id": "displayName", "value": "NFS server" }, { "id": "color", "value": { "mode": "fixed", "fixedColor": "#e76624" } } ] }
+        ]
+      },
+      "options": { "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom", "calcs": ["last"] }, "tooltip": { "mode": "multi", "sort": "none" } }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Server memory",
+      "description": "Memory in use on each server. Caches that are given back on demand do not count, and neither does the ZFS cache on the NFS server.",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 16 },
+      "interval": "2m",
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "from(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => (r._measurement == \"mem\" and (r._field == \"total\" or r._field == \"available\")) or (r._measurement == \"zfs\" and r._field == \"arcstats_size\"))\n  |> toFloat()\n  |> group(columns: [\"host\", \"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group()\n  |> pivot(rowKey: [\"_time\", \"host\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  // The kernel counts the ZFS cache as used. Only the NFS server reports one.\n  |> map(fn: (r) => ({\n      _time: r._time,\n      host: r.host,\n      _value: 100.0 * (r.total - r.available - (if exists r.arcstats_size then r.arcstats_size else 0.0)) / r.total,\n  }))\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"host\"], valueColumn: \"_value\")\n  |> sort(columns: [\"_time\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "color": { "mode": "fixed", "fixedColor": "#94a3b8" },
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 12, "showPoints": "never", "spanNulls": false, "axisBorderShow": false }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "podman_server" }, "properties": [ { "id": "displayName", "value": "Podman server" }, { "id": "color", "value": { "mode": "fixed", "fixedColor": "#0ea5e9" } } ] },
+          { "matcher": { "id": "byName", "options": "nfs_server" }, "properties": [ { "id": "displayName", "value": "NFS server" }, { "id": "color", "value": { "mode": "fixed", "fixedColor": "#e76624" } } ] }
+        ]
+      },
+      "options": { "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom", "calcs": ["last"] }, "tooltip": { "mode": "multi", "sort": "none" } }
+    },
+    {
+      "id": 15,
+      "type": "bargauge",
+      "title": "System disks, used",
+      "description": "System disks of the servers, without the storage pools above. Orange from 80 %, red from 90 %.",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 16 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "import \"strings\"\n\nfrom(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -10m)\n  |> filter(fn: (r) => r._measurement == \"disk\" and r._field == \"used_percent\")\n  |> group(columns: [\"host\", \"path\"])\n  |> last()\n  |> group()\n  |> map(fn: (r) => ({disk: strings.replaceAll(v: r.host, t: \"_server\", u: \"\") + \" \" + r.path, used: r._value}))\n  |> sort(columns: [\"used\"], desc: true)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "unit": "percent",
+          "decimals": 0,
+          "min": 0,
+          "max": 100,
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "#0ea5e9", "value": null }, { "color": "orange", "value": 80 }, { "color": "red", "value": 90 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "orientation": "horizontal", "displayMode": "basic", "valueMode": "text", "showUnfilled": true, "namePlacement": "left", "sizing": "manual", "minVizHeight": 16, "maxVizHeight": 22, "reduceOptions": { "calcs": ["lastNotNull"], "fields": "/^used$/", "values": true } }
+    },
+    {
+      "id": 16,
+      "type": "bargauge",
+      "title": "CPU by service, now",
+      "description": "Average of the last 5 minutes, all containers of a service added up. 100 % is one core.",
+      "gridPos": { "h": 10, "w": 8, "x": 0, "y": 24 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "// usage_seconds is a counter of CPU time, so its rise per second is the number\n// of cores in use. The CPU field in podman_container_stats is no substitute: it\n// is the average since the container started.\nfrom(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -6m)\n  |> filter(fn: (r) => r._measurement == \"podman_container_cpu\" and r._field == \"usage_seconds\")\n  |> group(columns: [\"podman_user\", \"pod\", \"container\"])\n  |> sort(columns: [\"_time\"])\n  |> derivative(unit: 1s, nonNegative: true)\n  |> mean()\n  |> group(columns: [\"podman_user\"])\n  |> sum()\n  |> group()\n  |> map(fn: (r) => ({service: r.podman_user, cpu: 100.0 * r._value}))\n  |> sort(columns: [\"cpu\"], desc: true)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "unit": "percent",
+          "decimals": 1,
+          "min": 0,
+          "color": { "mode": "fixed", "fixedColor": "#0ea5e9" }
+        },
+        "overrides": []
+      },
+      "options": { "orientation": "horizontal", "displayMode": "basic", "valueMode": "text", "showUnfilled": false, "namePlacement": "left", "sizing": "manual", "minVizHeight": 10, "maxVizHeight": 18, "reduceOptions": { "calcs": ["lastNotNull"], "fields": "/^cpu$/", "values": true } }
+    },
+    {
+      "id": 11,
+      "type": "bargauge",
+      "title": "Memory by service, now",
+      "description": "Current memory use, all containers of a service added up.",
+      "gridPos": { "h": 10, "w": 8, "x": 8, "y": 24 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "from(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -5m)\n  |> filter(fn: (r) => r._measurement == \"podman_container_stats\" and r._field == \"MemUsageBytes_a_MB\")\n  |> last()\n  |> group(columns: [\"podman_user\"])\n  |> sum()\n  |> group()\n  |> rename(columns: {podman_user: \"service\", _value: \"memory\"})\n  |> sort(columns: [\"memory\"], desc: true)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "unit": "decmbytes",
+          "decimals": 1,
+          "min": 0,
+          "color": { "mode": "fixed", "fixedColor": "#0ea5e9" }
+        },
+        "overrides": []
+      },
+      "options": { "orientation": "horizontal", "displayMode": "basic", "valueMode": "text", "showUnfilled": false, "namePlacement": "left", "sizing": "manual", "minVizHeight": 10, "maxVizHeight": 18, "reduceOptions": { "calcs": ["lastNotNull"], "fields": "/^memory$/", "values": true } }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Network traffic",
+      "description": "Traffic of all services together. Received points up, sent points down.",
+      "gridPos": { "h": 10, "w": 8, "x": 16, "y": 24 },
+      "interval": "5m",
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "from(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"podman_pod_network\")\n  |> filter(fn: (r) => r._field == \"rx_bits_per_second\" or r._field == \"tx_bits_per_second\")\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> group(columns: [\"_time\", \"_field\"])\n  |> sum()\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> sort(columns: [\"_time\"])\n  |> rename(columns: {rx_bits_per_second: \"Received\", tx_bits_per_second: \"Sent\"})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "unit": "bps",
+          "color": { "mode": "fixed", "fixedColor": "#0ea5e9" },
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 12, "showPoints": "never", "spanNulls": false, "axisBorderShow": false, "axisCenteredZero": false }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Sent" },
+            "properties": [
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "#e76624" } },
+              { "id": "custom.transform", "value": "negative-Y" }
+            ]
+          }
+        ]
+      },
+      "options": { "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom", "calcs": ["last"] }, "tooltip": { "mode": "multi", "sort": "none" } }
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Backup jobs, last run",
+      "description": "Newest result of each backup job in the past 48 hours. \"locked\" means the previous run was still going, so this one was skipped.",
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 34 },
+      "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "influxdb", "uid": "{{ monitoring_grafana_influxdb_datasource_uid }}" },
+          "query": "// The fields are strings and integers, which cannot share the _value column\n// before the pivot, so everything goes through a string.\nfrom(bucket: \"{{ monitoring_influxdb_init_bucket }}\")\n  |> range(start: -48h)\n  |> filter(fn: (r) => r._measurement == \"zfs_backup_job\")\n  |> filter(fn: (r) => r._field == \"result\" or r._field == \"last_end\" or r._field == \"duration_seconds\")\n  |> last()\n  |> toString()\n  |> group()\n  |> pivot(rowKey: [\"job\", \"kind\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> map(fn: (r) => ({\n      job: r.job,\n      kind: r.kind,\n      result: r.result,\n      finished: time(v: int(v: r.last_end) * 1000000000),\n      duration: int(v: r.duration_seconds),\n  }))\n  |> sort(columns: [\"kind\", \"job\"])"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": { "job": 0, "result": 1, "finished": 2, "duration": 3, "kind": 4 },
+            "renameByName": { "job": "Job", "result": "Result", "finished": "Finished", "duration": "Took", "kind": "Copy" }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "custom": { "align": "left", "cellOptions": { "type": "auto" } }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "Finished" }, "properties": [ { "id": "unit", "value": "dateTimeFromNow" }, { "id": "custom.width", "value": 170 } ] },
+          { "matcher": { "id": "byName", "options": "Took" }, "properties": [ { "id": "unit", "value": "s" }, { "id": "decimals", "value": 0 }, { "id": "custom.width", "value": 120 } ] },
+          { "matcher": { "id": "byName", "options": "Copy" }, "properties": [ { "id": "custom.width", "value": 100 } ] },
+          {
+            "matcher": { "id": "byName", "options": "Result" },
+            "properties": [
+              { "id": "custom.width", "value": 120 },
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "success": { "index": 0, "text": "✓ success", "color": "green" },
+                      "locked": { "index": 1, "text": "! locked", "color": "orange" },
+                      "failed": { "index": 2, "text": "✗ failed", "color": "red" }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": { "showHeader": true, "cellHeight": "sm", "footer": { "show": false } }
+    }
+  ]
+}

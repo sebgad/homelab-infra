@@ -124,6 +124,9 @@
         dest: "{{ monitoring_datasets['grafana-provisioning'].nfs.client_mount_point }}/dashboards/json/{{ item }}.json"
         mode: '0640'
       loop:
+        - overview
+        - services
+        - backups
         - container-image-updates
         - podman-image-builds
       tags: ['copy-config-to-nfs', 'grafana-provisioning']
