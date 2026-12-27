@@ -4,12 +4,12 @@
 # meaningful with STP) and no mtu (a bridge takes its ports' MTU; set it on the
 # VM NICs instead) -- ifupdown2 warns about both here.
 
-auto {{ STORAGE_NETWORK.bridge }}
-{% if STORAGE_NETWORK.addresses.proxmox | default(none) %}
-iface {{ STORAGE_NETWORK.bridge }} inet static
-    address {{ STORAGE_NETWORK.addresses.proxmox }}
+auto {{ storage_network.bridge }}
+{% if storage_network.addresses.proxmox | default(none) %}
+iface {{ storage_network.bridge }} inet static
+    address {{ storage_network.addresses.proxmox }}
 {% else %}
-iface {{ STORAGE_NETWORK.bridge }} inet manual
+iface {{ storage_network.bridge }} inet manual
 {% endif %}
     bridge-ports none
     bridge-stp off
