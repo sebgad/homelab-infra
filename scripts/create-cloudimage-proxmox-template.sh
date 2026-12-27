@@ -73,7 +73,8 @@ fi
 qm create "$template_id" --memory 2048 --net0 virtio,bridge=vmbr0 --scsihw virtio-scsi-pci
 
 # import the downloaded disk to the local-lvm storage, attaching it as a SCSI drive
-qm set "$template_id" --scsi0 local-lvm:0,import-from="$target_dir/$(basename "$download_link")"
+# discard=on: without it, space freed inside the VM is never returned to the thin pool
+qm set "$template_id" --scsi0 local-lvm:0,import-from="$target_dir/$(basename "$download_link")",discard=on
 
 # add cloud-init drive
 qm set "$template_id" --ide2 local-lvm:cloudinit

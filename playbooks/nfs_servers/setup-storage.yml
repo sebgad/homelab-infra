@@ -39,6 +39,9 @@
     zfs_backup_offsite_preflight_attempts: 10
     zfs_backup_offsite_preflight_interval: 60
 
+    # Pools on virtual disks, trimmed monthly (tag zfs-trim).
+    zfs_trim_pools: [kubernetes-fast]
+
   tasks:
     # ============================================================================
     # File Creation - Scripts
@@ -757,6 +760,32 @@
         state: started
         enabled: yes
         daemon_reload: yes
+
+    # ============================================================================
+    # Monthly trim
+    # ============================================================================
+    # kubernetes-fast is a virtual disk on Proxmox's thin pool. Blocks ZFS frees
+    # stay allocated there until they are trimmed; untrimmed, the disk held 63 GB
+    # for 29 GB of data (2026-12-27). zfsutils-linux trims pools on the first
+    # Sunday of the month, but on its own only those on NVMe and some SATA SSDs.
+    # This property opts the pool in. It only helps while the disk has discard=on
+    # in Proxmox, which otherwise ignores the trim without an error.
+    - name: Read the monthly trim setting
+      ansible.builtin.command: "zfs get -H -o value org.debian:periodic-trim {{ item }}"
+      loop: "{{ zfs_trim_pools }}"
+      register: zfs_trim_setting
+      changed_when: false
+      check_mode: false
+      tags: ['zfs-trim']
+
+    - name: Include the pools in the monthly trim
+      ansible.builtin.command: "zfs set org.debian:periodic-trim=enable {{ item.item }}"
+      loop: "{{ zfs_trim_setting.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stdout != 'enable'
+      changed_when: true
+      tags: ['zfs-trim']
 
   handlers:
     - name: Reload systemd

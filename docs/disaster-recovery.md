@@ -342,7 +342,7 @@ the bay is gone too, use the full runbook above.
    passthrough, because `host=<bus>-<port>` depends on where the bay is plugged in:
 
    ```fish
-   qm set <vmid> --scsi1 local-lvm:64,backup=0,ssd=1
+   qm set <vmid> --scsi1 local-lvm:64,backup=0,ssd=1,discard=on
    qm set <vmid> --delete hookscript
    lsusb -t
    qm set <vmid> --usb0 host=<bus>-<port>,usb3=1
