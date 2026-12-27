@@ -7,7 +7,7 @@ import "array"
 // A stopped service reports nothing, so every expected one is listed here and
 // overruled by a real status where there is one.
 expected = array.from(rows: [
-{% for user in podman_monitor_users %}
+{% for user in podman_monitor_all_users %}
   {service: "{{ user }}", status: "No report", rank: 0}{{ '' if loop.last else ',' }}
 {% endfor %}
 ])
@@ -210,7 +210,7 @@ from(bucket: "{{ monitoring_influxdb_init_bucket }}")
         "name": "service",
         "label": "Service",
         "type": "custom",
-        "query": "{{ podman_monitor_users | sort | join(',') }}",
+        "query": "{{ podman_monitor_all_users | sort | join(',') }}",
         "current": { "text": "nextcloud", "value": "nextcloud" },
         "multi": false,
         "includeAll": false

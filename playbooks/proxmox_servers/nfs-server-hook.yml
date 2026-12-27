@@ -11,7 +11,7 @@
 #   - a hookscript on nfs-server (templates/nfs-server-hook.sh.j2) that, when
 #     the host is shutting down, disables those storages and unmounts them in
 #     pre-stop, while the server is still up, and enables them in post-start
-#   - startup order dns-server, nfs-server, podman-server: nfs-server starts
+#   - startup order dns-server, nfs-server, identity-server, podman-server: nfs-server starts
 #     once names resolve and stops after every guest with disks on its
 #     storages is down, so the hook runs last. The play fails if such a guest
 #     is ordered at or before nfs-server.
@@ -50,10 +50,12 @@
     # Proxmox starts guests by ascending order and stops them in reverse. up=
     # is how long Proxmox waits before starting the next one: DNS has to
     # answer before nfs-server exports by name, NFS before podman mounts it.
+    # identity-server comes before podman-server, whose apps log in through it.
     guest_startup:
       - { name: dns-server, vmid: "{{ PROXMOX_VMIDS.dns_server }}", startup: "order=1,up=30" }
       - { name: nfs-server, vmid: "{{ PROXMOX_VMIDS.nfs_server }}", startup: "order=2,up=60" }
-      - { name: podman-server, vmid: "{{ PROXMOX_VMIDS.podman_server }}", startup: "order=3" }
+      - { name: identity-server, vmid: "{{ PROXMOX_VMIDS.identity_server }}", startup: "order=3,up=30" }
+      - { name: podman-server, vmid: "{{ PROXMOX_VMIDS.podman_server }}", startup: "order=4" }
     nfs_server_startup: "{{ (guest_startup | selectattr('name', 'eq', 'nfs-server') | first).startup }}"
     nfs_server_order: "{{ nfs_server_startup | regex_search('order=[0-9]+') | split('=') | last | int }}"
     hook_storage: local
@@ -233,7 +235,7 @@
       changed_when: false
       tags: ['nfs-server-hook']
 
-    - name: Read the startup order of dns-server, nfs-server and podman-server
+    - name: Read the startup order of the guests
       ansible.builtin.shell: |
         set -o pipefail
         qm config {{ item.vmid }} | sed -n "s/^startup: *//p"
@@ -253,7 +255,7 @@
       changed_when: true
       tags: ['nfs-server-hook']
 
-    - name: Start dns-server, then nfs-server, then podman-server
+    - name: Start dns-server, nfs-server, identity-server and podman-server in this order
       ansible.builtin.command: "qm set {{ item.item.vmid }} --startup {{ item.item.startup }}"
       loop: "{{ guest_startup_current.results }}"
       loop_control:

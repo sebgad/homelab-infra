@@ -14,6 +14,10 @@
 #
 # Its kubernetes-fast disk is excluded: that pool is already covered by ZFS.
 #
+# identity-server is left out on purpose: a dump holds every secret on that VM,
+# which stay off shared storage. It is rebuilt from the playbooks instead; its
+# data is on ZFS.
+#
 # The jobs run before the nightly ZFS backup at about 01:00, so that snapshot
 # picks up the new dumps. Keep the retention short: ZFS snapshots hold on to
 # deleted dumps for up to a year, and compressed dumps share almost no blocks.

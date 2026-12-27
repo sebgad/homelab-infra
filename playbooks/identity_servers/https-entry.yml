@@ -1,0 +1,102 @@
+---
+# nginx on identity-server: takes all HTTPS from the internet, serves its own
+# names and passes podman-server's public ones on, still encrypted. The vhosts of
+# the services come from their own playbooks. Tested by tests/https-entry/run.sh.
+#
+# Run this after changing PODMAN_SERVER_PUBLIC_NAMES or IDENTITY_NAMES_NOT_MOVED.
+- name: Configure the entry point for HTTPS
+  hosts: identity_servers
+  become: yes
+  gather_facts: no
+  tags: ['https-entry']
+
+  tasks:
+    - name: Install nginx with the stream module
+      ansible.builtin.apt:
+        name:
+          - nginx
+          - libnginx-mod-stream
+        state: present
+        update_cache: yes
+
+    - name: Create the nginx directories
+      ansible.builtin.file:
+        path: "/etc/nginx/{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop: [certs, conf.d, sites-available, sites-enabled, stream.d]
+
+    - name: Generate DH parameters
+      ansible.builtin.command:
+        cmd: openssl dhparam -out /etc/nginx/certs/dhparam.pem 2048
+        creates: /etc/nginx/certs/dhparam.pem
+
+    - name: Disable the distribution default site
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+
+    # Restored if nginx rejects the result: any later reload would take the entry
+    # point down for every site.
+    - name: Render, test and apply the configuration
+      vars:
+        https_entry_files:
+          - { src: ../podman_servers/templates/nginx.conf.j2, dest: /etc/nginx/nginx.conf }
+          - { src: ../podman_servers/templates/proxy-protocol.conf.j2, dest: /etc/nginx/conf.d/proxy-protocol.conf }
+          - { src: default-server.conf.j2, dest: /etc/nginx/sites-enabled/default-server.conf }
+          - { src: https-entry.conf.j2, dest: /etc/nginx/stream.d/https-entry.conf }
+        nginx_stream_enabled: true
+      block:
+        - name: Render the nginx configuration
+          ansible.builtin.template:
+            src: "{{ item.src }}"
+            dest: "{{ item.dest }}"
+            owner: root
+            group: root
+            mode: '0644'
+            backup: true
+          loop: "{{ https_entry_files }}"
+          loop_control:
+            label: "{{ item.dest }}"
+          register: https_entry_rendered
+
+        - name: Test the nginx configuration
+          ansible.builtin.command: nginx -t
+          changed_when: false
+
+        # Enabled by the package. A reload keeps open connections alive.
+        - name: Apply the nginx configuration
+          ansible.builtin.systemd:
+            name: nginx
+            state: reloaded
+            enabled: true
+
+      rescue:
+        - name: Put the previous files back
+          ansible.builtin.copy:
+            src: "{{ item.backup_file }}"
+            dest: "{{ item.dest }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0644'
+          loop: "{{ https_entry_rendered.results | default([]) | selectattr('backup_file', 'defined') | list }}"
+          loop_control:
+            label: "{{ item.dest }}"
+
+        - name: Fail the run
+          ansible.builtin.fail:
+            msg: >-
+              The entry point was not changed. {{ ansible_failed_task.name }}:
+              {{ ansible_failed_result.stderr | default(ansible_failed_result.msg | default('n/a')) }}
+
+      always:
+        - name: Remove the backups
+          ansible.builtin.file:
+            path: "{{ item.backup_file }}"
+            state: absent
+          loop: "{{ https_entry_rendered.results | default([]) | selectattr('backup_file', 'defined') | list }}"
+          loop_control:
+            label: "{{ item.dest }}"

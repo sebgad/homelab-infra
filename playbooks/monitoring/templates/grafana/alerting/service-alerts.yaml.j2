@@ -81,7 +81,7 @@ groups:
                 import "array"
 
                 expected = array.from(rows: [
-{% for user in podman_monitor_users | difference(monitoring_grafana_service_alert_exclude) %}
+{% for user in podman_monitor_all_users | difference(monitoring_grafana_service_alert_exclude) %}
                   {podman_user: "{{ user }}", _value: 0}{{ '' if loop.last else ',' }}
 {% endfor %}
                 ])

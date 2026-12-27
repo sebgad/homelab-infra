@@ -4,21 +4,20 @@
 #
 # To switch it off on the host: systemctl disable --now podman-egress-filter
 - name: Filter outgoing connections of the podman service users
-  hosts: podman_servers
+  hosts: podman_servers:identity_servers
   become: yes
   gather_facts: no
   tags: ['egress-filter']
 
   vars:
     podman_egress_ruleset: /etc/podman-egress-filter.nft
-    # Any service user without an exception for the ports tested below.
-    podman_egress_test_user: "{{ immich_user }}"
-    podman_egress_checks:
+    # Tested on every server, as podman_egress_test_user: any service user
+    # without an exception for these ports. podman_egress_checks adds those that
+    # differ. Both are in the group vars.
+    podman_egress_common_checks:
       - { address: "127.0.0.1", port: 443, open: true }
       - { address: "127.0.0.53", port: 53, open: true }
       - { address: "127.0.0.1", port: 22, open: false }
-      - { address: "127.0.0.1", port: 9090, open: false }
-      - { address: "{{ STORAGE_NFS_SERVER }}", port: 2049, open: false }
 
   tasks:
     - name: Install nftables
@@ -66,7 +65,7 @@
               - bash
               - -c
               - "exec 3<>/dev/tcp/{{ item.address }}/{{ item.port }}"
-          loop: "{{ podman_egress_checks }}"
+          loop: "{{ podman_egress_common_checks + podman_egress_checks }}"
           loop_control:
             label: "{{ item.address }}:{{ item.port }} {{ 'open' if item.open else 'blocked' }}"
           register: podman_egress_check

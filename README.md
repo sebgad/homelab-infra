@@ -33,7 +33,7 @@ playbook — `playbooks/nextcloud/nextcloud.yml` — against an environment.
 | `nfs_servers` | ZFS pools, NFS exports, snapshot/backup/offsite jobs |
 | `dns_servers` | BIND, serving the internal zone |
 | `install_servers` | PXE/install tooling |
-| `authentik_servers` | Authentik, where it runs on its own host |
+| `identity_servers` | Entry point for HTTPS from the internet; will run Authentik and Vaultwarden |
 | `spotify` | a Raspberry Pi as a Spotify Connect endpoint, on bare metal |
 | `podman_image_builder_servers` | a VM that boots daily, builds and pushes the `sebgad/*` images from [podman-images](https://github.com/sebgad/podman-images), and powers itself off |
 | `proxmox_servers` | the hypervisor itself: the host-internal storage bridge, the hookscript that unmounts nfs-server's storages before nfs-server stops and the nightly snippet sync that must not delete it, vzdump backups, and unattended Debian security updates |

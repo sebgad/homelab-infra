@@ -1,7 +1,7 @@
 #!/usr/sbin/nft -f
 # {{ ansible_managed }}
 # What the rootless service users may connect to. Rules and exceptions:
-# podman_egress_* in group_vars/podman_servers/env.yml.
+# podman_egress_* in the group vars of podman_servers and identity_servers.
 
 # Created first so that the delete works on the first load too. The whole file is
 # one transaction: there is no moment without a filter during a reload.
@@ -24,6 +24,9 @@ table inet podman_egress {
         ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept
         fib daddr type local goto to_host
 
+{% for rule in podman_egress_lan_shared | default([]) %}
+        ip daddr {{ rule.address }} tcp dport {{ rule.port }} accept comment "{{ rule.comment }}"
+{% endfor %}
 {% for rule in podman_egress_lan_exceptions %}
         meta skuid {{ rule.uid }} ip daddr {{ rule.address }} tcp dport {{ rule.port }} accept comment "{{ rule.comment }}"
 {% endfor %}

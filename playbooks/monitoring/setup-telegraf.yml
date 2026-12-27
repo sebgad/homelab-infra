@@ -7,7 +7,7 @@
 # entry via the podman/telegraf role. New service users additionally get the
 # agent automatically through podman/deploy-app.
 - name: Install Telegraf and roll out per-user agents on podman servers
-  hosts: podman_servers
+  hosts: podman_servers:identity_servers
   become: yes
   gather_facts: yes
   tasks:

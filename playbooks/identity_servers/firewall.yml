@@ -1,0 +1,51 @@
+---
+- name: Configure the firewall of identity-server
+  hosts: identity_servers
+  become: yes
+  gather_facts: no
+  tags: ['ufw']
+
+  tasks:
+    - name: Deny incoming connections by default
+      community.general.ufw:
+        direction: incoming
+        policy: deny
+
+    - name: Allow outgoing connections by default
+      community.general.ufw:
+        direction: outgoing
+        policy: allow
+
+    - name: Allow SSH from the admin hosts
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ item }}"
+        to_port: "22"
+        proto: tcp
+      loop: "{{ ADMIN_HOSTS }}"
+
+    - name: Allow HTTP from the LAN, which redirects to HTTPS
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ LAN_SUBNET }}"
+        to_port: "80"
+        proto: tcp
+
+    - name: Allow HTTPS from anywhere
+      community.general.ufw:
+        rule: allow
+        to_port: "443"
+        proto: tcp
+
+    # LDAP logins need no second factor, so only the PCs that use them get here.
+    - name: Allow Authentik LDAPS from its clients
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ item }}"
+        to_port: "636"
+        proto: tcp
+      loop: "{{ IDENTITY_SERVER_LDAPS_CLIENTS }}"
+
+    - name: Enable UFW
+      community.general.ufw:
+        state: enabled

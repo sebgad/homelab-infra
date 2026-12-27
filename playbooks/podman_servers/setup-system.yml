@@ -1,11 +1,15 @@
 ---
+# podman-server and identity-server. For one of them, use --limit.
 - name: Configure Podman Server System
-  hosts: podman_servers
+  hosts: podman_servers:identity_servers
   become: yes
   gather_facts: yes
 
   vars:
     podman_timezone: Europe/Berlin
+    # Web console and performance recorder. identity-server sets this to an
+    # empty list: it runs as little as possible.
+    podman_admin_packages: "{{ server_admin_packages | default(['cockpit', 'cockpit-podman', 'pcp']) }}"
 
   roles:
     - ../../roles/unattended-upgrades
@@ -34,16 +38,20 @@
           - nano
           - qemu-guest-agent
           - git
-          - cockpit
-          - cockpit-podman
+          - nfs-common
           - python3
           - python3-pip
           - python3-venv
           - wget
           - acl
           - systemd-container
-          - pcp
         state: present
+
+    - name: Install the admin packages
+      ansible.builtin.apt:
+        name: "{{ podman_admin_packages }}"
+        state: present
+      when: podman_admin_packages | length > 0
 
     # Listeners on every interface that nothing uses. UFW blocks them, but
     # they need not run at all:
@@ -58,10 +66,9 @@
         state: stopped
         enabled: false
         masked: true
-      loop:
-        - rpcbind.socket
-        - rpcbind.service
-        - pmproxy.service
+      loop: >-
+        {{ ['rpcbind.socket', 'rpcbind.service']
+           + (['pmproxy.service'] if 'pcp' in podman_admin_packages else []) }}
       tags: ['unused-daemons']
 
     # ============================================================================

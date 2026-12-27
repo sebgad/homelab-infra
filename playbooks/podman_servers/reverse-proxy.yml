@@ -130,20 +130,6 @@
       changed_when: dhparam_gen.rc == 0
 
     - name: Configure nginx as reverse proxy
-      vars:
-        nginx_gzip_types:
-          - text/plain
-          - text/css
-          - text/xml
-          - text/javascript
-          - application/json
-          - application/javascript
-          - application/xml+rss
-          - application/rss+xml
-          - font/truetype
-          - font/opentype
-          - application/vnd.ms-fontobject
-          - image/svg+xml
       ansible.builtin.template:
         src: nginx.conf.j2
         dest: /etc/nginx/nginx.conf

@@ -31,4 +31,3 @@ ssl_certificate_key_path: /certs/privkey.pem
 ssl_trusted_certificate_path: /certs/fullchain.pem
 upstream_ssl: false
 nginx_upstream_server: 127.0.0.1:9001
-nginx_gzip_types: [text/plain]
