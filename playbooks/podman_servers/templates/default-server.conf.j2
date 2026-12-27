@@ -79,3 +79,18 @@ server {
     # to whoever is scanning. Requires nginx >= 1.19.4.
     ssl_reject_handshake on;
 }
+{% for address in nginx_public_https_listen | default([]) %}
+
+# Connections passed on by identity-server that match no public vhost. A client
+# can name one site in the TLS handshake and another in the request, so an
+# internal page asked for this way ends here too.
+server {
+    listen {{ address }} default_server;
+    http2 on;
+
+    server_name _;
+
+    ssl_reject_handshake on;
+    return 421;
+}
+{% endfor %}

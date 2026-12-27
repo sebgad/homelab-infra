@@ -1,0 +1,30 @@
+# {{ ansible_managed }}
+# All HTTPS from the internet arrives here. nginx reads the hostname from the
+# TLS handshake and passes the connection on without decrypting it.
+#
+# Names not listed, internal ones included, go to this server's own vhosts,
+# whose default server ends the connection. They never reach podman-server.
+
+log_format https_entry '$remote_addr [$time_local] "$ssl_preread_server_name" $https_backend '
+                       '$status $bytes_sent $bytes_received $session_time';
+access_log /var/log/nginx/https-entry.access.log https_entry;
+
+map $ssl_preread_server_name $https_backend {
+{% for name in PODMAN_SERVER_PUBLIC_NAMES + IDENTITY_NAMES_NOT_MOVED %}
+    {{ name }} {{ PODMAN_SERVER_LAN_ADDRESS }}:{{ HTTPS_PASSTHROUGH_PORT }};
+{% endfor %}
+    default 127.0.0.1:8443;
+}
+
+server {
+    listen 443;
+    listen [::]:443;
+
+    ssl_preread on;
+    # Carries the client's address, see conf.d/proxy-protocol.conf.
+    proxy_protocol on;
+    proxy_connect_timeout 5s;
+    # Longer than the 36000s websockets of Talk and Collabora may stay idle.
+    proxy_timeout 36060s;
+    proxy_pass $https_backend;
+}

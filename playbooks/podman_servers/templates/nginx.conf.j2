@@ -1,0 +1,63 @@
+user www-data;
+worker_processes auto;
+pid /run/nginx.pid;
+include /etc/nginx/modules-enabled/*.conf;
+
+events {
+  worker_connections 768;
+}
+
+http {
+  sendfile on;
+  tcp_nopush on;
+  tcp_nodelay on;
+  keepalive_timeout 65;
+  types_hash_max_size 2048;
+  client_max_body_size 20M;
+
+  include /etc/nginx/mime.types;
+  default_type application/octet-stream;
+
+  access_log /var/log/nginx/access.log;
+  error_log /var/log/nginx/error.log;
+
+  gzip on;
+  gzip_vary on;
+  gzip_proxied any;
+  gzip_comp_level 6;
+  gzip_types {{ nginx_gzip_types | join(' ') }};
+
+  include /etc/nginx/conf.d/*.conf;
+  include /etc/nginx/sites-enabled/*;
+
+  # modern configuration
+  ssl_protocols TLSv1.3;
+  ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;
+  ssl_prefer_server_ciphers off;
+
+  # uncomment to enable if ssl_protocols includes TLSv1.2 or earlier;
+  # see also ssl_session_ticket_key alternative to stateful session cache
+  #ssl_session_timeout 1d;
+  #ssl_session_cache shared:MozSSL:10m;  # about 40000 sessions
+
+  # letsencrypt removes OSCP stapling support, so we disable it for now
+  # OCSP stapling
+  # ssl_stapling on;
+  # ssl_stapling_verify on;
+
+  # replace with the IP address of your resolver;
+  # async 'resolver' is important for proper operation of OCSP stapling
+  resolver 8.8.8.8 8.8.4.4 valid=300s;
+  resolver_timeout 5s;
+
+  # If certificates are marked OCSP Must-Staple, consider managing the
+  # OCSP stapling cache with an external script, e.g. certbot-ocsp-fetcher
+
+  ssl_dhparam /etc/nginx/certs/dhparam.pem;
+}
+{% if nginx_stream_enabled | default(false) %}
+
+stream {
+  include /etc/nginx/stream.d/*.conf;
+}
+{% endif %}

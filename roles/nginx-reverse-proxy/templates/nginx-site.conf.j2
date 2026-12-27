@@ -31,8 +31,14 @@ log_format {{ site_name }}-no-query '$remote_addr - $remote_user [$time_local] '
 
 # HTTPS server
 server {
-    listen 443 ssl;
-    listen [::]:443 ssl;
+{% for address in nginx_https_listen %}
+    listen {{ address }};
+{% endfor %}
+{% if not lan_only %}
+{% for address in nginx_public_https_listen %}
+    listen {{ address }};
+{% endfor %}
+{% endif %}
     http2 on;
 
     server_name {{ domain }};

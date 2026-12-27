@@ -1,0 +1,34 @@
+# Test values for the variables the nginx templates read. Nothing here is real.
+ROOT_DOMAIN: ex.test
+LAN_SUBNET: 10.89.77.0/28
+DNS_ZONE:
+  external:
+    name: ex.test
+    ssl_certificate: /certs/fullchain.pem
+    ssl_certificate_key: /certs/privkey.pem
+    ssl_trusted_certificate: /certs/fullchain.pem
+  internal:
+    name: int.ex.test
+    ssl_certificate: /certs/fullchain.pem
+    ssl_certificate_key: /certs/privkey.pem
+    ssl_trusted_certificate: /certs/fullchain.pem
+
+PODMAN_SERVER_LAN_ADDRESS: 10.89.77.3
+IDENTITY_SERVER_LAN_ADDRESS: 10.89.77.4
+HTTPS_PASSTHROUGH_PORT: 8443
+PODMAN_SERVER_PUBLIC_NAMES: [ex.test, nextcloud.ex.test, immich.ex.test]
+IDENTITY_SERVER_PUBLIC_NAMES: [authentik.ex.test, vaultwarden.ex.test]
+# authentik has not moved yet, vaultwarden has.
+IDENTITY_NAMES_NOT_MOVED: [authentik.ex.test]
+
+NEXTCLOUD_DOMAIN: nextcloud.ex.test
+NEXTCLOUD_TALK_SIGNALING_PORT: 9002
+
+# What roles/nginx-reverse-proxy passes to its template.
+ssl_enabled: true
+ssl_certificate_path: /certs/fullchain.pem
+ssl_certificate_key_path: /certs/privkey.pem
+ssl_trusted_certificate_path: /certs/fullchain.pem
+upstream_ssl: false
+nginx_upstream_server: 127.0.0.1:9001
+nginx_gzip_types: [text/plain]

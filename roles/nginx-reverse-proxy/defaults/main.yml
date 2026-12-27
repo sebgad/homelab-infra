@@ -4,6 +4,17 @@ nginx_ssl_enabled: true
 nginx_upstream_ssl: false
 client_body_buffer_size: "128k"
 
+# What HTTPS vhosts listen on, as nginx `listen` values. Set per server in its
+# group vars, not per app: identity-server's nginx sorts connections by hostname
+# first and hands them to its vhosts on the loopback address.
+nginx_https_listen:
+  - "443 ssl"
+  - "[::]:443 ssl"
+
+# Further addresses for public vhosts only: where podman-server takes the
+# connections identity-server passes on. LAN-only vhosts never listen here.
+nginx_public_https_listen: []
+
 # Sources a LAN-only vhost answers. Public DNS carries a wildcard for the root
 # domain, so every name under the internal zone also resolves to the WAN
 # address, and nginx picks a vhost by Host header alone -- without this, anyone

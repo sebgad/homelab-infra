@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+# Hostnames that no vhost on identity-server claims. The vhosts of the services
+# win over these blocks, whatever order they are loaded in.
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+
+    server_name _;
+
+    access_log /var/log/nginx/unknown-host.access.log;
+    error_log /var/log/nginx/unknown-host.error.log warn;
+
+    return 404;
+}
+
+# No certificate for unknown names: the connection ends in the TLS handshake.
+# 421 answers a request for another site inside a valid connection.
+server {
+{% for address in nginx_https_listen %}
+    listen {{ address }} default_server;
+{% endfor %}
+    http2 on;
+
+    server_name _;
+
+    ssl_reject_handshake on;
+    return 421;
+}

@@ -12,8 +12,12 @@ server {
 
 # HTTPS server
 server {
-    listen 443 ssl;
-    listen [::]:443 ssl;
+{% for address in nginx_https_listen | default(['443 ssl', '[::]:443 ssl']) %}
+    listen {{ address }};
+{% endfor %}
+{% for address in nginx_public_https_listen | default([]) %}
+    listen {{ address }};
+{% endfor %}
     http2 on;
 
     server_name {{ domain }};
