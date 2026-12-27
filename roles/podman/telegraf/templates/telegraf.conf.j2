@@ -13,7 +13,9 @@
 
 # Per-container CPU, memory and block IO. The NetIO_* fields in here are the
 # *pod's* traffic repeated on every container row (containers share the pod's
-# network namespace) - do not sum them, use podman_pod_network below.
+# network namespace) - do not sum them, use podman_pod_network below. The CPU
+# field is the average since the container started, not the current load - use
+# podman_container_cpu below.
 [[inputs.exec]]
   name_override = "podman_container_stats"
   interval = "{{ telegraf_interval }}"
@@ -56,7 +58,7 @@
       tags = ["Name"]
       included_keys = ["Name", "Status"]
 
-# Per-container health and restart counter. podman_pod_ps above cannot see a
+# Per-container health, restart counter and CPU time. podman_pod_ps above cannot see a
 # container that crash-loops under restartPolicy always, or one that runs but
 # fails its healthcheck - the pod stays Running in both cases. Read by the
 # container alerts in playbooks/monitoring/templates/grafana/alerting/

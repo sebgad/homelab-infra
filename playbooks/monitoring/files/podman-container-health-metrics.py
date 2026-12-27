@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Emit per-container health in InfluxDB line protocol for Telegraf's exec input.
+Emit per-container health and CPU time in InfluxDB line protocol for Telegraf's
+exec input.
 
 A pod only reports `Degraded` while one of its containers is stopped. With
 `restartPolicy: always` a crash-looping container spends almost all its time
@@ -8,6 +9,13 @@ A pod only reports `Degraded` while one of its containers is stopped. With
 its healthcheck never stops at all. Either way the pod stays `Running` and the
 pod-level service alert never sees it. This collector reports what the pod
 status hides: every container's restart counter and healthcheck result.
+
+It also reads the CPU time each container has used, because the CPU column of
+`podman pod stats --no-stream` cannot show the load: with a single sample
+podman divides by the container's whole lifetime, so the value is an average
+since the start that spikes at a restart and then fades. The counter comes from
+the container's cgroup, which its rootless owner may read, and `podman ps`
+already names the process to find it by - so it costs no further podman call.
 
 Measurements
 ------------
@@ -26,10 +34,19 @@ podman_container_health
                         container, so it drops back when the pod is recreated
                         (kube down/up); take non-negative differences.
 
+podman_container_cpu
+    One series per running container, left out like above.
+    tags:   pod, container
+    fields: usage_seconds   CPU time used since the container started. A
+                            counter: its derivative per second is the number
+                            of cores in use. Drops back when the container
+                            restarts; take non-negative derivatives.
+
 podman_container_health_collector
     Always emitted, even when podman could not be asked - an agent that
     silently stops reporting looks exactly like a host without containers.
-    fields: containers, ok (1 when podman answered), duration_ms
+    fields: containers, cpu (containers with a CPU reading), ok (1 when podman
+            answered), duration_ms
 """
 
 import argparse
@@ -65,16 +82,42 @@ def _health(status: str) -> str:
     return match.group(1) if match else "none"
 
 
-def collect(podman: str) -> tuple[list[str], bool]:
-    """Return the line-protocol lines for every pod container, and whether podman answered."""
+def _cpu_seconds(pid: int, container_id: str) -> float | None:
+    """CPU time the container has used, or None when it cannot be read.
+
+    The container's cgroup is libpod-<id>.scope. The process itself sits in a
+    child of it (crun adds /container), and an exec'd process in a sibling of
+    that, so only the scope counts everything.
+    """
+    if pid <= 0 or not container_id:
+        return None
+    try:
+        with open(f"/proc/{pid}/cgroup", encoding="utf-8") as handle:
+            path = next((line[3:].strip() for line in handle if line.startswith("0::")), "")
+        head, scope, _ = path.partition(f"libpod-{container_id}.scope")
+        if not scope:
+            return None
+        with open(f"/sys/fs/cgroup{head}{scope}/cpu.stat", encoding="utf-8") as handle:
+            for line in handle:
+                key, _, value = line.partition(" ")
+                if key == "usage_usec":
+                    return int(value) / 1_000_000
+    except (OSError, ValueError):
+        pass  # the container stopped between listing and reading
+    return None
+
+
+def collect(podman: str) -> tuple[list[str], list[str], bool]:
+    """Return the health lines, the CPU lines, and whether podman answered."""
     try:
         pods = {pod["Id"]: pod["Name"] for pod in _podman_json(podman, "pod", "ps")}
         containers = _podman_json(podman, "ps", "--all")
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as error:
         print(f"{PROGRAM}: podman failed: {error}", file=sys.stderr)
-        return [], False
+        return [], [], False
 
     lines = []
+    cpu_lines = []
     for container in containers:
         pod_id = container.get("Pod") or ""
         if not pod_id or container.get("IsInfra"):
@@ -92,11 +135,14 @@ def collect(podman: str) -> tuple[list[str], bool]:
             "running": f"{1 if state == 'running' else 0}i",
             "restarts": f"{int(container.get('Restarts') or 0)}i",
         }
+        tags = f"pod={_escape_tag(pod_name)},container={_escape_tag(names[0])}"
         lines.append(
-            f"podman_container_health,pod={_escape_tag(pod_name)},container={_escape_tag(names[0])} "
-            + ",".join(f"{key}={value}" for key, value in fields.items())
+            f"podman_container_health,{tags} " + ",".join(f"{key}={value}" for key, value in fields.items())
         )
-    return lines, True
+        cpu_seconds = _cpu_seconds(int(container.get("Pid") or 0), str(container.get("Id") or ""))
+        if cpu_seconds is not None:
+            cpu_lines.append(f"podman_container_cpu,{tags} usage_seconds={cpu_seconds:.6f}")
+    return lines, cpu_lines, True
 
 
 def main() -> int:
@@ -105,12 +151,13 @@ def main() -> int:
     args = parser.parse_args()
 
     started = time.monotonic()
-    lines, ok = collect(args.podman)
+    lines, cpu_lines, ok = collect(args.podman)
     duration_ms = int((time.monotonic() - started) * 1000)
-    lines.append(
-        f"podman_container_health_collector containers={len(lines)}i,ok={1 if ok else 0}i,duration_ms={duration_ms}i"
+    summary = (
+        f"podman_container_health_collector containers={len(lines)}i,cpu={len(cpu_lines)}i,"
+        f"ok={1 if ok else 0}i,duration_ms={duration_ms}i"
     )
-    print("\n".join(lines))
+    print("\n".join([*lines, *cpu_lines, summary]))
     return 0
 
 

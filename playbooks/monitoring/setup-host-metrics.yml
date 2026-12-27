@@ -1,0 +1,70 @@
+---
+# CPU, memory and disk use of the servers themselves. The per-user agents
+# (setup-telegraf.yml) only see their own containers, and the instance on the
+# NFS server (setup-zfs-snapshot-monitoring.yml) only the backups.
+#
+# One more small Telegraf instance per server, as the unprivileged telegraf
+# user. Measurements: cpu, mem, swap, system, disk, and zfs on the NFS servers.
+# See docs/server-metrics.md.
+#
+# The hosts are the members of the monitoring group, which also gives them the
+# InfluxDB address and token.
+- name: Ship CPU, memory and disk use of the servers to InfluxDB
+  hosts: monitoring
+  become: yes
+  gather_facts: no
+
+  vars:
+    host_metrics_unit: telegraf-host-metrics
+    host_metrics_config: /etc/telegraf/host-metrics.conf
+    host_metrics_telegraf_binary: /usr/bin/telegraf
+    host_metrics_interval: "{{ monitoring_host_metrics_interval | default('60s') }}"
+    host_metrics_mount_points: "{{ monitoring_host_metrics_mount_points | default(['/', '/boot']) }}"
+
+  tasks:
+    # Both playbooks named below install it from the InfluxData repository.
+    - name: Look for the Telegraf binary
+      ansible.builtin.stat:
+        path: "{{ host_metrics_telegraf_binary }}"
+      register: host_metrics_binary
+
+    - name: Ensure Telegraf is installed
+      ansible.builtin.assert:
+        that: host_metrics_binary.stat.exists
+        fail_msg: >-
+          Telegraf is missing. Run setup-telegraf.yml (podman servers) or
+          setup-zfs-snapshot-monitoring.yml (NFS servers) first.
+
+    # Mode 0640 root:telegraf - the file carries the InfluxDB write token.
+    - name: Deploy Telegraf configuration for the server metrics
+      ansible.builtin.template:
+        src: host-metrics-telegraf.conf.j2
+        dest: "{{ host_metrics_config }}"
+        owner: root
+        group: telegraf
+        mode: '0640'
+      diff: false # the file carries the InfluxDB token
+      notify: Restart server metrics agent
+
+    - name: Deploy Telegraf systemd unit for the server metrics
+      ansible.builtin.template:
+        src: telegraf-host-metrics.service.j2
+        dest: "/etc/systemd/system/{{ host_metrics_unit }}.service"
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Restart server metrics agent
+
+    - name: Enable and start the server metrics agent
+      ansible.builtin.systemd:
+        name: "{{ host_metrics_unit }}.service"
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+  handlers:
+    - name: Restart server metrics agent
+      ansible.builtin.systemd:
+        name: "{{ host_metrics_unit }}.service"
+        state: restarted
+        daemon_reload: yes

@@ -1,0 +1,52 @@
+# Managed by Ansible - playbooks/monitoring/setup-host-metrics.yml
+#
+# CPU, memory and disk use of the server itself. Loaded only by
+# {{ host_metrics_unit }}.service; the other Telegraf instances on this host
+# (per podman user, or for the ZFS backups) report what runs on it.
+
+[agent]
+  interval = "{{ host_metrics_interval }}"
+  flush_interval = "{{ host_metrics_interval }}"
+  hostname = "{{ inventory_hostname }}"
+
+# ── Inputs ────────────────────────────────────────────────────────────────────
+
+[[inputs.cpu]]
+  percpu = false
+  totalcpu = true
+  collect_cpu_time = false
+  fieldinclude = ["usage_idle", "usage_iowait", "usage_steal"]
+
+[[inputs.mem]]
+  fieldinclude = ["total", "available"]
+
+[[inputs.swap]]
+  fieldinclude = ["total", "used"]
+
+[[inputs.system]]
+  fieldinclude = ["load1", "load5", "load15", "n_cpus", "uptime"]
+
+# An explicit list: the NFS mounts and ZFS datasets are covered by the pool
+# figures in zfs_dataset_snapshots, and asking a hanging NFS mount for its size
+# would block the agent.
+[[inputs.disk]]
+  mount_points = {{ host_metrics_mount_points | to_json }}
+  fieldinclude = ["total", "used", "free", "used_percent", "inodes_used_percent"]
+{% if inventory_hostname in groups['nfs_servers'] | default([]) %}
+
+# ZFS keeps its read cache outside the page cache, so the kernel counts it as
+# used although it is given back on demand. Subtract it from the memory in use.
+[[inputs.zfs]]
+  kstatMetrics = ["arcstats"]
+  poolMetrics = false
+  datasetMetrics = false
+  fieldinclude = ["arcstats_size"]
+{% endif %}
+
+# ── Output ────────────────────────────────────────────────────────────────────
+
+[[outputs.influxdb_v2]]
+  urls = ["https://{{ monitoring_influxdb_url }}"]
+  token = "{{ monitoring_influxdb_token }}"
+  organization = "{{ monitoring_influxdb_init_org }}"
+  bucket = "{{ monitoring_influxdb_init_bucket }}"

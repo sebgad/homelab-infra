@@ -1,0 +1,22 @@
+[Unit]
+Description=Telegraf agent shipping this server's CPU, memory and disk use to InfluxDB
+Documentation=https://github.com/influxdata/telegraf
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=telegraf
+Group=telegraf
+ExecStart={{ host_metrics_telegraf_binary }} --config {{ host_metrics_config }}
+Restart=on-failure
+RestartSec=30s
+
+# Reads /proc and the size of a few file systems, nothing else.
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
