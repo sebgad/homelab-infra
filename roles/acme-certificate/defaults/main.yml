@@ -5,6 +5,11 @@ use_letsencrypt_staging: false
 # Further names the certificate covers besides acme_domain. acme.sh issues a new
 # certificate when this list changes.
 acme_alt_names: []
+# Seconds between creating the DNS records and asking for the certificate. Netcup
+# took up to 12 minutes to publish them. Left to itself, acme.sh asks a public
+# resolver, which can see them before all of Netcup's name servers have them, and
+# Let's Encrypt then answers "Incorrect TXT record". Renewals wait as long.
+acme_dns_sleep: 900
 cert_root_directory: /srv/certs
 cert_owner: root
 cert_group: ssl-cert

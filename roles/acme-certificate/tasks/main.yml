@@ -110,19 +110,27 @@
   failed_when: false
   changed_when: false
 
+# The credentials go through stdin: with become, environment: ends up on the
+# command line of sudo, which logs it. The next task shows the result.
 - name: Generate ACME.sh certificate using Netcup DNS API for {{ acme_domain }}
-  ansible.builtin.shell: |
-    {{ acme_home }}/acme.sh \
-      --issue \
-      --dns dns_netcup \
-      {% if use_letsencrypt_staging %}--staging \{% endif %}
-      -d "{{ acme_domain }}"{% for name in acme_alt_names %} -d "{{ name }}"{% endfor %}
+  ansible.builtin.shell:
+    cmd: |
+      IFS= read -r NC_Apikey; IFS= read -r NC_Apipw; IFS= read -r NC_CID
+      export NC_Apikey NC_Apipw NC_CID
+      {{ acme_home }}/acme.sh \
+        --issue \
+        --dns dns_netcup \
+        --dnssleep {{ acme_dns_sleep }} \
+        {% if use_letsencrypt_staging %}--staging \{% endif %}
+        -d "{{ acme_domain }}"{% for name in acme_alt_names %} -d "{{ name }}"{% endfor %}
 
+    stdin: |
+      {{ NETCUP_API_KEY }}
+      {{ NETCUP_API_PASSWORD }}
+      {{ NETCUP_CID }}
   environment:
     LE_WORKING_DIR: "{{ acme_home }}"
-    NC_Apikey: "{{ NETCUP_API_KEY }}"
-    NC_Apipw: "{{ NETCUP_API_PASSWORD }}"
-    NC_CID: "{{ NETCUP_CID }}"
+  no_log: true
   when:
     - acme_domain is defined
     - not cert_check.stat.exists
@@ -263,7 +271,6 @@
     content: |
       [Unit]
       Description=ACME.sh Certificate Renewal Timer
-      Requires=acme-renew.service
 
       [Timer]
       # Run at 2 AM daily
