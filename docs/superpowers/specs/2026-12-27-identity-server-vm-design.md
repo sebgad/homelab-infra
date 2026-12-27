@@ -58,7 +58,7 @@ podman-server ──── vmbr1 ──┘
 
 - **Name:** `identity-server`, inventory group `identity_servers`. The unused
   `authentik-server` entries (inventory, DNS, egress filter) are removed.
-- **Size:** 2 vCPUs, 3 GB RAM, 32 GB disk. The two pods use about 1.1 GB today.
+- **Size:** 2 vCPUs, 3 GB RAM, 16 GB disk. The two pods use about 1.1 GB today.
 - **Host capacity, checked 2026-12-27:** 6.4 GiB of RAM is available, which is enough. `local-lvm`
   is 88% full with 16 GiB free, which is not. Free space there before creating the VM. The pool
   is thin-provisioned, so the VM could be created anyway, but if the pool ever fills up, writes
@@ -157,7 +157,7 @@ Each phase ends in a working state.
 
 | # | Phase | Undo |
 | --- | --- | --- |
-| 0 | Free space on `local-lvm`: at least 40 GiB available before the VM is created. The hostname sorting and PROXY protocol were tried out in containers on 2026-12-27 and work. | – |
+| 0 | Free space on `local-lvm`: at least 24 GiB available before the VM is created. The hostname sorting and PROXY protocol were tried out in containers on 2026-12-27 and work. | – |
 | 1 | Build the VM, `vmbr2`, firewall and egress filter. Nothing uses it yet. | Delete the VM |
 | 2 | Issue the new certificates and push podman-server's. Its other vhosts switch to them; Authentik and Vaultwarden stay on the old wildcard for now. | Switch the paths back |
 | 3 | Add the 8443 listeners. identity-server forwards **all** public names to podman-server. Then change the router's port 443 forward. | Change the forward back |

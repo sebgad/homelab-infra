@@ -14,7 +14,7 @@
 
 - **Claude never runs `ansible-playbook` (except `--syntax-check`), never changes hosts, and never reads vaults or keys.** Steps marked **Operator** are the user's. Claude hands over the exact command in fish syntax and waits for the result.
 - **Two git repositories.** `inventories/` is private and has its own; everything else is public. Real addresses and the domain go only into the inventory.
-- VM: ID 112, 2 vCPUs, 3 GB RAM, 32 GB disk on `local-lvm` with `discard=on`, no `cicustom` snippet, no vzdump job. It takes over the address of the old `authentik-server`.
+- VM: ID 112, 2 vCPUs, 3 GB RAM, 16 GB disk on `local-lvm` with `discard=on`, no `cicustom` snippet, no vzdump job. It takes over the address of the old `authentik-server`.
 - User IDs, GIDs and subordinate ranges stay as pinned in the inventory.
 - Never start a database pod before checking that its files are mounted.
 - Every run that touches storage or `deploy-app` includes the tag `podman-user-setup`.
@@ -56,7 +56,7 @@ All in `inventories/production/group_vars/`. Later tasks use exactly these.
 ### Task 0: Free space on the Proxmox host
 
 - [ ] **Step 1 (Operator):** add `discard=on` to the disks of VMs 105, 109 and 110, reboot the Proxmox host outside backup times, then run `sudo fstrim -av` in each VM and `sudo zpool trim -w kubernetes-fast` on nfs-server.
-- [ ] **Step 2 (Operator):** `pvesm status --storage local-lvm`. Expected: at least 40 GiB available. **Stop here if not.**
+- [ ] **Step 2 (Operator):** `pvesm status --storage local-lvm`. Expected: at least 24 GiB available. **Stop here if not.**
 
 ### Task 1: nginx listeners and hostname forwarding
 
@@ -158,7 +158,7 @@ qm clone 12000 112 --name identity-server --full --storage local-lvm
 qm set 112 --cores 2 --memory 3072 --onboot 1 --ciuser identity-server --sshkeys /root/identity-server.pub
 qm set 112 --ipconfig0 ip=<address>/24,gw=<router> --nameserver <dns-server>
 qm set 112 --scsi0 "$(qm config 112 | sed -n 's/^scsi0: //p'),discard=on"
-qm disk resize 112 scsi0 32G
+qm disk resize 112 scsi0 16G
 qm start 112
 ```
 
