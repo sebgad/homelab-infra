@@ -166,10 +166,11 @@ ansible-playbook -i inventories/production/hosts.ini \
 
 - [ ] **Step 2 (Claude, read-only over SSH):** the three units are active, `raspotify` is inactive, the update timer is scheduled, `journalctl -u soloist` shows no discovery warning, and `avahi-browse -rtp _spotify-connect._tcp` on the desktop lists the Pi.
 - [ ] **Step 3 (Operator):** select audiozhu in the Spotify app and play for ten minutes. Claude checks the log for errors and that the DAC runs at 44100 Hz.
-- [ ] **Step 4 (Operator):** four short tests, Claude reads the logs after each:
+- [ ] **Step 4 (Operator):** five short tests, Claude reads the logs after each:
   - Start AirPlay while Spotify plays, then the other way round. Both are heard.
   - Reboot the Pi. audiozhu is back and plays without pairing again.
   - Switch the DAC off, reboot the Pi, switch the DAC on. Sound works within a minute.
+  - Switch the DAC off and on while music plays, then press play. The runbook says sound returns by itself; correct it if not.
   - `sudo systemctl kill -s KILL soloist-pipewire`, wait 15 seconds, press play. Sound works.
 - [ ] **Step 5 (Operator):** somebody else in the family selects audiozhu from their own account. Then select it again from yours. Record in `docs/spotify-relay.md` whether it played and whether you had to pair again.
 - [ ] **Step 6:** commit the documentation.

@@ -1,15 +1,23 @@
 ---
-- name: Check the required settings
+- name: Check that the DAC is set
   ansible.builtin.assert:
-    that:
-      - soloist_alsa_device | length > 0
-      - soloist_api_key is match('^[!-~]+$')
+    that: soloist_alsa_device | length > 0
     fail_msg: >-
-      Soloist needs soloist_alsa_device and soloist_api_key. The playbook takes the
-      key from spotify_soloist_api_key in
+      soloist_alsa_device is not set. The playbook takes it from
+      spotify_alsa_device; "aplay -L" on the Pi lists the devices - see
+      docs/spotify-relay.md.
+    quiet: yes
+  tags: ['soloist']
+
+# No no_log here: it would hide the message, and assert never prints the key.
+- name: Check that the API key is set
+  ansible.builtin.assert:
+    that: soloist_api_key is match('^[!-~]+$')
+    fail_msg: >-
+      The Soloist API key is missing or contains spaces. The playbook takes it
+      from spotify_soloist_api_key in
       inventories/<env>/group_vars/spotify/vault.yml - see docs/spotify-relay.md.
     quiet: yes
-  no_log: true
   tags: ['soloist']
 
 # ============================================================================

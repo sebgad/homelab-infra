@@ -95,6 +95,12 @@
   when: rpi_disable_bluetooth | bool
   tags: ['boot-config']
 
+# Now, not at the end of the play: the players need the DAC, and if the play
+# failed before the end, the next run would see no change and never reboot.
+- name: Reboot now if the boot configuration changed
+  ansible.builtin.meta: flush_handlers
+  tags: ['boot-config']
+
 # ============================================================================
 # Wi-Fi power saving
 # ============================================================================

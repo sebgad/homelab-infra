@@ -3,8 +3,14 @@
 Description=Install the current Spotify Soloist build
 Wants=network-online.target
 After=network-online.target
+# At most five attempts an hour: each one may download 14 MB.
+StartLimitIntervalSec=1h
+StartLimitBurst=5
 
 [Service]
 Type=oneshot
 StateDirectory=soloist-update
+# The Pi is often off at 05:00, so a failed check after boot is repeated.
+Restart=on-failure
+RestartSec=2min
 ExecStart=/usr/local/sbin/soloist-update.sh

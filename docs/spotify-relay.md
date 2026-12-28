@@ -129,8 +129,8 @@ For an **I²S DAC HAT** instead, add `spotify_dtoverlay: hifiberry-dac` and poin
 The vault holds two secrets: the Soloist API key (next section) and the MQTT broker
 password (below). The settings are listed in the
 [soloist](../roles/audio/soloist/README.md) and
-[raspberry-pi](../roles/audio/raspberry-pi/README.md) roles, with `soloist_` or `rpi_` in
-place of `spotify_`.
+[raspberry-pi](../roles/audio/raspberry-pi/README.md) roles;
+[the playbook](../playbooks/spotify/spotify.yml) shows which `spotify_*` variable sets which.
 
 ## 3. The API key
 
@@ -156,13 +156,18 @@ ansible-playbook -i inventories/production/hosts.ini playbooks/spotify/spotify.y
 
 …or ▶ on the playbook card in the **Playbook Runner** dashboard.
 
-Expect a reboot on the first run: `config.txt` is read by the firmware, so the
-DAC overlay only exists after one. That is handled (`spotify_allow_reboot`,
-default true) — set it to false and the playbook tells you instead.
+The DAC has to be switched on. Without it PipeWire does not start and the playbook stops
+halfway; run it again once the DAC is on.
 
-The device string is the one value that cannot be worked out from the control
-node. Leave `spotify_alsa_device` unset for the first run: the playbook prints
-the devices the Pi offers, and you fill it in and run again.
+On a new Pi the name of the DAC is not known yet, so start with the hardware alone:
+
+```bash
+ansible-playbook -i inventories/production/hosts.ini playbooks/spotify/spotify.yml --tags boot-config
+```
+
+This reboots the Pi, because `config.txt` is read by the firmware (`spotify_allow_reboot:
+false` only tells you to). Then `aplay -L` on the Pi lists the devices. Put the `hw:` name in
+`spotify_alsa_device` and run the whole playbook.
 
 Tags: `boot-config` for `config.txt` and the overlay, `soloist` for the player,
 PipeWire and the shared DAC, `airplay` for shairport-sync and the shared DAC
@@ -186,7 +191,7 @@ sudo systemctl start soloist
 
 Every Soloist build stops working 90 days after its build date. `soloist-update.timer`
 looks for a new one 2 minutes after boot and at 05:00, and restarts the player only when no
-music plays. After a long time switched off, the Pi therefore needs a few minutes before it
+music plays. A failed attempt is repeated every 2 minutes, up to five times. After a long time switched off, the Pi therefore needs a few minutes before it
 shows up in Spotify.
 
 ```bash
@@ -199,7 +204,8 @@ sudo systemctl start soloist-update       # look now
 
 Set `spotify_player: librespot` in `group_vars/spotify/env.yml` and deploy with
 `--tags soloist,librespot,verify`. This stops Soloist and starts raspotify, which stays
-installed. It only helps if Spotify accepts librespot again.
+installed. It only helps if Spotify accepts librespot again. For the way back to Soloist, `--tags
+soloist,verify` is enough.
 
 ## Verifying
 

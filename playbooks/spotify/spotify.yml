@@ -83,8 +83,7 @@
             fail_msg: >-
               spotify_airplay_enabled needs spotify_alsa_device set to the DAC's
               hardware device (hw:CARD=...,DEV=...) - dmix sits directly on the
-              hardware. Run without AirPlay once to have the playbook list the
-              devices.
+              hardware. "aplay -L" on the Pi lists the devices.
 
         - name: Define the shared PCM in /etc/asound.conf
           ansible.builtin.template:
