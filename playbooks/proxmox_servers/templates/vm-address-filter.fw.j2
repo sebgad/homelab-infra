@@ -1,0 +1,38 @@
+# {{ ansible_managed }}
+# podman-server may only use its own addresses. Managed by
+# playbooks/proxmox_servers/vm-address-filter.yml; the next run overwrites changes
+# made in the web UI.
+#
+# 1. The ipfilter sets drop everything it sends with another sender address, ARP
+#    included.
+# 2. policy_in DROP and the rules below drop what is not addressed to it. Not
+#    redundant: packets of an open connection pass before their MAC address is
+#    checked, so root on podman-server can still attract another machine's traffic
+#    with a forged one. It then never sees that traffic.
+#
+# Which ports are open stays UFW's business, inside the VM.
+{% set nic = {} %}
+{% for network in address_filter_networks %}
+{% set _ = nic.update({network.bridge: address_filter_nics[network.bridge].split(':')[0]}) %}
+{% endfor %}
+
+[OPTIONS]
+enable: 1
+ipfilter: 1
+macfilter: 1
+policy_in: DROP
+policy_out: ACCEPT
+{% for network in address_filter_networks %}
+
+[IPSET ipfilter-{{ nic[network.bridge] }}]
+{{ network.address }}
+{% endfor %}
+
+[RULES]
+{% for network in address_filter_networks %}
+IN ACCEPT -i {{ nic[network.bridge] }} -dest {{ network.address }} -log nolog
+{% if network.broadcast is defined %}
+IN ACCEPT -i {{ nic[network.bridge] }} -dest {{ network.broadcast }},255.255.255.255,224.0.0.0/4 -log nolog
+{% endif %}
+{% endfor %}
+IN ACCEPT -dest fe80::/10,ff00::/8 -log nolog

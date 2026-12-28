@@ -1,0 +1,36 @@
+---
+# New connections to and from podman-server, for vm-address-filter.yml. Existing
+# ones prove nothing: the firewall keeps them open whatever the rules say.
+- name: Reach podman-server from the control node
+  ansible.builtin.wait_for:
+    host: "{{ PODMAN_SERVER_LAN_ADDRESS }}"
+    port: "{{ item }}"
+    timeout: 20
+  delegate_to: localhost
+  become: false
+  loop: [22, 443]
+
+- name: Reach the storage and identity-server from podman-server
+  ansible.builtin.wait_for:
+    host: "{{ item.host }}"
+    port: "{{ item.port }}"
+    timeout: 20
+  delegate_to: "{{ address_filter_guest }}"
+  loop:
+    - { host: "{{ STORAGE_NFS_SERVER }}", port: 2049 }
+    - { host: "{{ IDENTITY_SERVER_LAN_ADDRESS }}", port: 443 }
+  loop_control:
+    label: "{{ item.host }}:{{ item.port }}"
+
+- name: Check the NFS mounts answer
+  ansible.builtin.shell: |
+    set -o pipefail
+    # findmnt fails when there are none.
+    { findmnt -rn -t nfs4 -o TARGET || true; } | xargs -r -P 8 -I{} timeout 20 stat -f -c %T {} >/dev/null
+  args:
+    executable: /bin/bash
+  delegate_to: "{{ address_filter_guest }}"
+  become: true
+  register: address_filter_mounts
+  changed_when: false
+  failed_when: address_filter_mounts.rc != 0

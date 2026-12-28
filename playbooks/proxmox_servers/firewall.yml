@@ -6,8 +6,9 @@
 # rpcbind answered the whole LAN and the storage bridge - every pod on
 # podman-server included, since pasta gives pods the LAN. Now only
 # proxmox_firewall_management_hosts (ADMIN_HOSTS) reach the management ports,
-# and the LAN may ping. Guests are not filtered: no NIC has firewall=1, so
-# the datacenter switch changes nothing for VM traffic.
+# and the LAN may ping. Of the guests only podman-server is filtered, by
+# vm-address-filter.yml, which needs the datacenter switch set here. The other
+# NICs have no firewall=1, so it changes nothing for their traffic.
 #
 # Proxmox adds local_network, detected as the whole LAN, to the management
 # IP set on its own; cluster.fw pins that alias to the host itself.

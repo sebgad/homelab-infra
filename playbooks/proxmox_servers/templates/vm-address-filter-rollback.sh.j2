@@ -1,0 +1,18 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# Armed by playbooks/proxmox_servers/vm-address-filter.yml before it changes
+# anything, disarmed once podman-server works behind the filter. If this runs, the
+# filter cut podman-server off: put the previous state back. No set -e, every step
+# helps on its own.
+live={{ address_filter_live }}
+previous={{ address_filter_staging }}/{{ address_filter_vmid }}.fw.previous
+
+{% for line in address_filter_nics.values() %}
+qm set {{ address_filter_vmid }} --{{ line.split(':')[0] }} {{ line | regex_replace('^net[0-9]+: ', '') | quote }}
+{% endfor %}
+if [ -f "$previous" ]; then
+    cat "$previous" > "$live"
+else
+    rm -f "$live"
+fi
+logger -t {{ address_filter_rollback_unit }} "restored the previous address filter of VM {{ address_filter_vmid }}"
