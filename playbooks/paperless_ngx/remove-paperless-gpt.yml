@@ -3,8 +3,7 @@
 # the paperless pod long ago (paperless-ai-suggest replaced it); its vhost, its
 # prompts NFS share and that share's ZFS dataset outlived it.
 #
-# Paperless reaches the LLM on the desktop directly (paperless_ai_llm_endpoint);
-# the old ollama-backend vhost is removed by playbooks/ollama/remove-ollama-backend.yml.
+# Paperless reaches the LLM on the desktop directly (paperless_ai_llm_endpoint).
 #
 # Run it AFTER redeploying paperless without the prompts dataset
 #   playbooks/paperless_ngx/paperless-ngx.yml
@@ -161,7 +160,8 @@
         fi
 
         # zfs-autobackup holds its last sent snapshot as the base of the next
-        # incremental, which blocks the destroy; see remove-opencloud.yml.
+        # incremental, which blocks the destroy. The copies on the backup pool
+        # keep their own holds.
         # Other holds are left alone and fail the destroy.
         # (No apostrophes in here: Ansible splits free-form shell arguments
         # and takes a lone one, even in a comment, for an unclosed quote.)

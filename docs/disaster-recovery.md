@@ -22,7 +22,7 @@ A restore is not one problem. These fail independently and are protected differe
 | Tier | What | Where it lives | Replaceable? |
 | --- | --- | --- | --- |
 | **Code** | `playbooks/`, `roles/`, `docs/`, the VS Code extension | public GitHub | yes — could be rewritten |
-| **Configuration** | `inventories/` — `hosts.ini`, `env.yml`, 23 encrypted `vault.yml` | git-ignored; backup chain + emergency kit | **no** |
+| **Configuration** | `inventories/` — `hosts.ini`, `env.yml`, 22 encrypted `vault.yml` | git-ignored; backup chain + emergency kit | **no** |
 | **Data** | ZFS datasets under `kubernetes` / `kubernetes-fast` | live → `backup/zfs-autobackup` → offsite mirror | no |
 | **Keys** | vault passphrase, ZFS encryption key, `wg0.conf`, control-node SSH keys | **outside every backup** | **no** |
 

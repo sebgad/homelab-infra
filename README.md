@@ -33,7 +33,6 @@ playbook — `playbooks/nextcloud/nextcloud.yml` — against an environment.
 | `podman_servers` | the service pods, nginx reverse proxy |
 | `nfs_servers` | ZFS pools, NFS exports, snapshot/backup/offsite jobs |
 | `dns_servers` | BIND, serving the internal zone |
-| `install_servers` | PXE/install tooling |
 | `identity_servers` | entry point for HTTPS from the internet, which it passes on to podman-server without decrypting it; Authentik, Vaultwarden and the dynamic DNS updater; issues all certificates |
 | `spotify` | a Raspberry Pi as a Spotify Connect endpoint, on bare metal |
 | `podman_image_builder_servers` | a VM that boots daily, builds and pushes the `sebgad/*` images from [podman-images](https://github.com/sebgad/podman-images), and powers itself off |

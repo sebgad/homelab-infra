@@ -1,8 +1,0 @@
----
-# Main playbook that orchestrates all Install-Server server configuration playbooks
-- name: System
-  ansible.builtin.import_playbook: setup-system.yml
-- name: Services
-  ansible.builtin.import_playbook: setup-services.yml
-- name: Users and groups
-  ansible.builtin.import_playbook: setup-users.yml

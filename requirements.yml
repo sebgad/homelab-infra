@@ -10,5 +10,5 @@
 collections:
   # ufw (firewall plays), timezone (unattended-upgrades), zfs (storage/zfs-nfs)
   - name: community.general
-  # mount (storage/nfs), sysctl (podman/user), authorized_key (install_servers)
+  # mount (storage/nfs), sysctl (podman/user)
   - name: ansible.posix
