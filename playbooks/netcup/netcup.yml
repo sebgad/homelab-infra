@@ -1,6 +1,8 @@
 ---
+# Dynamic DNS. Runs on identity-server, because its key can change every DNS record:
+# docs/superpowers/specs/2026-12-27-identity-server-vm-design.md
 - name: Create user and setup NFS mounts for Netcup
-  hosts: podman_servers
+  hosts: identity_servers
   become: yes
   gather_facts: yes
 
@@ -24,13 +26,13 @@
   hosts: nfs_servers
   gather_facts: no
   tasks:
-    # roles/podman/user sets these two on the podman server. The storage roles
+    # roles/podman/user sets these two on identity-server. The storage roles
     # below run on the NFS server and assert them by exactly these names, so
     # carry them across rather than renaming them in flight.
-    - name: Set podman user facts from podman_servers
+    - name: Set podman user facts from identity_servers
       ansible.builtin.set_fact:
-        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
-        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+        podman_user_uid: "{{ hostvars[groups['identity_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['identity_servers'][0]].podman_subuid_start }}"
       # Every tag that reaches a play on the NFS server, or this runs only on an
       # untagged full run and the storage roles assert on facts nobody set.
       tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts', 'deploy-app']
@@ -48,7 +50,7 @@
   tags: ["create-zfs-datasets"]
 
 - name: Create NFS shares for Netcup
-  hosts: podman_servers  # Target the NFS server hosts
+  hosts: identity_servers
   become: yes
   roles:
     - role: storage/nfs
@@ -57,7 +59,7 @@
   tags: ["create-nfs-mounts"]
 
 - name: Deploy Netcup via Podman
-  hosts: podman_servers
+  hosts: identity_servers
   become: yes
   gather_facts: yes
 
@@ -109,7 +111,7 @@
       ansible.builtin.template:
         src: templates/config.php.j2
         dest: "{{ NETCUP_DATASETS.config.nfs.client_mount_point }}/config.php"
-        mode: '0644'
+        mode: '0600'
       diff: false # the file carries the Netcup API key and password
       register: netcup_config
       tags: ['deploy-app']
@@ -117,7 +119,7 @@
     - name: Change file permissions for config.php
       ansible.builtin.file:
         path: "{{ NETCUP_DATASETS.config.nfs.client_mount_point }}/config.php"
-        mode: '0644'
+        mode: '0600'
         owner: "{{ podman_user_uid }}"
         group: "{{ podman_user_uid }}"
       become: yes
@@ -157,7 +159,7 @@
       tags: ['podman-kube-unit', 'deploy-app']
 
 - name: Run and verify Netcup deployment
-  hosts: podman_servers
+  hosts: identity_servers
   become: yes
   gather_facts: yes
 
