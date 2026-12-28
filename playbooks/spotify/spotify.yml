@@ -72,8 +72,26 @@
     - role: unattended-upgrades
       tags: ['base']
 
-    # Tags come from the role itself - boot-config for config.txt and the DAC
-    # overlay, librespot for the package and its configuration.
+    # config.txt and the DAC overlay (boot-config), the radio's power saving
+    # (wifi) and avahi. Before the players, because the DAC may only exist
+    # after the reboot this can trigger.
+    - role: audio/raspberry-pi
+      vars:
+        # Audio hardware. An I2S DAC needs its overlay and the onboard chip out
+        # of the way; a USB DAC needs neither, but turning the jack off still
+        # keeps the card numbering stable.
+        rpi_dtoverlay: "{{ spotify_dtoverlay | default('') }}"
+        rpi_disable_onboard_audio: "{{ spotify_disable_onboard_audio | default(false) }}"
+        rpi_disable_bluetooth: "{{ spotify_disable_bluetooth | default(false) }}"
+        rpi_disable_wifi: "{{ spotify_disable_wifi | default(false) }}"
+        rpi_allow_reboot: "{{ spotify_allow_reboot | default(true) }}"
+
+        # Wi-Fi. The radio's power saving is what turns a congested band into
+        # an audible click, so it is off unless a host asks for it back.
+        rpi_wifi_power_save: "{{ spotify_wifi_power_save | default(false) }}"
+        rpi_wifi_interface: "{{ spotify_wifi_interface | default('wlan0') }}"
+
+    # The tag librespot comes from the role itself.
     - role: audio/librespot
       vars:
         librespot_device_name: "{{ spotify_device_name | default(inventory_hostname) }}"
@@ -88,20 +106,6 @@
         librespot_autoplay: "{{ spotify_autoplay | default(false) }}"
         librespot_zeroconf_port: "{{ spotify_zeroconf_port | default('') }}"
         librespot_extra_env: "{{ spotify_extra_env | default({}) }}"
-
-        # Audio hardware. An I2S DAC needs its overlay and the onboard chip out
-        # of the way; a USB DAC needs neither, but turning the jack off still
-        # keeps the card numbering stable.
-        librespot_dtoverlay: "{{ spotify_dtoverlay | default('') }}"
-        librespot_disable_onboard_audio: "{{ spotify_disable_onboard_audio | default(false) }}"
-        librespot_disable_bluetooth: "{{ spotify_disable_bluetooth | default(false) }}"
-        librespot_disable_wifi: "{{ spotify_disable_wifi | default(false) }}"
-        librespot_allow_reboot: "{{ spotify_allow_reboot | default(true) }}"
-
-        # Wi-Fi. The radio's power saving is what turns a congested band into
-        # an audible click, so it is off unless a host asks for it back.
-        librespot_wifi_power_save: "{{ spotify_wifi_power_save | default(false) }}"
-        librespot_wifi_interface: "{{ spotify_wifi_interface | default('wlan0') }}"
 
   tasks:
     # ==========================================================================

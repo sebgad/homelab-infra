@@ -1,0 +1,51 @@
+---
+# The Raspberry Pi under the audio players: boot configuration, Wi-Fi and mDNS.
+
+# ============================================================================
+# Raspberry Pi boot configuration
+# ============================================================================
+# Only touched when one of these asks for it. Any change here needs a reboot,
+# because config.txt is read by the firmware.
+#
+# config.txt moved to /boot/firmware in bookworm; empty means "find it".
+rpi_boot_config_path: ""
+
+# rpi_dtoverlay: the device-tree overlay for an I2S DAC HAT -
+# "hifiberry-dac" for a PCM5102 board, "hifiberry-dacplus" for a DAC+.
+rpi_dtoverlay: ""
+
+# The 3.5 mm jack is PWM-driven and noisy; turning it off also stops it from
+# claiming card 0 and confusing device names.
+rpi_disable_onboard_audio: false
+
+# Trim what an appliance does not need. Bluetooth on a Pi 3B also shares the
+# UART with the console.
+rpi_disable_bluetooth: false
+rpi_disable_wifi: false
+
+# Reboot automatically when the boot configuration changed. Set false to be
+# told about it instead and reboot by hand.
+rpi_allow_reboot: true
+
+# ============================================================================
+# Wi-Fi
+# ============================================================================
+# Only read when the endpoint is actually on wireless; a host on ethernet
+# skips all of it.
+#
+# Power saving parks the radio between beacons and catches up in bursts. The
+# bandwidth is still there - what is gone is the latency floor, in spikes of
+# hundreds of milliseconds. The players' ALSA buffer is 500 ms, so a bad enough
+# spike empties it: the PCM hits its stop threshold, snd_pcm_recover restarts
+# it, and the discontinuity that lands at the DAC is an audible click. That is
+# a trade worth making on a battery device and pointless on a mains-powered
+# appliance, so this defaults to off.
+rpi_wifi_power_save: false
+rpi_wifi_interface: wlan0
+
+# ============================================================================
+# Discovery
+# ============================================================================
+# Spotify Connect and AirPlay are both announced over mDNS. Pi OS ships
+# avahi-daemon; make sure it is actually running.
+rpi_manage_avahi: true
