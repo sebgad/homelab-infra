@@ -1,4 +1,3 @@
-
 #!/bin/bash
 
 # Exit immediately if any command exits with a non-zero status

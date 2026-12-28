@@ -140,7 +140,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --device)        DEVICE="$2"; shift 2 ;;
     --image)         IMAGE_FILE="$2"; shift 2 ;;
-    --cache-dir)     CACHE_DIR="$2"; shift 2 ;;./scripts/rpi-install-lite.sh --lis
+    --cache-dir)     CACHE_DIR="$2"; shift 2 ;;
     --hostname)      NEW_HOSTNAME="$2"; shift 2 ;;
     --user)          NEW_USER="$2"; shift 2 ;;
     --ssh-key)       SSH_KEY_FILE="$2"; shift 2 ;;
