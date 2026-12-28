@@ -200,19 +200,26 @@
       changed_when: false
       tags: ['acme-certificate']
 
-    # Authentik imports the files within moments, or at its hourly run if it
-    # missed the change. The LDAP outpost asks for its settings every 5 minutes.
+    # Authentik imports a changed file within moments, but only while it watches
+    # the directory: a change made while it is still starting waits for the hourly
+    # import. So each try that finds the old certificate runs the hook again. The
+    # LDAP outpost then asks for its settings every 5 minutes.
     - name: Wait until LDAPS serves the current certificate
       ansible.builtin.shell: |
         set -o pipefail
-        timeout 10 openssl s_client -connect 127.0.0.1:{{ authentik_upstream_ldap_port_ssl }} </dev/null 2>/dev/null \
-          | openssl x509 -noout -fingerprint -sha256
+        served=$(
+          timeout 10 openssl s_client -connect 127.0.0.1:{{ authentik_upstream_ldap_port_ssl }} </dev/null 2>/dev/null |
+            openssl x509 -noout -fingerprint -sha256 2>/dev/null
+        )
+        echo "$served"
+        [ "$served" = "{{ authentik_ldaps_cert_current.stdout }}" ] ||
+          sh "{{ authentik_ldaps_cert_source }}/post_install.sh" >/dev/null
       args:
         executable: /bin/bash
       register: authentik_ldaps_cert_served
       until: authentik_ldaps_cert_served.stdout == authentik_ldaps_cert_current.stdout
-      retries: 48
-      delay: 15
+      retries: 12
+      delay: 60
       changed_when: false
       tags: ['acme-certificate']
 
