@@ -1,6 +1,7 @@
 #!/bin/bash
 # Loads the certificate alert into a throwaway Grafana with an InfluxDB behind it
-# and checks which certificates it reports. Needs ansible, podman, curl, python3.
+# and checks which certificates it reports, and which server reads which one.
+# Needs ansible, podman, curl, python3.
 #
 #   bash tests/certificate-alert.sh
 set -euo pipefail
@@ -15,6 +16,8 @@ mkdir -p "$work/provisioning"/{alerting,datasources,dashboards,plugins,access-co
 cat >"$work/vars.json" <<'V'
 {"monitoring_certificate_sources": ["https://soon.test:443", "https://later.test:443", "https://silent.test:443",
                                     "https://stale.test:443", "https://expired.test:443"],
+ "monitoring_certificate_local_sources": {"podman_server": "https://cockpit-ok.test:9090",
+                                          "nfs_server": "https://cockpit-silent.test:9090"},
  "monitoring_certificate_days": 14, "monitoring_certificate_silent_hours": 3,
  "monitoring_grafana_alert_interval": "10s", "monitoring_grafana_alert_pending_period": "0s",
  "monitoring_grafana_alert_email": "test@example.org", "monitoring_influxdb_init_bucket": "monitoring",
@@ -23,6 +26,23 @@ V
 ANSIBLE_LOCALHOST_WARNING=False ansible localhost -c local -e "@$work/vars.json" -m ansible.builtin.template \
   -a "src=playbooks/monitoring/templates/grafana/alerting/certificate-alerts.yaml.j2 dest=$work/provisioning/alerting/certificate-alerts.yaml" \
   >"$work/render" 2>&1 </dev/null || { grep -m1 msg "$work/render"; echo "0 passed: the template does not render"; exit 1; }
+# What each server's Telegraf is told to read.
+cat >"$work/hosts.ini" <<'I'
+[podman_servers]
+podman_server
+[nfs_servers]
+nfs_server
+[identity_servers]
+identity_server
+[other]
+dns_server
+I
+ANSIBLE_LOCALHOST_WARNING=False ansible all -i "$work/hosts.ini" -c local -e "@$work/vars.json" \
+  -e '{"host_metrics_unit": "u", "host_metrics_interval": "60s", "host_metrics_mount_points": ["/"],
+       "monitoring_influxdb_url": "i", "monitoring_influxdb_token": "t", "monitoring_influxdb_init_org": "o"}' \
+  -m ansible.builtin.template \
+  -a "src=playbooks/monitoring/templates/host-metrics-telegraf.conf.j2 dest=$work/telegraf-{{ inventory_hostname }}.conf" \
+  >"$work/render" 2>&1 </dev/null || { grep -m1 msg "$work/render"; echo "0 passed: telegraf.conf does not render"; exit 1; }
 cat >"$work/provisioning/datasources/influx.yaml" <<'D'
 apiVersion: 1
 datasources:
@@ -47,7 +67,8 @@ line() { # <host> <type> <days left> <hours ago>
   echo "x509_cert,host=t,source=https://$1:443,type=$2,common_name=$1 expiry=$(($3 * 86400))i $((now - $4 * 3600))"
 }
 { line soon.test leaf 13 1; line soon.test leaf 60 2; line later.test leaf 15 1; line later.test intermediate 5 1
-  line stale.test leaf 60 4; line expired.test leaf -1 1; } >"$work/points"
+  line stale.test leaf 60 4; line expired.test leaf -1 1
+  line cockpit-ok.test leaf 60 1 | sed s/:443/:9090/; } >"$work/points"
 until curl -sf "http://127.0.0.1:$((port + 1))/api/v2/write?org=test&bucket=monitoring&precision=s" \
   -H "Authorization: Token test-token" --data-binary "@$work/points"; do
   [ $(($(date +%s) - now)) -lt 40 ] || { echo "InfluxDB did not start"; exit 1; }
@@ -86,6 +107,22 @@ expect "https://later.test:443 normal"      # 15 days, an intermediate does not 
 expect "https://silent.test:443 alerting"   # never sent anything
 expect "https://stale.test:443 alerting"    # nothing for 4 hours
 expect "https://expired.test:443 alerting"
+expect "https://cockpit-ok.test:9090 normal"
+expect "https://cockpit-silent.test:9090 alerting"
+reads() { # <server> <sources...>
+  local got
+  total=$((total + 1))
+  got=$(python3 -c '
+import sys, tomllib
+inputs = tomllib.load(open(sys.argv[1], "rb"))["inputs"].get("x509_cert", [])
+print(*[source for i in inputs for source in i["sources"]])' "$work/telegraf-$1.conf")
+  if [ "$got" = "${*:2}" ]; then passed=$((passed + 1)); else echo "FAILED: $1 reads \"$got\""; fi
+}
+reads identity_server https://soon.test:443 https://later.test:443 https://silent.test:443 \
+  https://stale.test:443 https://expired.test:443
+reads podman_server https://cockpit-ok.test:9090
+reads nfs_server https://cockpit-silent.test:9090
+reads dns_server
 grep '^#' "$work/states" | sort -u
 echo "$passed of $total passed"
 [ "$passed" = "$total" ] || { cat "$work/states"; exit 1; }

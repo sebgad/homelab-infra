@@ -4,8 +4,10 @@
 #
 # Fires when a certificate is about to expire, which means its renewal has been
 # failing for two weeks: acme.sh renews 30 days before. The signal is x509_cert,
-# read by identity-server from the running services rather than from the files,
-# so a certificate that was renewed but never loaded is found too.
+# read from the running services rather than from the files, so a certificate that
+# was renewed but never loaded is found too. identity-server reads them, except
+# for Cockpit (port 9090), which every server reads itself: the firewall lets
+# only the admin hosts in there.
 ---
 apiVersion: 1
 
@@ -44,9 +46,10 @@ groups:
           summary: "The certificate of {% raw %}{{ $labels.source }}{% endraw %} expires in less than {{ monitoring_certificate_days }} days, or could not be read for {{ monitoring_certificate_silent_hours }} hours"
           description: >-
             Time left: {% raw %}{{ humanizeDuration $values.B.Value }}{% endraw %}. 0s means that
-            identity-server could not read the certificate: the service is down, or
-            Telegraf is (journalctl -u telegraf-host-metrics). Otherwise the renewal
-            fails: on identity-server journalctl -u acme-renew, on podman-server
+            the certificate could not be read: the service is down, or Telegraf is
+            (journalctl -u telegraf-host-metrics, on identity-server, for port 9090 on
+            the server itself). Otherwise the renewal fails: on identity-server and
+            nfs-server journalctl -u acme-renew, on podman-server
             journalctl -u cert-install.
         notification_settings:
           receiver: certificate-email
@@ -62,7 +65,7 @@ groups:
                 import "array"
 
                 expected = array.from(rows: [
-{% for source in monitoring_certificate_sources %}
+{% for source in monitoring_certificate_sources + (monitoring_certificate_local_sources | default({})).values() | list %}
                   {source: "{{ source }}", _value: 0}{{ '' if loop.last else ',' }}
 {% endfor %}
                 ])

@@ -22,7 +22,7 @@ with a hint if it is not.
 | `system` | `load1`, `load5`, `load15`, `n_cpus`, `uptime` |
 | `disk` | `total`, `used`, `free`, `used_percent`, `inodes_used_percent`, per `path` |
 | `zfs` | `arcstats_size`, NFS servers only |
-| `x509_cert` | `expiry`, seconds left per `source`, identity-server only |
+| `x509_cert` | `expiry`, seconds left per `source` |
 
 **Memory on the NFS server:** the kernel counts the ZFS cache as used, although it is
 given back on demand. Memory in use is `total - available - arcstats_size`.
@@ -32,7 +32,9 @@ to change it. Do not add NFS mounts: a hanging one would block the agent. The st
 pools are covered by `zfs_dataset_snapshots`.
 
 **Certificates:** identity-server connects to every address in
-`monitoring_certificate_sources` each 15 minutes. The alert **Certificate expiring** mails
+`monitoring_certificate_sources` each 15 minutes. podman-server and nfs-server read the
+one of their own Cockpit (`monitoring_certificate_local_sources`), because its port is
+only open to the admin hosts. The alert **Certificate expiring** mails
 when one has fewer than `monitoring_certificate_days` left, or could not be read for
 `monitoring_certificate_silent_hours`.
 
