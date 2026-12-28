@@ -62,3 +62,28 @@
         enabled: yes
         state: started
         daemon_reload: yes
+
+    # The timer above reports the pods of all users. roles/podman/kube-unit used to
+    # give each user one of its own as well, which failed every 5 minutes: only root
+    # may run the script. Does nothing once they are gone.
+    - name: Read the service users
+      ansible.builtin.getent:
+        database: passwd
+      tags: ['podman-monitor-user-units']
+
+    - name: Remove the timers of the single users
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          cd ~/.config/systemd/user
+          systemctl --user disable --now podman-monitor.timer
+          rm -f podman-monitor.service podman-monitor.timer
+          systemctl --user daemon-reload
+          systemctl --user reset-failed podman-monitor.service 2>/dev/null || true
+        removes: "{{ ansible_facts.getent_passwd[item][4] }}/.config/systemd/user/podman-monitor.timer"
+      become: true
+      become_user: "{{ item }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[item][1] }}"
+      loop: "{{ podman_monitor_users }}"
+      tags: ['podman-monitor-user-units']

@@ -38,20 +38,6 @@
     dest: "~/.config/systemd/user/podman-image-prune.service"
     mode: '0644'
 
-- name: Generate systemd timer unit file for podman-monitor
-  ansible.builtin.template:
-    src: podman-monitor.timer.j2
-    dest: "~/.config/systemd/user/podman-monitor.timer"
-    mode: '0644'
-  when: kube_unit_podman_monitor | bool
-
-- name: Generate systemd service unit file for podman-monitor
-  ansible.builtin.template:
-    src: podman-monitor.service.j2
-    dest: "~/.config/systemd/user/podman-monitor.service"
-    mode: '0644'
-  when: kube_unit_podman_monitor | bool
-
 - name: Daemon reload systemd user units
   ansible.builtin.systemd:
     daemon_reload: yes
@@ -63,14 +49,6 @@
     enabled: yes
     state: started
     scope: user
-
-- name: Enable and start Podman monitor timer
-  ansible.builtin.systemd:
-    name: "podman-monitor.timer"
-    enabled: yes
-    state: started
-    scope: user
-  when: kube_unit_podman_monitor | bool
 
 # The timer and its service ship with podman in /usr/lib/systemd/user. The
 # service moves every container annotated
