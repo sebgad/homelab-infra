@@ -61,6 +61,10 @@ Every service playbook is the same five-stage pipeline, composed from roles:
    Podman secrets from the vault, and starts it as a systemd **user** unit via
    `podman kube play` (`podman/kube-unit`).
 
+Steps 1 to 4 are the same for every service and live in
+[service-user-storage.yml](playbooks/podman_servers/service-user-storage.yml), which the
+service playbooks import.
+
 Then **`nginx-reverse-proxy`** writes the vhost. The certificates are shared:
 identity-server obtains them with **`acme-certificate`** and sends podman-server its own
 ([certificate-drop.yml](playbooks/podman_servers/certificate-drop.yml)), so podman-server

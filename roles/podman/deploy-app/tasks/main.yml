@@ -22,16 +22,8 @@
 # ============================================================================
 # Fetch UID of the podman user (may not be in scope from a prior play)
 # ============================================================================
-- name: Get podman user UID
-  ansible.builtin.getent:
-    database: passwd
-    key: "{{ app_user }}"
-  register: deploy_app_user_getent
-  tags: ['podman-user-uid', 'podman-kube-start']
-
-- name: Set podman user UID fact
-  ansible.builtin.set_fact:
-    podman_user_uid: "{{ deploy_app_user_getent.ansible_facts.getent_passwd[app_user][1] }}"
+- name: Look up the podman user UID
+  ansible.builtin.import_tasks: user-uid.yml
   tags: ['podman-user-uid', 'podman-kube-start']
 
 # ============================================================================

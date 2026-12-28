@@ -92,8 +92,7 @@ nfs_servers
 podman_servers
 ```
 
-`nfs_servers` is required even for stateless services — the playbook's fact-propagation
-play targets that group.
+A stateless service has nothing on `nfs_servers` and can leave it out.
 
 ## 4. Create `group_vars/<service>/env.yml`
 
@@ -246,27 +245,35 @@ Notes:
 
 ## 7. Create the playbook
 
-`playbooks/<service>/<app>.yml`. Plays in order — omit plays 2 to 4 for stateless
-services:
+`playbooks/<service>/<app>.yml`. Plays in order:
 
-1. **Create user and store uuid** (`podman_servers`) — `podman/user` with
-   `podman_user: "{{ <service>_user }}"`. Sets the `podman_user_uid` and
-   `podman_subuid_start` facts.
-2. **Propagate podman user facts to NFS servers** (`nfs_servers`, `gather_facts: no`) —
-   copies those two facts from `hostvars[groups['podman_servers'][0]]`. Required because
-   the storage roles run on a different host than the one that created the user.
-3. **Create ZFS datasets on NFS servers** (`nfs_servers`) — role `storage/zfs-nfs`,
-   `datasets: "{{ <service>_datasets }}"`.
-4. **Create NFS mounts on podman servers** (`podman_servers`) — role `storage/nfs`, same
-   `datasets`.
-5. **Deploy via Podman** (`podman_servers`) — role `podman/deploy-app` with `app_name`,
+1. **User and storage** — import
+   [service-user-storage.yml](../playbooks/podman_servers/service-user-storage.yml), which
+   creates the user (`podman/user`), hands its IDs to the NFS server, creates the datasets
+   there (`storage/zfs-nfs`) and mounts them (`storage/nfs`):
+
+   ```yaml
+   - name: User and storage
+     ansible.builtin.import_playbook: ../podman_servers/service-user-storage.yml
+     vars:
+       service_user: "{{ <service>_user }}"
+       service_user_uid: "{{ <service>_user_uid | default('') }}"
+       service_user_gid: "{{ <service>_user_gid | default('') }}"
+       service_user_subid_start: "{{ <service>_user_subid_start | default('') }}"
+       service_datasets: "{{ <service>_datasets }}"
+   ```
+
+   Put no tags on the import. A service on identity-server also sets
+   `service_hosts: identity_servers`. A stateless service has a play with the role
+   `podman/user` instead, as `playbooks/bentopdf/bentopdf.yml` does.
+2. **Deploy via Podman** (`podman_servers`) — role `podman/deploy-app` with `app_name`,
    `app_user`, `app_k8s_manifest_path`, and optionally `app_datasets` /
    `app_podman_secrets`. Renders the manifest, creates the podman secret, writes the
    `.kube` quadlet unit, reloads the user daemon and restarts the pod. If the playbook
    writes files the pod reads at startup, set `app_start: false` and restart the systemd
    *user* unit after them, tagged `deploy-app` and `podman-kube-start`, as
    `playbooks/vaultwarden/vaultwarden.yml` does.
-6. **Configure nginx** (`podman_servers`) — role `nginx-reverse-proxy` with
+3. **Configure nginx** (`podman_servers`) — role `nginx-reverse-proxy` with
    `nginx_upstream_server: "{{ <service>_upstream_server }}:{{ <service>_upstream_port }}"`,
    `nginx_domain`, and the three SSL paths from the matching `DNS_ZONE` entry.
 
@@ -281,9 +288,9 @@ Tag every task so partial runs work. The established tags:
 | `nginx-reverse-proxy` | vhost generation and nginx reload |
 | `podman-kube-start` | restart of the pod only |
 
-The fact-propagation play must carry the union of tags of every play that needs
-`podman_user_uid` downstream — otherwise a tagged run skips it and the storage roles fail
-their asserts.
+A task under a tag of its own that needs `podman_user_uid` looks it up with the role
+`podman/deploy-app`, `tasks_from: user-uid`, as the `shared-mailboxes` tag in
+`playbooks/dovecot/dovecot.yml` does.
 
 ### nginx extras
 

@@ -68,6 +68,11 @@ playbooks for both take `--limit identity_server` or `--limit podman_server`. A
 change to `PODMAN_SERVER_PUBLIC_NAMES` needs
 `playbooks/identity_servers/certificates.yml` and then `https-entry.yml`.
 
+The user and storage plays of the services are in
+`playbooks/podman_servers/service-user-storage.yml`, so a change there reaches every
+service. The storage tags and `deploy-app` set up the user as well; they do not need
+`podman-user-setup` beside them.
+
 `deploy-app` runs the shared `roles/podman/deploy-app` role, so uncommitted
 changes to that role or to `roles/podman/kube-unit` ship along with any app
 deployed under that tag.

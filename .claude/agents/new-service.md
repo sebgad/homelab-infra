@@ -67,8 +67,8 @@ one, then tell the user which you chose.
   `<service>_datasets`.
 - Dataset dict keys are the pod volume names; `zfs.owner`/`zfs.group` are the
   *container-internal* UID/GID, translated to host UIDs by the storage roles.
-- Tag every task, and make sure the fact-propagation play carries every tag that a
-  downstream play needs — a tagged run that skips it fails the storage role asserts.
+- Tag every task, but not the import of `service-user-storage.yml`: a tag there reaches
+  all its plays, and a deploy would then set the ownership of every file again.
 
 ## Verifying
 

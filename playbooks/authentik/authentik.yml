@@ -1,10 +1,9 @@
 ---
 # Runs on identity-server, away from the other apps:
 # docs/superpowers/specs/2026-12-27-identity-server-vm-design.md
-- name: Create user and store uuid
+- name: Check the secrets of Authentik
   hosts: identity_servers
-  become: yes
-  gather_facts: yes
+  gather_facts: no
 
   tasks:
     # Here, so that already the preparation of a move finds out, and not the pod
@@ -22,48 +21,15 @@
              | difference(app_podman_secrets | default({}) | list) }}
       tags: ['podman-user-setup', 'deploy-app']
 
-    - name: Setup podman user
-      ansible.builtin.import_role:
-        name: podman/user
-      vars:
-        podman_user: "{{ authentik_user }}"
-        podman_user_fixed_uid: "{{ authentik_user_uid | default('') }}"
-        podman_user_fixed_gid: "{{ authentik_user_gid | default('') }}"
-        podman_user_fixed_subid_start: "{{ authentik_user_subid_start | default('') }}"
-      tags: ['podman-user-setup', 'create-zfs-datasets', 'acme-certificate']
-
-- name: Propagate podman user facts to NFS servers
-  hosts: nfs_servers
-  gather_facts: no
-  tasks:
-    - name: Set podman user facts from identity_servers
-      ansible.builtin.set_fact:
-        podman_user_uid: "{{ hostvars[groups['identity_servers'][0]].podman_user_uid }}"
-        podman_subuid_start: "{{ hostvars[groups['identity_servers'][0]].podman_subuid_start }}"
-      tags: ['podman-user-setup', 'create-zfs-datasets']
-
-- name: Create ZFS datasets on NFS servers
-  hosts: nfs_servers
-  become: yes
-  roles:
-    - role: storage/zfs-nfs
+- name: User and storage
+  ansible.builtin.import_playbook: ../podman_servers/service-user-storage.yml
   vars:
-    podman_user_uid: "{{ podman_user_uid }}"
-    podman_subuid_start: "{{ podman_subuid_start }}"
-    datasets: "{{ authentik_datasets }}"
-  tags: ["create-zfs-datasets"]
-
-- name: Create NFS mounts on identity-server
-  hosts: identity_servers
-  become: yes
-  roles:
-    - role: storage/nfs
-  vars:
-    podman_user_uid: "{{ podman_user_uid }}"
-    podman_subuid_start: "{{ podman_subuid_start }}"
-
-    datasets: "{{ authentik_datasets }}"
-  tags: ["create-nfs-mounts"]
+    service_hosts: identity_servers
+    service_user: "{{ authentik_user }}"
+    service_user_uid: "{{ authentik_user_uid | default('') }}"
+    service_user_gid: "{{ authentik_user_gid | default('') }}"
+    service_user_subid_start: "{{ authentik_user_subid_start | default('') }}"
+    service_datasets: "{{ authentik_datasets }}"
 
 - name: Deploy Authentik via Podman
   hosts: identity_servers

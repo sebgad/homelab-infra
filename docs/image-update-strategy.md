@@ -371,12 +371,11 @@ Majors — and minors, for images pinned to a minor line — are a normal change
 
 ```bash
 ansible-playbook -i inventories/production/hosts.ini \
-  playbooks/paperless_ngx/paperless_ngx.yml \
-  --tags podman-user-setup,deploy-app,podman-kube-start --ask-vault-password
+  playbooks/paperless_ngx/paperless-ngx.yml \
+  --tags deploy-app --ask-vault-password
 ```
 
-`podman-user-setup` belongs in any tagged run that reaches `deploy-app`, or the
-user facts are undefined. Note that `deploy-app` runs the shared
+`deploy-app` restarts the pod at its end. It runs the shared
 `roles/podman/deploy-app` role, so uncommitted changes to that role ship with
 whatever app you deploy — check the working tree before scoping a run.
 

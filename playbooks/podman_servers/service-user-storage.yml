@@ -1,0 +1,67 @@
+---
+# The part every service with storage starts with: its podman user, its ZFS
+# datasets on nfs-server and their mounts on the server the service runs on. Not
+# run on its own; the playbook of a service imports it:
+#
+#   - name: User and storage
+#     ansible.builtin.import_playbook: ../podman_servers/service-user-storage.yml
+#     vars:
+#       service_user: "{{ immich_user }}"
+#       service_user_uid: "{{ immich_user_uid | default('') }}"
+#       service_user_gid: "{{ immich_user_gid | default('') }}"
+#       service_user_subid_start: "{{ immich_user_subid_start | default('') }}"
+#       service_datasets: "{{ immich_datasets }}"
+#
+# A service on identity-server also sets service_hosts: identity_servers. Do not
+# put tags on the import: they would reach all four plays, and a deploy would
+# then set the ownership of every file again.
+# Tested by tests/service-user-storage.sh.
+- name: Create user and store uuid
+  hosts: "{{ service_hosts | default('podman_servers') }}"
+  become: yes
+  gather_facts: yes
+
+  tasks:
+    # With every tag that needs the user or its IDs further down.
+    - name: Setup podman user
+      ansible.builtin.import_role:
+        name: podman/user
+      vars:
+        podman_user: "{{ service_user }}"
+        podman_user_fixed_uid: "{{ service_user_uid }}"
+        podman_user_fixed_gid: "{{ service_user_gid }}"
+        podman_user_fixed_subid_start: "{{ service_user_subid_start }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts', 'deploy-app']
+
+- name: Propagate podman user facts to NFS servers
+  hosts: nfs_servers
+  gather_facts: no
+
+  tasks:
+    # The storage role below runs on the NFS server, but needs the IDs the user
+    # got on the other one. The same tags as above, or the facts are missing.
+    - name: Set podman user facts from the server of the service
+      ansible.builtin.set_fact:
+        podman_user_uid: "{{ hostvars[service_server].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[service_server].podman_subuid_start }}"
+      vars:
+        service_server: "{{ groups[service_hosts | default('podman_servers')][0] }}"
+      tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts', 'deploy-app']
+
+- name: Create ZFS datasets on NFS servers
+  hosts: nfs_servers
+  become: yes
+  roles:
+    - role: storage/zfs-nfs
+  vars:
+    datasets: "{{ service_datasets }}"
+  tags: ['create-zfs-datasets']
+
+- name: Create NFS mounts on the server of the service
+  hosts: "{{ service_hosts | default('podman_servers') }}"
+  become: yes
+  roles:
+    - role: storage/nfs
+  vars:
+    datasets: "{{ service_datasets }}"
+  tags: ['create-nfs-mounts']

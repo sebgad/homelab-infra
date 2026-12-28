@@ -1,52 +1,12 @@
 ---
-- name: Create user and store uuid
-  hosts: podman_servers
-  become: yes
-  gather_facts: yes
-
-  tasks:
-    - name: Setup podman user
-      ansible.builtin.import_role:
-        name: podman/user
-      vars:
-        podman_user: "{{ immich_user }}"
-        podman_user_fixed_uid: "{{ immich_user_uid | default('') }}"
-        podman_user_fixed_gid: "{{ immich_user_gid | default('') }}"
-        podman_user_fixed_subid_start: "{{ immich_user_subid_start | default('') }}"
-      tags: ['podman-user-setup']
-
-- name: Propagate podman user facts to NFS servers
-  hosts: nfs_servers
-  gather_facts: no
-  tasks:
-    - name: Set podman user facts from podman_servers
-      ansible.builtin.set_fact:
-        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
-        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
-      tags: ['podman-user-setup', 'create-zfs-datasets']
-
-- name: Create ZFS datasets on NFS servers
-  hosts: nfs_servers
-  become: yes
-  roles:
-    - role: storage/zfs-nfs
+- name: User and storage
+  ansible.builtin.import_playbook: ../podman_servers/service-user-storage.yml
   vars:
-    podman_user_uid: "{{ podman_user_uid }}"
-    podman_subuid_start: "{{ podman_subuid_start }}"
-    datasets: "{{ immich_datasets }}"
-  tags: ["create-zfs-datasets"]
-
-- name: Create NFS mounts on podman servers
-  hosts: podman_servers
-  become: yes
-  roles:
-    - role: storage/nfs
-  vars:
-    podman_user_uid: "{{ podman_user_uid }}"
-    podman_subuid_start: "{{ podman_subuid_start }}"
-
-    datasets: "{{ immich_datasets }}"
-  tags: ["create-nfs-mounts"]
+    service_user: "{{ immich_user }}"
+    service_user_uid: "{{ immich_user_uid | default('') }}"
+    service_user_gid: "{{ immich_user_gid | default('') }}"
+    service_user_subid_start: "{{ immich_user_subid_start | default('') }}"
+    service_datasets: "{{ immich_datasets }}"
 
 - name: Deploy Immich via Podman
   hosts: podman_servers

@@ -1,0 +1,12 @@
+---
+# Sets podman_user_uid from app_user, for tasks that talk to the user's systemd or
+# podman in a run that skips the setup of the user.
+- name: Get podman user UID
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ app_user }}"
+  register: deploy_app_user_getent
+
+- name: Set podman user UID fact
+  ansible.builtin.set_fact:
+    podman_user_uid: "{{ deploy_app_user_getent.ansible_facts.getent_passwd[app_user][1] }}"

@@ -1,81 +1,13 @@
 ---
-- name: Create user and setup NFS mounts for Nextcloud
-  hosts: podman_servers
-  become: yes
-  gather_facts: yes
-
-  tasks:
-    # ============================================================================
-    # Setup podman user with UUID mapping and linger login
-    # ============================================================================
-    - name: Setup podman user for nextcloud
-      ansible.builtin.import_role:
-        name: podman/user
-      vars:
-        podman_user: "{{ NEXTCLOUD_USER }}"
-        podman_user_fixed_uid: "{{ nextcloud_user_uid | default('') }}"
-        podman_user_fixed_gid: "{{ nextcloud_user_gid | default('') }}"
-        podman_user_fixed_subid_start: "{{ nextcloud_user_subid_start | default('') }}"
-      tags: ['podman-user-setup', 'deploy-app']
-
-    # ================================================================
-    # Create k8s manifest directrory and set permissions for podman user
-    # ================================================================
-    - name: Ensure k8s manifest directory exists
-      ansible.builtin.file:
-        path: "{{ NEXTCLOUD_K8S_MANIFEST_PATH | dirname }}"
-        state: directory
-        mode: '0755'
-      become: true
-      become_user: "{{ NEXTCLOUD_USER }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['deploy-app', 'k8s-manifest']
-
-    - name: Create storage directory for NFS mounts
-      ansible.builtin.file:
-        path: "{{ NEXTCLOUD_STORAGE_ROOT_PATH }}"
-        state: directory
-        mode: '0755'
-      become: true
-      become_user: "{{ NEXTCLOUD_USER }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['deploy-app', 'k8s-manifest']
-
-- name: Propagate podman user facts to NFS servers
-  hosts: nfs_servers
-  gather_facts: no
-  tasks:
-    # roles/podman/user sets these two on the podman server. The storage roles
-    # below run on the NFS server and assert them by exactly these names, so
-    # carry them across rather than renaming them in flight.
-    - name: Set podman user facts from podman_servers
-      ansible.builtin.set_fact:
-        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
-        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
-      # Every tag that reaches a play on the NFS server, or this runs only on an
-      # untagged full run and the storage roles assert on facts nobody set.
-      tags: ['podman-user-setup', 'create-zfs-datasets', 'create-nfs-mounts', 'deploy-app']
-
-- name: Create ZFS datasets for Nextcloud
-  hosts: nfs_servers  # Target the NFS server hosts
-  become: yes
-  roles:
-    - role: storage/zfs-nfs
+- name: User and storage
+  ansible.builtin.import_playbook: ../podman_servers/service-user-storage.yml
   vars:
-    datasets: "{{ NEXTCLOUD_DATASETS }}"
+    service_user: "{{ NEXTCLOUD_USER }}"
+    service_user_uid: "{{ nextcloud_user_uid | default('') }}"
+    service_user_gid: "{{ nextcloud_user_gid | default('') }}"
+    service_user_subid_start: "{{ nextcloud_user_subid_start | default('') }}"
+    service_datasets: "{{ NEXTCLOUD_DATASETS }}"
     set_permissions: false
-  tags: ["create-zfs-datasets"]
-
-- name: Create NFS shares for Nextcloud
-  hosts: podman_servers  # Target the NFS server hosts
-  become: yes
-  roles:
-    - role: storage/nfs
-  vars:
-    datasets: "{{ NEXTCLOUD_DATASETS }}"
-  tags: ["create-nfs-mounts"]
 
 - name: Place nginx configuration and deploy Nextcloud via Podman
   hosts: nfs_servers
