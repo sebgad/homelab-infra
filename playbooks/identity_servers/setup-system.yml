@@ -1,0 +1,7 @@
+---
+# Packages and system settings of identity-server. Upgrades packages and reboots
+# if there were any: nobody can log in or get in from the internet meanwhile.
+- name: System
+  ansible.builtin.import_playbook: ../podman_servers/setup-system.yml
+  vars:
+    system_hosts: identity_servers

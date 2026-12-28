@@ -1,7 +1,9 @@
 ---
-# podman-server and identity-server. For one of them, use --limit.
+# podman-server only. identity-server runs the same tasks through its own
+# playbooks/identity_servers/setup-system.yml, so that a run for one server never
+# reboots the other. Tested by tests/system-playbooks.sh.
 - name: Configure Podman Server System
-  hosts: podman_servers:identity_servers
+  hosts: "{{ system_hosts | default('podman_servers') }}"
   become: yes
   gather_facts: yes
 

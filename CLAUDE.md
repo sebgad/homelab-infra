@@ -63,8 +63,9 @@ Most app playbooks under `playbooks/` follow the same shape and expose:
 | `ufw` | Firewall rules: the base set in `podman_servers/reverse-proxy.yml`, plus the ports dovecot, homeassistant, nextcloud and rustdesk publish themselves |
 
 authentik, vaultwarden and netcup run on identity-server, everything else on
-podman-server. A playbook for both servers takes `--limit identity_server` or
-`--limit podman_server`. A change to `PODMAN_SERVER_PUBLIC_NAMES` needs
+podman-server. Each has its own `setup-system.yml`, which may reboot it; other
+playbooks for both take `--limit identity_server` or `--limit podman_server`. A
+change to `PODMAN_SERVER_PUBLIC_NAMES` needs
 `playbooks/identity_servers/certificates.yml` and then `https-entry.yml`.
 
 `deploy-app` runs the shared `roles/podman/deploy-app` role, so uncommitted

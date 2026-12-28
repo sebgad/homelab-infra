@@ -1,11 +1,10 @@
 ---
-# Sets up identity-server up to the point where services can be deployed. Run it
-# with --limit identity_server: the system playbook also covers podman-server.
+# Sets up identity-server up to the point where services can be deployed.
 #
 # Not included, because they need a service user or certificates first:
 # playbooks/podman_servers/egress-filter.yml and the playbooks of the services.
 - name: System
-  ansible.builtin.import_playbook: ../podman_servers/setup-system.yml
+  ansible.builtin.import_playbook: setup-system.yml
 - name: Firewall
   ansible.builtin.import_playbook: firewall.yml
 - name: Entry point for HTTPS

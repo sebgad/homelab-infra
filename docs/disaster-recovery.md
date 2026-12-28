@@ -231,7 +231,7 @@ Run the infrastructure playbooks from the Playbook Runner dashboard, in dependen
 2. `dns_servers` → `setup-bind9.yml`, `setup-dns-zones.yml`
 3. `nfs_servers` → `setup-system.yml`, `setup-network.yml`, `setup-users.yml`, `setup-storage.yml`,
    `setup-services.yml` (opens NFS to the storage networks; without it every mount hangs)
-4. `identity_servers` → `identity-server-sites.yml`, with `--limit identity_server`
+4. `identity_servers` → `identity-server-sites.yml`
 5. `podman_servers` → `setup-system.yml`, `certificate-drop.yml`
 6. `identity_servers` → `certificates.yml`, which sends podman-server its certificates
 7. `podman_servers` → `reverse-proxy.yml`
@@ -341,7 +341,7 @@ DNS credentials on the NFS server, outside the separation this VM exists for.
 2. Remove its old host key on the control node (`ssh-keygen -R`), then run
    `proxmox_servers/setup-network.yml` for its NIC on the storage bridge,
    `proxmox_servers/nfs-server-hook.yml` for the start order, and
-   `identity_servers/identity-server-sites.yml --limit identity_server`.
+   `identity_servers/identity-server-sites.yml`.
 3. Run `podman_servers/certificate-drop.yml`, because the key for sending certificates is
    a new one, then `identity_servers/certificates.yml`. Each of the five certificates takes
    about 15 minutes. podman-server keeps its current ones until the new ones arrive.
