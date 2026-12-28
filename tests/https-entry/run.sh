@@ -62,7 +62,6 @@ render $shared/default-server.conf.j2 "$p/sites-enabled/default-server.conf" "{$
 render $shared/impressum.conf.j2 "$p/sites-enabled/impressum.conf" "{$listen, \"domain\": \"ex.test\"}"
 render playbooks/nextcloud/templates/webserver/nextcloud.conf.j2 "$p/sites-enabled/nextcloud.conf" "{$listen}"
 render $role "$p/sites-enabled/immich.conf" "{$listen, \"site_name\": \"immich\", \"domain\": \"immich.ex.test\", \"lan_only\": false}"
-render $role "$p/sites-enabled/authentik.conf" "{$listen, \"site_name\": \"authentik\", \"domain\": \"authentik.ex.test\", \"lan_only\": false}"
 render $role "$p/sites-enabled/home.conf" "{$listen, \"site_name\": \"home\", \"domain\": \"home.int.ex.test\", \"lan_only\": true}"
 
 # ── identity-server ──────────────────────────────────────────────────────────
@@ -82,6 +81,7 @@ PY
 )
 render $role "$i/sites-enabled/vaultwarden.conf" \
   "{$listen, \"site_name\": \"vaultwarden\", \"domain\": \"vaultwarden.ex.test\", \"lan_only\": false, $admin}"
+render $role "$i/sites-enabled/authentik.conf" "{$listen, \"site_name\": \"authentik\", \"domain\": \"authentik.ex.test\", \"lan_only\": false}"
 
 wait
 [ ! -e "$work/render-failed" ] || exit 1
@@ -170,12 +170,14 @@ at() { echo --resolve "$1:443:$2"; }
 for from in internet lan; do
   [ $from = lan ] && lan_only=200 || lan_only=403
 
-  for name in nextcloud immich authentik; do
+  for name in nextcloud immich; do
     check "$name through identity-server" $from 200 "podman-server host=$name.ex.test CLIENT" \
       $(at $name.ex.test $identity_server) https://$name.ex.test/
   done
-  check "vaultwarden on identity-server" $from 200 "identity-server host=vaultwarden.ex.test CLIENT" \
-    $(at vaultwarden.ex.test $identity_server) https://vaultwarden.ex.test/
+  for name in authentik vaultwarden; do
+    check "$name on identity-server" $from 200 "identity-server host=$name.ex.test CLIENT" \
+      $(at $name.ex.test $identity_server) https://$name.ex.test/
+  done
   check "the apex through identity-server" $from 404 "" $(at ex.test $identity_server) https://ex.test/
 
   # Pages for the LAN only, on otherwise public names.

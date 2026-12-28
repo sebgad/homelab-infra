@@ -19,8 +19,6 @@ IDENTITY_SERVER_LAN_ADDRESS: 10.89.77.4
 HTTPS_PASSTHROUGH_PORT: 8443
 PODMAN_SERVER_PUBLIC_NAMES: [ex.test, nextcloud.ex.test, immich.ex.test]
 IDENTITY_SERVER_PUBLIC_NAMES: [authentik.ex.test, vaultwarden.ex.test]
-# authentik has not moved yet, vaultwarden has.
-IDENTITY_NAMES_NOT_MOVED: [authentik.ex.test]
 
 NEXTCLOUD_DOMAIN: nextcloud.ex.test
 NEXTCLOUD_TALK_SIGNALING_PORT: 9002

@@ -110,6 +110,22 @@
   failed_when: false
   changed_when: false
 
+# acme.sh saves the credentials only when it asks for a certificate, which it
+# skips until one is due. Without this a renewal, up to 90 days later, would
+# still use a key that has been deleted at Netcup by then.
+- name: Save the credentials for the renewals
+  ansible.builtin.lineinfile:
+    path: "{{ acme_home }}/account.conf"
+    regexp: "^{{ item.name }}="
+    line: "{{ item.name }}='{{ item.value | string | replace(\"'\", \"'\\''\") }}'"
+    create: true
+    mode: '0600'
+  loop:
+    - { name: SAVED_NC_Apikey, value: "{{ NETCUP_API_KEY }}" }
+    - { name: SAVED_NC_Apipw, value: "{{ NETCUP_API_PASSWORD }}" }
+    - { name: SAVED_NC_CID, value: "{{ NETCUP_CID }}" }
+  no_log: true
+
 # The credentials go through stdin: with become, environment: ends up on the
 # command line of sudo, which logs it. The next task shows the result.
 - name: Generate ACME.sh certificate using Netcup DNS API for {{ acme_domain }}

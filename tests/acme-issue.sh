@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the task of roles/acme-certificate that issues a certificate against a
-# stand-in for acme.sh, and checks how the timer unit is written. Needs ansible.
+# stand-in for acme.sh, and checks how the timer unit is written and that a new
+# Netcup key reaches the renewals. Needs ansible.
 #
 #   bash tests/acme-issue.sh
 set -uo pipefail
@@ -51,5 +52,43 @@ check "no credentials in the command" bash -c \
 check "Ansible does not log the task" grep -qx True "$work/no_log"
 # Requires= in a timer starts the service at once, next to the running playbook.
 check "enabling the timer does not start a renewal" bash -c "! grep -q '^Requires=' '$work/timer'"
+# acme.sh saves the credentials only when it asks for a certificate, and skips
+# that until one is due. A new key has to reach the renewals before.
+python3 - "$work" <<'P'
+import json, sys, yaml
+tasks = yaml.safe_load(open("roles/acme-certificate/tasks/main.yml"))
+save = [t for t in tasks if "SAVED_NC_" in json.dumps(t)]
+yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": save}], open(f"{sys.argv[1]}/save.yml", "w"))
+open(f"{sys.argv[1]}/save_no_log", "w").write(str(bool(save) and all(t.get("no_log") for t in save)))
+P
+save() {
+  ansible-playbook -i localhost, -c local --diff -e "$defaults" -e "@$work/vars.json" "$work/save.yml" </dev/null 2>&1
+}
+# The way acme.sh reads a setting, see its _read_conf.
+saved() { (eval "$(grep "^SAVED_NC_$1 *=" "$work/account.conf")"; eval "printf '%s' \"\$SAVED_NC_$1\""); }
+cat >"$work/account.conf" <<'A'
+DEFAULT_ACME_SERVER='https://example.org/directory'
+SAVED_NC_Apikey='oldkey'
+SAVED_NC_Apipw='oldpassword'
+SAVED_NC_CID='1'
+USER_PATH='/usr/bin'
+A
+chmod 0600 "$work/account.conf"
+save >"$work/first"
+save >"$work/second"
+check "the new key replaces the saved one" test "$(saved Apikey)" = "key with \$HOME 'quotes' \\ and %s"
+check "the new password too" test "$(saved Apipw)" = "pass|word"
+check "and the customer number" test "$(saved CID)" = 12345
+check "nothing is left of the old key" bash -c "! grep -q old '$work/account.conf'"
+check "the other settings stay" test "$(grep -c -e '^DEFAULT_ACME_SERVER=' -e '^USER_PATH=' "$work/account.conf")" = 2
+check "only the owner can read the file" test "$(stat -c %a "$work/account.conf")" = 600
+check "a second run changes nothing" grep -q 'ok=[1-9].* changed=0 .* failed=0' "$work/second"
+rm "$work/account.conf"
+save >"$work/third"
+check "a missing file is created, for the owner only" test "$(stat -c %a "$work/account.conf" 2>/dev/null)" = 600
+check "Ansible does not log the saving" grep -qx True "$work/save_no_log"
+check "nor shows a password in the diff" bash -c \
+  "grep -q 'changed=[1-9]' '$work/first' && ! grep -qE 'word|quotes' '$work/first' '$work/third'"
+
 echo "$passed of $total passed"
 [ "$passed" = "$total" ]

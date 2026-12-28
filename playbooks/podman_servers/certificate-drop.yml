@@ -168,31 +168,6 @@
       vars:
         cockpit_cert_source: "{{ SHARED_CERT_DIRECTORY }}/podman-server.{{ DNS_ZONE.internal.name }}"
 
-    # Otherwise the acme.sh here would renew them too and overwrite what
-    # identity-server sent, with fewer names. This only makes acme.sh forget
-    # them; the certificates in use stay.
-    - name: Stop renewing these certificates on podman-server itself
-      ansible.builtin.command:
-        argv:
-          - "{{ PODMAN_SERVER_ACME_HOME }}/acme.sh"
-          - --remove
-          - --home
-          - "{{ PODMAN_SERVER_ACME_HOME }}"
-          - --ecc
-          - -d
-          - "{{ item.name }}"
-        removes: "{{ PODMAN_SERVER_ACME_HOME }}/acme.sh"
-      environment:
-        LE_WORKING_DIR: "{{ PODMAN_SERVER_ACME_HOME }}"
-      loop: "{{ SERVER_CERTIFICATES | selectattr('push') }}"
-      loop_control:
-        label: "{{ item.name }}"
-      register: acme_removed
-      changed_when: acme_removed.rc == 0 and acme_removed.stdout is search('has been removed')
-      failed_when:
-        - acme_removed.rc != 0
-        - (acme_removed.stdout ~ acme_removed.stderr) is not search('already been removed|not an issued domain')
-
     - name: Install the installer
       ansible.builtin.copy:
         src: cert-install.sh

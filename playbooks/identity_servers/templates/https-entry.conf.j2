@@ -10,7 +10,7 @@ log_format https_entry '$remote_addr [$time_local] "$ssl_preread_server_name" $h
 access_log /var/log/nginx/https-entry.access.log https_entry;
 
 map $ssl_preread_server_name $https_backend {
-{% for name in PODMAN_SERVER_PUBLIC_NAMES + IDENTITY_NAMES_NOT_MOVED %}
+{% for name in PODMAN_SERVER_PUBLIC_NAMES %}
     {{ name }} {{ PODMAN_SERVER_LAN_ADDRESS }}:{{ HTTPS_PASSTHROUGH_PORT }};
 {% endfor %}
     default 127.0.0.1:8443;

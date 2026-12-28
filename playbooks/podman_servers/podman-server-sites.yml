@@ -2,8 +2,6 @@
 # Main playbook that orchestrates all Podman Reverse Proxy server configuration playbooks
 - name: System
   ansible.builtin.import_playbook: setup-system.yml
-- name: ACME certificates
-  ansible.builtin.import_playbook: acme.yml
 - name: Netcup DNS
   ansible.builtin.import_playbook: netcup-dns.yml
 - name: Reverse proxy
