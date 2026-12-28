@@ -89,12 +89,10 @@ USB SSD out of the box; a plain 3B needs the USB-boot OTP bit set once
 
 ```ini
 [spotify]
-audio_zhu ansible_host=audio-zhu.int.sebastianyue.de ansible_user=audiozhu ansible_ssh_private_key_file=~/.ssh/id_ed25519_rpi ansible_ssh_common_args='-o StrictHostKeyChecking=accept-new'
-
-[spotify:vars]
-ansible_python_interpreter=/usr/bin/python3
-ansible_ssh_pass_auth=no
+audio_zhu ansible_host=audio-zhu.int.sebastianyue.de ansible_user=audiozhu ansible_ssh_private_key_file=~/.ssh/id_ed25519_rpi
 ```
+
+The Python interpreter and the SSH options come from `[all:vars]`.
 
 Name the host something other than `spotify`, or Ansible warns that a group and
 a host share a name.

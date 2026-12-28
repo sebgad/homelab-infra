@@ -41,15 +41,15 @@ STORAGE_NFS_SERVER: "{{ STORAGE_NETWORK.addresses.nfs_server | split('/') | firs
 STORAGE_NFS_CLIENT: "{{ STORAGE_NETWORK.addresses.podman_server | split('/') | first }}"
 ```
 
-Every dataset in a service's group vars uses the two plain addresses:
+`group_vars/podman_servers` passes the two plain addresses on to every dataset of the
+services there, so a dataset names neither:
 
 ```yaml
-<service>_datasets:
-  <volume>:
-    server: "{{ STORAGE_NFS_SERVER }}"
-    nfs:
-      allowed_hosts: ["{{ STORAGE_NFS_CLIENT }}"]
+service_nfs_server: "{{ STORAGE_NFS_SERVER }}"
+service_nfs_client: "{{ STORAGE_NFS_CLIENT }}"
 ```
+
+`group_vars/identity_servers` does the same with the addresses of the second bridge.
 
 The services on identity-server use a second bridge, see
 [The second bridge](#the-second-bridge). The only other NFS clients are the desktop (paperless's consume share) and the Proxmox
@@ -132,7 +132,7 @@ The first NFS mount at boot decides which address that connection uses. Hence:
 - Every `fstab` entry has to name `STORAGE_NFS_SERVER` before the podman server boots.
   An entry left on the LAN name either pulls every mount onto the LAN, where the
   exports refuse them, or is refused itself.
-- Changing addresses means changing every dataset's `server:`, running each service's
+- Changing addresses means changing them in `STORAGE_NETWORK`, running each service's
   `create-zfs-datasets` and `create-nfs-mounts`, and then rebooting the podman server
   once.
 

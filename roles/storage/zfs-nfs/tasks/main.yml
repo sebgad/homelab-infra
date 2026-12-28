@@ -10,9 +10,11 @@
       - datasets is defined
       - podman_user_uid is defined
       - podman_subuid_start is defined
+      # An export without a host is open to everyone.
+      - nfs_allowed_hosts | default([]) | select | list | length > 0
     fail_msg: |
-      The 'datasets', 'podman_user_uid', and 'podman_subuid_start'
-      variables must be defined for the zfs-nfs role.
+      The 'datasets', 'podman_user_uid', 'podman_subuid_start' and
+      'nfs_allowed_hosts' variables must be defined for the zfs-nfs role.
     success_msg: "Datasets variable is defined."
 
 # ============================================================================

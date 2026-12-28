@@ -12,6 +12,9 @@
 #       service_user_subid_start: "{{ immich_user_subid_start | default('') }}"
 #       service_datasets: "{{ immich_datasets }}"
 #
+# A dataset needs no `server` or `nfs.allowed_hosts`: they are service_nfs_server and
+# service_nfs_client from the group vars of the server the service runs on.
+#
 # A service on identity-server also sets service_hosts: identity_servers. Do not
 # put tags on the import: they would reach all four plays, and a deploy would
 # then set the ownership of every file again.
@@ -55,6 +58,7 @@
     - role: storage/zfs-nfs
   vars:
     datasets: "{{ service_datasets }}"
+    nfs_allowed_hosts: ["{{ hostvars[groups[service_hosts | default('podman_servers')][0]].service_nfs_client }}"]
   tags: ['create-zfs-datasets']
 
 - name: Create NFS mounts on the server of the service
@@ -64,4 +68,5 @@
     - role: storage/nfs
   vars:
     datasets: "{{ service_datasets }}"
+    nfs_default_server: "{{ service_nfs_server }}"
   tags: ['create-nfs-mounts']

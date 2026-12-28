@@ -50,10 +50,10 @@ through the nginx reverse proxy.
 
 Internal names are served by BIND from `DNS_ZONE.internal.records` in
 [inventories/production/group_vars/all/env.yml](../inventories/production/group_vars/all/env.yml).
-Add an A record pointing at the podman server (its LAN address, `<podman-server-ip>`):
+Add an A record pointing at the podman server:
 
 ```yaml
-      - { name: "<service>", type: "A", value: "<podman-server-ip>" }
+      - { name: "<service>", type: "A", value: "{{ PODMAN_SERVER_LAN_ADDRESS }}" }
 ```
 
 Apply with [playbooks/dns_servers/setup-dns-zones.yml](../playbooks/dns_servers/setup-dns-zones.yml).
@@ -62,12 +62,11 @@ Apply with [playbooks/dns_servers/setup-dns-zones.yml](../playbooks/dns_servers/
 
 HTTPS from the internet arrives at identity-server, which only passes on names it knows.
 **A public name that is missing from the list below is refused**, and it is not in the
-certificate either. In `group_vars/all/env.yml`:
-
-1. Add `<service>.{{ ROOT_DOMAIN }}` to `PODMAN_SERVER_PUBLIC_NAMES`. The certificate, the
-   forwarding, the public DNS record and the expiry alert all come from this list.
-2. Add a zone for it to `DNS_SPLIT_HORIZON_ZONES`, with podman-server's LAN address, so
-   that LAN clients reach the app directly and not through the router.
+certificate either. In `group_vars/all/env.yml`,
+add `<service>.{{ ROOT_DOMAIN }}` to `PODMAN_SERVER_PUBLIC_NAMES`. The certificate, the
+forwarding, the public DNS record, the expiry alert and the name's LAN address
+(`DNS_SPLIT_HORIZON_ZONES`) all come from this list. With the LAN address, LAN clients
+reach the app directly and not through the router.
 
 Then run, in this order:
 
@@ -118,25 +117,23 @@ A stateless service has nothing on `nfs_servers` and can leave it out.
 
 <service>_datasets:
   <volume-name>:
-    server: "{{ STORAGE_NFS_SERVER }}"
     zfs:
       dataset: "{{ <service>_fast_dataset_root }}/<path>"
       owner: 0
       group: 0
     nfs:
       client_mount_point: "{{ <service>_storage_root }}/<volume-name>"
-      allowed_hosts: ["{{ STORAGE_NFS_CLIENT }}"]
-      options: rw,noatime
-      dump: '0'
-      pass: '0'
 ```
 
 Dataset rules:
 
 - **Pool choice** — `kubernetes-fast/…` (SSD) for databases, indexes and app state;
   `kubernetes/…` for bulk media and archives.
-- **`server` and `allowed_hosts`** are the storage network's two addresses
-  (`STORAGE_NFS_SERVER` and `STORAGE_NFS_CLIENT`, in `group_vars/all`), never
+- **`server`, `nfs.allowed_hosts` and `nfs.options`** are left out: the first two come from
+  `service_nfs_server` and `service_nfs_client` in the group vars of the server the service
+  runs on, the mount options from `roles/storage/nfs`. Set `nfs.allowed_hosts` only when
+  another machine mounts the dataset too, and then list the storage network's address as
+  well (paperless's consume share does). Use addresses for the servers, never
   hostnames: an export that names a host stops matching whenever nfs-server
   cannot resolve it. podman-server keeps a single NFSv4 connection to
   nfs-server, so one dataset mounted by name over the LAN either fails to mount
@@ -336,7 +333,7 @@ curl -I https://<service>.<zone>
 
 - [ ] Free host port chosen
 - [ ] Internal name: DNS A record added and zone applied
-- [ ] Public name: in `PODMAN_SERVER_PUBLIC_NAMES` and `DNS_SPLIT_HORIZON_ZONES`, and the playbooks of step 2 run
+- [ ] Public name: in `PODMAN_SERVER_PUBLIC_NAMES`, and the playbooks of step 2 run
 - [ ] `[<service>:children]` group in the relevant `hosts.ini`
 - [ ] `group_vars/<service>/env.yml` with `<service>_`-prefixed vars
 - [ ] `group_vars/<service>/vault.yml` with `<service>_podman_secrets` (if needed)

@@ -5,9 +5,11 @@
 # These should match the output facts from the podman-user-setup role:
 #   podman_user_uid and podman_subuid_start
 
+# nfs_default_server: the address of the NFS server, for the datasets that set no
+# `server` themselves. No default here; service-user-storage.yml passes it.
 
 # Mount options used when a dataset does not set nfs.options itself.
-nfs_default_mount_options: 'nfsvers=4.1,rw,async,hard,intr'
+nfs_default_mount_options: 'rw,noatime'
 
 # Appended to every entry unless already present. _netdev puts the mount in
 # remote-fs.target so it is ordered after the network instead of being treated

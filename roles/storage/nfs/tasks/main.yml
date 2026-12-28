@@ -63,7 +63,7 @@
 - name: Add NFS mount entries to fstab
   ansible.posix.mount:
     name: "{{ item.value.nfs.client_mount_point }}"
-    src: "{{ item.value.server }}:/{{ item.value.zfs.dataset }}"
+    src: "{{ item.value.server | default(nfs_default_server) }}:/{{ item.value.zfs.dataset }}"
     fstype: nfs
     opts: "{{ nfs_entry_options }}"
     state: present
@@ -116,7 +116,7 @@
 - name: Mount NFS shares
   ansible.posix.mount:
     name: "{{ item.value.nfs.client_mount_point }}"
-    src: "{{ item.value.server }}:/{{ item.value.zfs.dataset }}"
+    src: "{{ item.value.server | default(nfs_default_server) }}:/{{ item.value.zfs.dataset }}"
     fstype: nfs
     opts: "{{ nfs_entry_options }}"
     state: mounted

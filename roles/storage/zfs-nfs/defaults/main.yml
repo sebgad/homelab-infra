@@ -7,8 +7,8 @@
 #   dataset_name:
 #     zfs:
 #       dataset: "pool/dataset"
-#       owner: "root"
-#       group: "root"
+#       owner: 999      # UID and GID inside the container
+#       group: 999
 #       mode:
 #         file: "0644"
 #         directory: "0755"
@@ -26,6 +26,6 @@ set_permissions: true
 
 nfs_share_options: sync,crossmnt,no_subtree_check,all_squash
 
-# Default NFS settings
-nfs_allowed_hosts:
-  - "*"
+# nfs_allowed_hosts: who may mount a dataset that sets no nfs.allowed_hosts itself.
+# No default here, so that a forgotten value fails instead of exporting the data to
+# everyone; service-user-storage.yml passes it.

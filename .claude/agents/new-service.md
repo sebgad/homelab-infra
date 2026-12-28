@@ -34,8 +34,8 @@ Six things, all of which you create:
 4. `playbooks/<service>/templates/k8s/deployment.yml.j2` — the pod manifest
 5. `playbooks/<service>/<app>.yml` — the playbook wiring the shared roles together
 6. The name in `group_vars/all/env.yml`: a DNS A record for an internal domain; an entry in
-   `PODMAN_SERVER_PUBLIC_NAMES` and `DNS_SPLIT_HORIZON_ZONES` for an external one. Without
-   the first of these, identity-server refuses the name from the internet
+   `PODMAN_SERVER_PUBLIC_NAMES` for an external one. Without it, identity-server refuses the
+   name from the internet
 
 ## Ask before you build
 
@@ -67,6 +67,8 @@ one, then tell the user which you chose.
   `<service>_datasets`.
 - Dataset dict keys are the pod volume names; `zfs.owner`/`zfs.group` are the
   *container-internal* UID/GID, translated to host UIDs by the storage roles.
+- Leave `server`, `nfs.allowed_hosts` and `nfs.options` out of a dataset; the defaults fit
+  unless another machine mounts it too.
 - Tag every task, but not the import of `service-user-storage.yml`: a tag there reaches
   all its plays, and a deploy would then set the ownership of every file again.
 
