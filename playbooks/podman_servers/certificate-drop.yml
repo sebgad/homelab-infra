@@ -132,7 +132,7 @@
         label: "{{ item.name }}"
 
     # cert-install runs a certificate's post_install.sh after installing it.
-    # authentik.yml and dovecot.yml add their own blocks to theirs.
+    # dovecot.yml adds its own block to that of its certificate.
     - name: Reload nginx after a new certificate for its sites
       ansible.builtin.lineinfile:
         path: "{{ SHARED_CERT_DIRECTORY }}/{{ item }}/post_install.sh"
@@ -144,6 +144,14 @@
       loop:
         - "{{ PODMAN_SERVER_PUBLIC_NAMES[0] }}"
         - "*.{{ DNS_ZONE.internal.name }}"
+
+    # LDAPS moved to identity-server with authentik. Left in, this would copy the
+    # key into a directory that no longer exists and report every renewal as failed.
+    - name: Stop copying the internal wildcard to authentik
+      ansible.builtin.blockinfile:
+        path: "{{ SHARED_CERT_DIRECTORY }}/*.{{ DNS_ZONE.internal.name }}/post_install.sh"
+        marker: "# {mark} Install Authentik LDAPS certificate"
+        state: absent
 
     - name: Copy a new certificate of podman-server to Cockpit
       ansible.builtin.copy:

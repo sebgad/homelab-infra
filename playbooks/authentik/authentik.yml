@@ -1,10 +1,27 @@
 ---
+# Runs on identity-server, away from the other apps:
+# docs/superpowers/specs/2026-12-27-identity-server-vm-design.md
 - name: Create user and store uuid
-  hosts: podman_servers
+  hosts: identity_servers
   become: yes
   gather_facts: yes
 
   tasks:
+    # Here, so that already the preparation of a move finds out, and not the pod
+    # that then fails to start. app_podman_secrets comes from authentik's vault.
+    # The message only has the names of the keys.
+    - name: Check that every secret of the manifest is defined
+      ansible.builtin.assert:
+        that: authentik_secrets_missing | length == 0
+        fail_msg: "app_podman_secrets in authentik's vault.yml lacks: {{ authentik_secrets_missing | join(', ') }}"
+        quiet: true
+      vars:
+        authentik_secrets_missing: >-
+          {{ lookup('ansible.builtin.file', 'templates/k8s/deployment.yml.j2')
+             | regex_findall('(?m)^ +key: ([a-z_]+)$') | unique
+             | difference(app_podman_secrets | default({}) | list) }}
+      tags: ['podman-user-setup', 'deploy-app']
+
     - name: Setup podman user
       ansible.builtin.import_role:
         name: podman/user
@@ -19,10 +36,10 @@
   hosts: nfs_servers
   gather_facts: no
   tasks:
-    - name: Set podman user facts from podman_servers
+    - name: Set podman user facts from identity_servers
       ansible.builtin.set_fact:
-        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
-        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+        podman_user_uid: "{{ hostvars[groups['identity_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['identity_servers'][0]].podman_subuid_start }}"
       tags: ['podman-user-setup', 'create-zfs-datasets']
 
 - name: Create ZFS datasets on NFS servers
@@ -36,8 +53,8 @@
     datasets: "{{ authentik_datasets }}"
   tags: ["create-zfs-datasets"]
 
-- name: Create NFS mounts on podman servers
-  hosts: podman_servers
+- name: Create NFS mounts on identity-server
+  hosts: identity_servers
   become: yes
   roles:
     - role: storage/nfs
@@ -49,10 +66,19 @@
   tags: ["create-nfs-mounts"]
 
 - name: Deploy Authentik via Podman
-  hosts: podman_servers
+  hosts: identity_servers
   become: yes
   gather_facts: yes
   tasks:
+    # Before the role, which starts the pod at its end.
+    - name: Check that the pod will find its database
+      ansible.builtin.import_role:
+        name: podman/deploy-app
+        tasks_from: check-postgres
+      vars:
+        postgres_mount_point: "{{ authentik_datasets['authentik-database'].nfs.client_mount_point }}"
+      tags: ['deploy-app', 'podman-kube-start']
+
     - name: Deploy Authentik via Podman
       ansible.builtin.import_role:
         name: podman/deploy-app
@@ -65,12 +91,13 @@
       tags: ['deploy-app']
 
 - name: Generate SSL certificate and configure nginx for Authentik
-  hosts: podman_servers
+  hosts: identity_servers
   become: yes
   gather_facts: yes
 
   vars:
-    authentik_ldaps_cert_source: "{{ SHARED_CERT_DIRECTORY }}/*.{{ DNS_ZONE.internal.name }}"
+    # The one nginx uses: LDAP clients connect to the same name.
+    authentik_ldaps_cert_source: "{{ login_ssl_certificate_dir }}"
 
   tasks:
     # ============================================================================
@@ -131,7 +158,7 @@
         nginx_upstream_ssl: true
       tags: ['nginx-reverse-proxy']
 
-    # Copied by the hook that runs when a new internal wildcard is installed,
+    # Copied by the hook that runs when the certificate is renewed,
     # never by an acme.sh --install-cert of our own: acme.sh keeps one install
     # target per certificate, so the two would take turns losing it. That is how
     # LDAPS came to serve a certificate from June until it had expired.
@@ -190,7 +217,7 @@
       tags: ['acme-certificate']
 
 - name: Run and verify Authentik deployment
-  hosts: podman_servers
+  hosts: identity_servers
   become: yes
   gather_facts: yes
 
