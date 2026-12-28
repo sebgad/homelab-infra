@@ -22,6 +22,9 @@
 #                               fast crash loop stops after five tries, while a
 #                               mount guard that times out (kube_mount_guard_timeout
 #                               per try) never fails often enough to reach the cap.
+#   kube_unit_podman_monitor  - Whether the user gets the podman-monitor timer
+#                               (playbooks/podman_servers/setup-podman-monitor.yml).
+#                               false on servers without that script.
 
 kube_nfs_mounts: {}
 kube_restart_sec: 30
@@ -29,3 +32,4 @@ kube_restart_burst: 5
 kube_restart_interval: 15min
 kube_mount_guard_timeout: 660
 kube_network: ""
+kube_unit_podman_monitor: true

@@ -1,0 +1,31 @@
+---
+# Stops the run unless postgres_mount_point is a mounted share with a database in
+# it. Postgres creates a new, empty database in an empty directory, and the app
+# would start with it as if nothing had ever been stored. Run this before the
+# tasks that start the pod. For a new app: -e allow_empty_database=true
+- name: Check that the database share is mounted
+  ansible.builtin.command:
+    argv: [findmnt, -n, -o, SOURCE, --mountpoint, "{{ postgres_mount_point }}"]
+  register: postgres_share
+  changed_when: false
+  failed_when: false
+
+# Since 18 the image keeps it in <major>/docker, before that at the top.
+- name: Look for a database on the share
+  ansible.builtin.command:
+    argv: [find, "{{ postgres_mount_point }}", -maxdepth, '3', -name, PG_VERSION]
+  register: postgres_version_files
+  changed_when: false
+  failed_when: false
+
+- name: Fail without the existing database
+  ansible.builtin.assert:
+    that:
+      - postgres_share.rc == 0
+      - >-
+        postgres_version_files.stdout | length > 0
+        or allow_empty_database | default(false) | bool
+    fail_msg: >-
+      {{ postgres_mount_point }} is {{ 'mounted, but has no PG_VERSION file' if postgres_share.rc == 0
+      else 'not mounted' }}. Starting the pod now would create a new, empty database.
+    quiet: true

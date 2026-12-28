@@ -1,6 +1,8 @@
 ---
+# Runs on identity-server since 2026-12-28, away from the other apps:
+# docs/superpowers/specs/2026-12-27-identity-server-vm-design.md
 - name: Create user and store uuid
-  hosts: podman_servers
+  hosts: identity_servers
   become: yes
   gather_facts: yes
 
@@ -19,10 +21,10 @@
   hosts: nfs_servers
   gather_facts: no
   tasks:
-    - name: Set podman user facts from podman_servers
+    - name: Set podman user facts from identity_servers
       ansible.builtin.set_fact:
-        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
-        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
+        podman_user_uid: "{{ hostvars[groups['identity_servers'][0]].podman_user_uid }}"
+        podman_subuid_start: "{{ hostvars[groups['identity_servers'][0]].podman_subuid_start }}"
       tags: ['podman-user-setup', 'create-zfs-datasets']
 
 - name: Create ZFS datasets on NFS servers
@@ -36,8 +38,8 @@
     datasets: "{{ vaultwarden_datasets }}"
   tags: ["create-zfs-datasets"]
 
-- name: Create NFS mounts on podman servers
-  hosts: podman_servers
+- name: Create NFS mounts on identity-server
+  hosts: identity_servers
   become: yes
   roles:
     - role: storage/nfs
@@ -49,10 +51,19 @@
   tags: ["create-nfs-mounts"]
 
 - name: Deploy Vaultwarden via Podman
-  hosts: podman_servers
+  hosts: identity_servers
   become: yes
   gather_facts: yes
   tasks:
+    # Before the role, which starts the pod at its end.
+    - name: Check that the pod will find its database
+      ansible.builtin.import_role:
+        name: podman/deploy-app
+        tasks_from: check-postgres
+      vars:
+        postgres_mount_point: "{{ vaultwarden_datasets['postgres-data'].nfs.client_mount_point }}"
+      tags: ['deploy-app', 'podman-kube-start']
+
     - name: Deploy Vaultwarden via Podman
       ansible.builtin.import_role:
         name: podman/deploy-app
@@ -94,7 +105,7 @@
       tags: ['deploy-app']
 
 - name: Generate SSL certificate and configure nginx for Vaultwarden
-  hosts: podman_servers
+  hosts: identity_servers
   become: yes
   gather_facts: yes
 
@@ -142,7 +153,7 @@
       tags: ['nginx-reverse-proxy']
 
 - name: Run and verify Vaultwarden deployment
-  hosts: podman_servers
+  hosts: identity_servers
   become: yes
   gather_facts: yes
 
