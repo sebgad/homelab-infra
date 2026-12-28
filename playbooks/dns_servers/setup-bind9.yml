@@ -55,22 +55,3 @@
       community.general.ufw:
         state: enabled
       tags: ['ufw']
-
-    # ============================================================================
-    # Ensure BIND is listening on all interfaces
-    # ============================================================================
-    - name: Ensure BIND listens on all addresses
-      ansible.builtin.lineinfile:
-        path: /etc/bind/named.conf.options
-        regexp: '^\s*//?\s*listen-on'
-        line: '	listen-on { any; };'
-        state: present
-        insertafter: 'options {'
-      notify: Restart bind9
-
-  handlers:
-    - name: Restart bind9
-      ansible.builtin.systemd:
-        name: bind9
-        state: restarted
-        daemon_reload: yes

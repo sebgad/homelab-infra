@@ -86,24 +86,3 @@
         nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
         nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
       tags: ['nginx-reverse-proxy']
-
-- name: Run and verify Homepage deployment
-  hosts: podman_servers
-  become: yes
-  gather_facts: yes
-
-  tasks:
-  # ============================================================================
-  # Start Homepage kube service
-  # ============================================================================
-    - name: Start kube service as podman user
-      ansible.builtin.systemd:
-        name: "{{ homepage_app_name }}"
-        state: restarted
-        enabled: yes
-        scope: user
-      become: true
-      become_user: "{{ homepage_user }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['podman-kube-start']

@@ -78,7 +78,7 @@ Re-running a whole playbook to change one thing is slow. The common tags:
 | `podman-user-setup` | user, UID, subuid |
 | `create-zfs-datasets` | datasets and NFS exports |
 | `create-nfs-mounts` | client-side mounts |
-| `deploy-app` | manifest, secrets, unit |
+| `deploy-app` | manifest, secrets, unit, then a restart of the pod |
 | `podman-kube-start` | restart the pod only |
 | `nginx-reverse-proxy` | vhost only |
 

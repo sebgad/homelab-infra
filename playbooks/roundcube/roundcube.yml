@@ -65,7 +65,7 @@
         app_podman_secrets: "{{ roundcube_podman_secrets }}"
       tags: ['deploy-app']
 
-- name: Run and verify roundcube deployment
+- name: Configure nginx for roundcube
   hosts: podman_servers
   become: yes
   gather_facts: yes
@@ -86,17 +86,3 @@
         client_max_body_size: "50000M"
         client_body_buffer_size: "1024k"
       tags: ['nginx-reverse-proxy']
-  # ============================================================================
-  # Start roundcube kube service
-  # ============================================================================
-    - name: Start kube service as podman user
-      ansible.builtin.systemd:
-        name: "{{ roundcube_app_name }}"
-        state: restarted
-        enabled: yes
-        scope: user
-      become: true
-      become_user: "{{ roundcube_user }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['podman-kube-start']

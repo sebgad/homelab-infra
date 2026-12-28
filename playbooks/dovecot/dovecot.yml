@@ -63,6 +63,7 @@
         app_k8s_manifest_path: "{{ dovecot_k8s_manifest_path }}"
         app_datasets: "{{ dovecot_datasets }}"
         app_podman_secrets: "{{ dovecot_podman_secrets }}"
+        app_start: false # started below
       tags: ['deploy-app']
 
 - name: Run and verify dovecot deployment
@@ -175,7 +176,7 @@
       become_user: "{{ dovecot_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['podman-kube-start']
+      tags: ['deploy-app', 'podman-kube-start']
 
   # ============================================================================
   # Shared mailboxes: each owner's folders get an ACL naming its Authentik

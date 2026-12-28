@@ -246,7 +246,7 @@ Notes:
 
 ## 7. Create the playbook
 
-`playbooks/<service>/<app>.yml`. Plays in order — omit plays 3 and 4 for stateless
+`playbooks/<service>/<app>.yml`. Plays in order — omit plays 2 to 4 for stateless
 services:
 
 1. **Create user and store uuid** (`podman_servers`) — `podman/user` with
@@ -262,12 +262,13 @@ services:
 5. **Deploy via Podman** (`podman_servers`) — role `podman/deploy-app` with `app_name`,
    `app_user`, `app_k8s_manifest_path`, and optionally `app_datasets` /
    `app_podman_secrets`. Renders the manifest, creates the podman secret, writes the
-   `.kube` quadlet unit, reloads the user daemon.
+   `.kube` quadlet unit, reloads the user daemon and restarts the pod. If the playbook
+   writes files the pod reads at startup, set `app_start: false` and restart the systemd
+   *user* unit after them, tagged `deploy-app` and `podman-kube-start`, as
+   `playbooks/vaultwarden/vaultwarden.yml` does.
 6. **Configure nginx** (`podman_servers`) — role `nginx-reverse-proxy` with
    `nginx_upstream_server: "{{ <service>_upstream_server }}:{{ <service>_upstream_port }}"`,
    `nginx_domain`, and the three SSL paths from the matching `DNS_ZONE` entry.
-7. **Run and verify** (`podman_servers`) — restart the systemd *user* unit as the app user
-   with `XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"`.
 
 Tag every task so partial runs work. The established tags:
 
@@ -276,9 +277,9 @@ Tag every task so partial runs work. The established tags:
 | `podman-user-setup` | user creation, subuid mapping, fact propagation |
 | `create-zfs-datasets` | ZFS datasets + NFS exports on the NFS server |
 | `create-nfs-mounts` | fstab entries + mounts on the podman server |
-| `deploy-app` | manifest, secrets, quadlet unit |
+| `deploy-app` | manifest, secrets, quadlet unit, restart of the pod |
 | `nginx-reverse-proxy` | vhost generation and nginx reload |
-| `podman-kube-start` | (re)start of the systemd user unit |
+| `podman-kube-start` | restart of the pod only |
 
 The fact-propagation play must carry the union of tags of every play that needs
 `podman_user_uid` downstream — otherwise a tagged run skips it and the storage roles fail
@@ -312,8 +313,8 @@ The vault password is asked for interactively unless a password file is configur
 `playbookRunner.vaultPasswordFiles` / `playbookRunner.vaultPasswordFilePattern`.
 
 Iterate on a subset with ⚙ (*Playbook Runner: Run Playbook with Options…*), which prompts for
-tags, `--limit`, verbosity, `--check` and `--diff` — e.g. tags
-`deploy-app,podman-kube-start`.
+tags, `--limit`, verbosity, `--check` and `--diff` — e.g. the tag
+`deploy-app`.
 
 Verify on the podman server:
 

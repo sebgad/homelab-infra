@@ -27,12 +27,12 @@
     database: passwd
     key: "{{ app_user }}"
   register: deploy_app_user_getent
-  tags: ['podman-user-uid']
+  tags: ['podman-user-uid', 'podman-kube-start']
 
 - name: Set podman user UID fact
   ansible.builtin.set_fact:
     podman_user_uid: "{{ deploy_app_user_getent.ansible_facts.getent_passwd[app_user][1] }}"
-  tags: ['podman-user-uid']
+  tags: ['podman-user-uid', 'podman-kube-start']
 
 # ============================================================================
 # Ensure systemd user instance is running (required for nologin users)
@@ -162,4 +162,5 @@
   become_user: "{{ app_user }}"
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+  when: app_start | bool
   tags: ['podman-kube-start']

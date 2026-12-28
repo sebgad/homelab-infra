@@ -45,8 +45,3 @@
         group: root
         mode: '0600'
       diff: false # the file carries the private and preshared key
-
-  handlers:
-    - name: Apply netplan configuration
-      ansible.builtin.command: netplan apply
-      changed_when: true

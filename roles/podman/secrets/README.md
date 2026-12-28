@@ -6,10 +6,8 @@ This role creates Kubernetes Secret objects for use with Podman and applies them
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `podman_secret_name` | Name of the secret (required) | "" |
-| `podman_secrets_data` | Dictionary of secret key-value pairs (required) | {} |
-| `podman_secrets_temp_dir` | Temporary directory for secret YAML file | /tmp |
-| `podman_secrets_namespace` | Kubernetes namespace for the secret | default |
+| `podman_secret_name` | Name of the secret (required) | none |
+| `podman_secret_data` | Dictionary of secret key-value pairs (required) | none |
 
 ## Example Usage
 
@@ -18,34 +16,18 @@ This role creates Kubernetes Secret objects for use with Podman and applies them
 ```yaml
 - name: Create application secrets
   import_role:
-    name: podman-secrets
+    name: podman/secrets
   vars:
     podman_secret_name: myapp
-    podman_secrets_data:
+    podman_secret_data:
       database_password: "{{ db_password }}"
       api_key: "{{ api_key }}"
       secret_token: "{{ secret_token }}"
 ```
 
-### With Custom Namespace
-
-```yaml
-- name: Create nextcloud secrets
-  import_role:
-    name: podman-secrets
-  vars:
-    podman_secret_name: nextcloud
-    podman_secrets_namespace: applications
-    podman_secrets_data:
-      cool_password: "{{ nextcloud_env.COOL_PASSWORD | default('changeme') }}"
-      database_root_password: "{{ nextcloud_env.MARIADB_ROOT_PASSWORD | default('changeme') }}"
-      database_user_password: "{{ nextcloud_env.MARIADB_PASSWORD | default('changeme') }}"
-      redis_password: "{{ nextcloud_env.REDIS_PASSWORD | default('changeme') }}"
-```
-
 ## Role Tasks
 
-1. **Validate required variables** - Ensures `podman_secret_name` and `podman_secrets_data` are provided
+1. **Validate required variables** - Ensures `podman_secret_name` and `podman_secret_data` are provided
 2. **Generate secret YAML file** - Creates a temporary Kubernetes Secret manifest from the template
 3. **Apply secret with podman kube play** - Deploys the secret using `podman kube play`
 4. **Display results** - Shows stdout/stderr output from podman command

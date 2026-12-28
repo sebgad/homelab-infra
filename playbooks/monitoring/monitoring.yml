@@ -63,6 +63,7 @@
         app_datasets: "{{ monitoring_datasets }}"
         app_k8s_manifest_path: "{{ monitoring_k8s_manifest_path }}"
         app_podman_secrets: "{{ monitoring_podman_secrets }}"
+        app_start: false # started below
       tags: ['deploy-app']
 
     # ========================================================================
@@ -132,6 +133,19 @@
         - podman-image-builds
       tags: ['copy-config-to-nfs', 'grafana-provisioning']
 
+    # Here and not in the role, so that the pod starts with what is written above.
+    - name: Start kube service as podman user
+      ansible.builtin.systemd:
+        name: "{{ monitoring_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become: true
+      become_user: "{{ monitoring_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['deploy-app', 'podman-kube-start']
+
 - name: Configure nginx for the monitoring stack
   hosts: podman_servers
   become: yes
@@ -188,24 +202,3 @@
         nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
         client_max_body_size: "100M"
       tags: ['nginx-reverse-proxy']
-
-- name: Run and verify monitoring deployment
-  hosts: podman_servers
-  become: yes
-  gather_facts: yes
-
-  tasks:
-  # ============================================================================
-  # Start monitoring kube service
-  # ============================================================================
-    - name: Start kube service as podman user
-      ansible.builtin.systemd:
-        name: "{{ monitoring_app_name }}"
-        state: restarted
-        enabled: yes
-        scope: user
-      become: true
-      become_user: "{{ monitoring_user }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['podman-kube-start']

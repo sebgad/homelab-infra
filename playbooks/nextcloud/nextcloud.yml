@@ -16,8 +16,6 @@
         podman_user_fixed_uid: "{{ nextcloud_user_uid | default('') }}"
         podman_user_fixed_gid: "{{ nextcloud_user_gid | default('') }}"
         podman_user_fixed_subid_start: "{{ nextcloud_user_subid_start | default('') }}"
-        podman_user_password: "{{ NEXTCLOUD_USER_PASSWORD }}"
-
       tags: ['podman-user-setup', 'deploy-app']
 
     # ================================================================
@@ -193,20 +191,6 @@
         - udp
       tags: ['ufw', 'ufw-setup']
 
-  # ============================================================================
-  # Start Nextcloud kube service
-  # ============================================================================
-    - name: Start kube service as podman user
-      ansible.builtin.systemd:
-        name: "{{ NEXTCLOUD_APP_NAME }}"
-        state: started
-        enabled: yes
-        scope: user
-      become: true
-      become_user: "{{ NEXTCLOUD_USER }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['podman-kube-start']
 
     # ============================================================================
     # Keep the database password in one place

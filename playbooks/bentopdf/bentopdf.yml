@@ -15,16 +15,6 @@
         podman_user_fixed_subid_start: "{{ bentopdf_user_subid_start | default('') }}"
       tags: ['podman-user-setup', 'podman-kube-start']
 
-- name: Propagate podman user facts to NFS servers
-  hosts: nfs_servers
-  gather_facts: no
-  tasks:
-    - name: Set podman user facts from podman_servers
-      ansible.builtin.set_fact:
-        podman_user_uid: "{{ hostvars[groups['podman_servers'][0]].podman_user_uid }}"
-        podman_subuid_start: "{{ hostvars[groups['podman_servers'][0]].podman_subuid_start }}"
-      tags: ['podman-user-setup', 'create-zfs-datasets', 'podman-kube-start']
-
 - name: Deploy BentoPDF via Podman
   hosts: podman_servers
   become: yes
@@ -62,24 +52,3 @@
         nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
         nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
       tags: ['nginx-reverse-proxy']
-
-- name: Run and verify BentoPDF deployment
-  hosts: podman_servers
-  become: yes
-  gather_facts: yes
-
-  tasks:
-  # ============================================================================
-  # Start BentoPDF kube service
-  # ============================================================================
-    - name: Start kube service as podman user
-      ansible.builtin.systemd:
-        name: "{{ bentopdf_app_name }}"
-        state: restarted
-        enabled: yes
-        scope: user
-      become: true
-      become_user: "{{ bentopdf_user }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['podman-kube-start']

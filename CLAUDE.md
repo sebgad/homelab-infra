@@ -56,7 +56,7 @@ Most app playbooks under `playbooks/` follow the same shape and expose:
 | `podman-user-setup` | Creates the per-app rootless podman user |
 | `create-zfs-datasets` | ZFS datasets and NFS exports on the NFS server |
 | `create-nfs-mounts` | fstab entries and mounts on the server the app runs on |
-| `deploy-app` | Renders the k8s manifest and the `.kube` quadlet unit |
+| `deploy-app` | Renders the k8s manifest and the `.kube` quadlet unit, then restarts the pod |
 | `podman-kube-unit` | Just the quadlet unit (subset of `deploy-app`) |
 | `nginx-reverse-proxy` | The vhost in front of the app |
 | `podman-kube-start` | Restarts the app's user systemd unit |

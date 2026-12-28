@@ -55,7 +55,7 @@
   become: yes
   gather_facts: yes
   tasks:
-    # Before the role, which starts the pod at its end.
+    # Before anything starts the pod.
     - name: Check that the pod will find its database
       ansible.builtin.import_role:
         name: podman/deploy-app
@@ -74,6 +74,7 @@
         app_datasets: "{{ vaultwarden_datasets }}"
         app_k8s_manifest_path: "{{ vaultwarden_k8s_manifest_path }}"
         app_podman_secrets: "{{ vaultwarden_podman_secrets }}"
+        app_start: false # started below
       tags: ['deploy-app']
 
     # The admin panel saves every setting to config.json, which then beats the
@@ -103,6 +104,19 @@
       register: vaultwarden_config_dropped
       changed_when: vaultwarden_config_dropped.stdout | length > 0
       tags: ['deploy-app']
+
+    # Here and not in the role, so that the pod starts with what is written above.
+    - name: Start kube service as podman user
+      ansible.builtin.systemd:
+        name: "{{ vaultwarden_app_name }}"
+        state: restarted
+        enabled: yes
+        scope: user
+      become: true
+      become_user: "{{ vaultwarden_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
+      tags: ['deploy-app', 'podman-kube-start']
 
 - name: Generate SSL certificate and configure nginx for Vaultwarden
   hosts: identity_servers
@@ -153,24 +167,3 @@
           proxy_set_header X-Forwarded-Proto $scheme;
 
       tags: ['nginx-reverse-proxy']
-
-- name: Run and verify Vaultwarden deployment
-  hosts: identity_servers
-  become: yes
-  gather_facts: yes
-
-  tasks:
-  # ============================================================================
-  # Start Vaultwarden kube service
-  # ============================================================================
-    - name: Start kube service as podman user
-      ansible.builtin.systemd:
-        name: "{{ vaultwarden_app_name }}"
-        state: restarted
-        enabled: yes
-        scope: user
-      become: true
-      become_user: "{{ vaultwarden_user }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['podman-kube-start']

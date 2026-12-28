@@ -130,24 +130,3 @@
           'self' 'unsafe-inline' https://www.gstatic.com https://www.youtube.com blob:; worker-src 'self' blob:;
           connect-src 'self'; object-src 'none'; font-src 'self'
       tags: ['nginx-reverse-proxy']
-
-- name: Run and verify Jellyfin deployment
-  hosts: podman_servers
-  become: yes
-  gather_facts: yes
-
-  tasks:
-  # ============================================================================
-  # Start Jellyfin kube service
-  # ============================================================================
-    - name: Start kube service as podman user
-      ansible.builtin.systemd:
-        name: "{{ jellyfin_app_name }}"
-        state: restarted
-        enabled: yes
-        scope: user
-      become: true
-      become_user: "{{ jellyfin_user }}"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
-      tags: ['podman-kube-start']

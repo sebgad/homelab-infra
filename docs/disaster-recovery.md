@@ -228,7 +228,7 @@ in `group_vars` is expressed as a name under `DNS_ZONE.internal.name`.
 Run the infrastructure playbooks from the Playbook Runner dashboard, in dependency order:
 
 1. `proxmox_servers` → `setup-network.yml`, which creates both storage bridges
-2. `dns_servers` → `setup-bind9.yml`, `setup-dns-zones.yml`
+2. `dns_servers` → `dns-server-sites.yml`
 3. `nfs_servers` → `setup-system.yml`, `setup-network.yml`, `setup-users.yml`, `setup-storage.yml`,
    `setup-services.yml` (opens NFS to the storage networks; without it every mount hangs)
 4. `identity_servers` → `identity-server-sites.yml`
