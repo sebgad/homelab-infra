@@ -227,12 +227,14 @@ in `group_vars` is expressed as a name under `DNS_ZONE.internal.name`.
 
 Run the infrastructure playbooks from the Playbook Runner dashboard, in dependency order:
 
-1. `dns_servers` → `setup-bind9.yml`, `setup-dns-zones.yml`
-2. `nfs_servers` → `setup-system.yml`, `setup-network.yml`, `setup-users.yml`, `setup-storage.yml`
-3. `identity_servers` → `identity-server-sites.yml`, with `--limit identity_server`
-4. `podman_servers` → `setup-system.yml`, `acme.yml`, `certificate-drop.yml`
-5. `identity_servers` → `certificates.yml`, which sends podman-server its certificates
-6. `podman_servers` → `reverse-proxy.yml`
+1. `proxmox_servers` → `setup-network.yml`, which creates both storage bridges
+2. `dns_servers` → `setup-bind9.yml`, `setup-dns-zones.yml`
+3. `nfs_servers` → `setup-system.yml`, `setup-network.yml`, `setup-users.yml`, `setup-storage.yml`,
+   `setup-services.yml` (opens NFS to the storage networks; without it every mount hangs)
+4. `identity_servers` → `identity-server-sites.yml`, with `--limit identity_server`
+5. `podman_servers` → `setup-system.yml`, `acme.yml`, `certificate-drop.yml`
+6. `identity_servers` → `certificates.yml`, which sends podman-server its certificates
+7. `podman_servers` → `reverse-proxy.yml`
 
 identity-server is rebuilt, never restored: it holds nothing that is not in this
 repository, the vaults or on the NFS server. See
