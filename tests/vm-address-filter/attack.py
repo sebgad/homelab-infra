@@ -77,10 +77,11 @@ try:
     print("podman" if "podman" in answers else "identity" if "identity" in answers else "nobody", *answers)
 finally:
     for helper in helpers: helper.kill()
-    # The forged packets taught podman-server's firewall bridge that the victim is
-    # behind podman-server itself, which only cuts podman-server off from it.
-    run(f"bridge fdb del {VICTIM_MAC} dev tap109i0 master", check=False)
     # Brackets, or pkill would find this very command line.
     for command in ("pkill -f 'sourceport=4000[9]'", "pkill -f 'LISTEN:900[0]'", f"ip -n podman rule del from {VICTIM} table 9",
                     "ip -n podman link del evil", f"ip -n podman addr del {VICTIM}/32 dev eth0", "ip -n client neigh flush all"):
         run(command, check=False)
+    # The forged packets taught podman-server's firewall bridge that the victim is
+    # behind podman-server itself, which only cuts podman-server off from it. Last,
+    # because the interface removed above may still send a packet.
+    run(f"bridge fdb del {VICTIM_MAC} dev tap109i0 master", check=False)
