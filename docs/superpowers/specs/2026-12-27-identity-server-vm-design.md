@@ -213,10 +213,9 @@ clear the sssd cache: it keeps desktop logins working until LDAPS answers again.
 
 ## Known limits
 
-- **podman-server can probably still take over the Proxmox host's LAN address** and reach
-  `kubernetes/proxmox`, with VM dumps and snippets in it. This exists today. The design keeps
-  identity-server out of that storage but does not close the hole; Proxmox's per-VM address
-  filter could, as a separate change.
+- The two servers share the LAN bridge. Since 2026-12-28 the Proxmox firewall limits
+  podman-server's VM to its own addresses, so root there cannot take over identity-server's
+  or the Proxmox host's, see [the address filter](../../storage-network.md#the-address-filter).
 - podman-server keeps the `*.int` wildcard, so root there can still impersonate internal names.
 - Authentik and Vaultwarden share a kernel with each other.
 - Public app names become visible in certificate transparency logs, where only the
