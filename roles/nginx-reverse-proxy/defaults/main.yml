@@ -4,6 +4,11 @@ nginx_ssl_enabled: true
 nginx_upstream_ssl: false
 client_body_buffer_size: "128k"
 
+# The certificate follows from the domain: that of dns_zone.internal for a name in
+# the internal zone, otherwise that of dns_zone.external. A vhost with another one sets
+# nginx_ssl_certificate_path, nginx_ssl_certificate_key_path and
+# nginx_ssl_trusted_certificate_path, as authentik and vaultwarden do.
+
 # What HTTPS vhosts listen on, as nginx `listen` values. Set per server in its
 # group vars, not per app: identity-server's nginx sorts connections by hostname
 # first and hands them to its vhosts on the loopback address.

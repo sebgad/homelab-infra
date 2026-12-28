@@ -332,9 +332,6 @@
         app_name: "{{ homeassistant_app_name }}"
         nginx_upstream_server: "{{ homeassistant_upstream_server }}:{{ homeassistant_upstream_server_port }}"
         nginx_domain: "{{ homeassistant_domain }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.external.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.external.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.external.ssl_trusted_certificate }}"
         content_security_policy: >-
           default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss://{{
           homeassistant_domain }}/ https://brands.home-assistant.io/ https://github.com/ https://demo.home-assistant.io/
@@ -353,9 +350,6 @@
         app_name: "homeassistant-influxdb"
         nginx_upstream_server: "{{ homeassistant_upstream_server }}:{{ homeassistant_influxdb_upstream_port }}"
         nginx_domain: "{{ homeassistant_influxdb_url }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.internal.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.internal.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.internal.ssl_trusted_certificate }}"
       tags: ['nginx-reverse-proxy']
 
     - name: Generate nginx site configuration for grafana
@@ -367,9 +361,6 @@
         app_name: "homeassistant-grafana"
         nginx_upstream_server: "{{ homeassistant_upstream_server }}:{{ homeassistant_grafana_upstream_port }}"
         nginx_domain: "{{ homeassistant_grafana_url }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.external.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.external.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.external.ssl_trusted_certificate }}"
         extra_definitions: |
           # Needed to support websocket connections
           # See: https://nginx.org/en/docs/http/websocket.html
@@ -401,9 +392,6 @@
         app_name: "homeassistant-zigbee2mqtt"
         nginx_upstream_server: "{{ homeassistant_upstream_server }}:{{ homeassistant_zigbee2mqtt_upstream_port }}"
         nginx_domain: "{{ homeassistant_zigbee2mqtt_url }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.internal.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.internal.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.internal.ssl_trusted_certificate }}"
         # The frontend sends its token as ?token= on the websocket URL.
         nginx_log_query_strings: false
       tags: ['nginx-reverse-proxy']
@@ -417,9 +405,6 @@
         app_name: "homeassistant-emqx"
         nginx_upstream_server: "{{ homeassistant_upstream_server }}:{{ homeassistant_emqx_upstream_port }}"
         nginx_domain: "{{ homeassistant_emqx_url }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.internal.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.internal.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.internal.ssl_trusted_certificate }}"
       tags: ['nginx-reverse-proxy']
 
     # MQTT for the devices on the LAN. It is plain TCP; the old rule without a

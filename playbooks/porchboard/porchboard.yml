@@ -43,9 +43,6 @@
         app_name: "{{ porchboard_app_name }}"
         nginx_upstream_server: "{{ porchboard_upstream_server }}:{{ porchboard_upstream_port }}"
         nginx_domain: "{{ porchboard_domain }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.internal.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.internal.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.internal.ssl_trusted_certificate }}"
         # Uploads arrive in 8 MiB chunks, so the role's 20M body limit is enough
         # for files of any size.
         referrer_policy: "strict-origin-when-cross-origin"

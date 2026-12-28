@@ -272,7 +272,9 @@ Notes:
    `playbooks/vaultwarden/vaultwarden.yml` does.
 3. **Configure nginx** (`podman_servers`) — role `nginx-reverse-proxy` with
    `nginx_upstream_server: "{{ <service>_upstream_server }}:{{ <service>_upstream_port }}"`,
-   `nginx_domain`, and the three SSL paths from the matching `dns_zone` entry.
+   and `nginx_domain`. The certificate follows from the domain; only a service on
+   identity-server sets the three SSL paths itself, as `playbooks/vaultwarden/vaultwarden.yml`
+   does.
 
 Tag every task so partial runs work. The established tags:
 

@@ -70,9 +70,6 @@
         app_name: "{{ paperless_app_name }}"
         nginx_upstream_server: "{{ paperless_upstream_server }}:{{ paperless_upstream_port }}"
         nginx_domain: "{{ paperless_domain }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.external.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.external.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.external.ssl_trusted_certificate }}"
         client_max_body_size: "10M"
         # Paperless' Django templates carry inline <script> blocks it cannot
         # nonce itself (the browser warning on index, window.DJANGO_MESSAGES,

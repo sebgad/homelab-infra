@@ -124,9 +124,6 @@
         app_name: "{{ monitoring_grafana_app_name }}"
         nginx_upstream_server: "{{ monitoring_upstream_server }}:{{ monitoring_grafana_upstream_port }}"
         nginx_domain: "{{ monitoring_grafana_url }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.external.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.external.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.external.ssl_trusted_certificate }}"
         extra_definitions: |
           # Grafana Live uses websockets for streaming dashboards
           map $http_upgrade $connection_upgrade {
@@ -157,8 +154,5 @@
         app_name: "{{ monitoring_influxdb_app_name }}"
         nginx_upstream_server: "{{ monitoring_upstream_server }}:{{ monitoring_influxdb_upstream_port }}"
         nginx_domain: "{{ monitoring_influxdb_url }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.internal.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.internal.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.internal.ssl_trusted_certificate }}"
         client_max_body_size: "100M"
       tags: ['nginx-reverse-proxy']

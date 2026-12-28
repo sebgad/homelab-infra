@@ -96,9 +96,6 @@
         app_name: "{{ nextcloud_app_name }}"
         nginx_upstream_server: "{{ nextcloud_upstream_server }}:{{ nextcloud_upstream_port }}"
         nginx_domain: "{{ nextcloud_domain }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.external.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.external.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.external.ssl_trusted_certificate }}"
       tags: ['nginx-reverse-proxy']
 
 - name: Run and verify Nextcloud deployment

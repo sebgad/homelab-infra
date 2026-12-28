@@ -76,9 +76,6 @@
         app_name: "{{ jellyfin_app_name }}"
         nginx_upstream_server: "{{ jellyfin_upstream_server }}:{{ jellyfin_upstream_server_port }}"
         nginx_domain: "{{ jellyfin_domain }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.internal.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.internal.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.internal.ssl_trusted_certificate }}"
         x_content_type_options: "nosniff"
         permissions_policy: >-
           accelerometer=(), ambient-light-sensor=(), battery=(), bluetooth=(), camera=(), clipboard-read=(),

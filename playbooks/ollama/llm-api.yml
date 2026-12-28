@@ -15,9 +15,6 @@
         app_name: "llm-api"
         nginx_upstream_server: "{{ ollama_api_upstream_url }}:{{ ollama_api_upstream_port }}"
         nginx_domain: "{{ ollama_api_url }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.internal.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.internal.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.internal.ssl_trusted_certificate }}"
         # A reply arrives only once it is fully generated, and requests queue
         # behind each other: the server works on one at a time.
         extra_params:

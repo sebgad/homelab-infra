@@ -14,7 +14,4 @@
         app_name: "openweb-ui"
         nginx_upstream_server: "{{ ollama_frontend_upstream_url }}:{{ ollama_frontend_upstream_port }}"
         nginx_domain: "{{ ollama_frontend_url }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.internal.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.internal.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.internal.ssl_trusted_certificate }}"
       tags: ['nginx-reverse-proxy']

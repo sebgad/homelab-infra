@@ -40,9 +40,6 @@
         app_name: "{{ roundcube_app_name }}"
         nginx_upstream_server: "{{ roundcube_upstream_server }}:{{ roundcube_upstream_server_port }}"
         nginx_domain: "{{ roundcube_domain }}"
-        nginx_ssl_certificate_path: "{{ dns_zone.internal.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ dns_zone.internal.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ dns_zone.internal.ssl_trusted_certificate }}"
         client_max_body_size: "50000M"
         client_body_buffer_size: "1024k"
       tags: ['nginx-reverse-proxy']
