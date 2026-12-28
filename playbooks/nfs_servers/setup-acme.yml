@@ -20,8 +20,8 @@
           - NETCUP_API_PASSWORD is defined
           - NETCUP_CID is defined
         fail_msg: >-
-          NETCUP_API_KEY, NETCUP_API_PASSWORD and NETCUP_CID must be defined for
-          the nfs_servers group (see group_vars/nfs_servers/vault.yml).
+          NETCUP_API_KEY, NETCUP_API_PASSWORD and NETCUP_CID must be defined in
+          group_vars/netcup/vault.yml.
 
     # ============================================================================
     # Issue certificate for the internal Cockpit domain

@@ -18,7 +18,7 @@
           - NETCUP_CID is defined
         fail_msg: >-
           NETCUP_API_KEY, NETCUP_API_PASSWORD and NETCUP_CID must be defined in
-          group_vars/identity_servers/vault.yml.
+          group_vars/netcup/vault.yml.
 
     - name: Issue and install the certificates
       ansible.builtin.include_role:
