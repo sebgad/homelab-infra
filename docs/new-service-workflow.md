@@ -34,7 +34,6 @@ Before writing anything, know:
 | Domain | internal (`DNS_ZONE.internal`) or external (`DNS_ZONE.external`) |
 | Persistent storage | if none, skip the ZFS/NFS plays entirely |
 | Secrets | anything sensitive goes into `vault.yml`, never `env.yml` |
-| Environment | `production`, `staging`, or both |
 
 ## 1. Pick a free host port
 
@@ -85,8 +84,7 @@ the client's real address along with the connection.
 
 ## 3. Register the inventory group
 
-In `inventories/production/hosts.ini` (and `inventories/staging/hosts.ini` if the service
-is deployed there), append:
+In `inventories/production/hosts.ini`, append:
 
 ```ini
 [<service>:children]
@@ -311,8 +309,7 @@ playbook card, which asks for confirmation because production runs are guarded
 (`playbookRunner.confirmProduction`).
 
 The vault password is asked for interactively unless a password file is configured via
-`playbookRunner.vaultPasswordFiles` / `playbookRunner.vaultPasswordFilePattern`; staging typically
-points at `~/.ansible-vault/staging.pass`.
+`playbookRunner.vaultPasswordFiles` / `playbookRunner.vaultPasswordFilePattern`.
 
 Iterate on a subset with ⚙ (*Playbook Runner: Run Playbook with Options…*), which prompts for
 tags, `--limit`, verbosity, `--check` and `--diff` — e.g. tags

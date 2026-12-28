@@ -44,7 +44,6 @@ Do not guess these. Ask the user in one batch if the request does not answer the
 - container image(s) and the port the app listens on
 - internal (`DNS_ZONE.internal`) or external (`DNS_ZONE.external`) domain
 - persistent storage — which paths, and does the container run as a non-root UID
-- production, staging, or both
 - which values are secrets
 
 Pick the host port yourself: grep the existing `*_upstream_port` values and take a free
@@ -57,8 +56,7 @@ one, then tell the user which you chose.
   **Create vault** button in the Playbook Runner dashboard (command palette: *Playbook Runner: Create Vault*) and
   which keys to put in, then continue with the rest.
 - **Never run a playbook against production on your own initiative.** Write the files,
-  then hand the user the exact command. If they ask you to deploy, staging first unless
-  they say otherwise.
+  then hand the user the exact command.
 - **Do not decrypt vaults** to inspect them, and never print their contents.
 - `<service>` (snake_case, matches the group_vars dir and the variable prefix) and
   `<app>` (kebab-case, the systemd unit / podman pod name) are distinct — a mismatch

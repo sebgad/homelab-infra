@@ -22,7 +22,7 @@ A restore is not one problem. These fail independently and are protected differe
 | Tier | What | Where it lives | Replaceable? |
 | --- | --- | --- | --- |
 | **Code** | `playbooks/`, `roles/`, `docs/`, the VS Code extension | public GitHub | yes — could be rewritten |
-| **Configuration** | `inventories/` — `hosts.ini`, `env.yml`, 32 encrypted `vault.yml` | git-ignored; backup chain + emergency kit | **no** |
+| **Configuration** | `inventories/` — `hosts.ini`, `env.yml`, 23 encrypted `vault.yml` | git-ignored; backup chain + emergency kit | **no** |
 | **Data** | ZFS datasets under `kubernetes` / `kubernetes-fast` | live → `backup/zfs-autobackup` → offsite mirror | no |
 | **Keys** | vault passphrase, ZFS encryption key, `wg0.conf`, control-node SSH keys | **outside every backup** | **no** |
 
@@ -457,10 +457,12 @@ Ranked by how likely each is to hurt.
 
 ## Testing it
 
-There is a whole `staging` environment sitting there, which makes rehearsal cheap:
-restore a production dataset into staging, start the service against it, confirm the data
-is real. That exercises the offsite pull, the encryption key and the mount layout — the
-three things most likely to be wrong — without touching production.
+There is no second environment to rehearse in, so use a throwaway VM from
+[scripts/create-cloudimage-proxmox-vm.sh](../scripts/create-cloudimage-proxmox-vm.sh):
+restore a production dataset from the offsite copy onto it, start the service against it,
+confirm the data is real. That exercises the offsite pull, the encryption key and the mount
+layout — the three things most likely to be wrong. Give the VM an inventory of its own, with
+its own addresses: anything run with `inventories/production` acts on production.
 
 Two cheaper checks worth running first, because they fail more often than the ZFS side:
 

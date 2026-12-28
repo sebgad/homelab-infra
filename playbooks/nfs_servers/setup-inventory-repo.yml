@@ -1,7 +1,7 @@
 ---
 # A backed-up git remote for the Ansible inventory.
 #
-# inventories/ -- hosts.ini, the plaintext env.yml files and the 32 encrypted
+# inventories/ -- hosts.ini, the plaintext env.yml files and the 23 encrypted
 # vault.yml files -- is git-ignored so this repository can be public. That makes
 # the workstation its only home. This playbook gives it a bare git repository on
 # a ZFS dataset the existing backup jobs already carry, so it rides the
