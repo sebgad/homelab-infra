@@ -1,7 +1,7 @@
 # Catch-all vhosts for hostnames that no service claims.
 #
 # Without these, nginx uses the first server block it happens to load as the
-# default for an unmatched Host header -- sites-enabled/* is included in
+# default for an unmatched Host header -- sites-enabled/*.conf is included in
 # alphabetical order, so every typo, every stale DNS record and every scan of
 # the public IP landed on authentik.conf and its login page.
 #

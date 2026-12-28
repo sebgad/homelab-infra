@@ -72,11 +72,25 @@ render $shared/nginx.conf.j2 "$i/nginx.conf" '{"nginx_stream_enabled": true}'
 render $shared/proxy-protocol.conf.j2 "$i/conf.d/proxy-protocol.conf" '{"nginx_proxy_protocol_from": "127.0.0.1"}'
 render $identity/https-entry.conf.j2 "$i/stream.d/https-entry.conf"
 render $identity/default-server.conf.j2 "$i/sites-enabled/default-server.conf" "{$listen}"
+# Who may open /admin comes from the playbook itself.
+admin=$(cd "$repo" && uv run python - <<'PY'
+import json, yaml
+plays = yaml.safe_load(open("playbooks/vaultwarden/vaultwarden.yml"))
+site = next(t["vars"] for p in plays for t in p.get("tasks", []) if "nginx_lan_only_locations" in t.get("vars", {}))
+print(json.dumps({k: v for k, v in site.items() if k.startswith("nginx_lan_")})[1:-1])
+PY
+)
 render $role "$i/sites-enabled/vaultwarden.conf" \
-  "{$listen, \"site_name\": \"vaultwarden\", \"domain\": \"vaultwarden.ex.test\", \"lan_only\": false, \"nginx_lan_only_locations\": [\"/admin\"]}"
+  "{$listen, \"site_name\": \"vaultwarden\", \"domain\": \"vaultwarden.ex.test\", \"lan_only\": false, $admin}"
 
 wait
 [ ! -e "$work/render-failed" ] || exit 1
+
+# What Ansible's "backup: true" leaves behind while a playbook runs, and for good
+# if the run is cut off. nginx must not load it as a second default server.
+for site in "$p" "$i"; do
+  cp "$site/sites-enabled/default-server.conf" "$site/sites-enabled/default-server.conf.62325.2026-12-28@10:00:00~"
+done
 
 # ── Backends: say which server answered and which client nginx saw ───────────
 mkdir -p "$work/certs"
@@ -125,7 +139,7 @@ done
 mkdir "$work/results"
 checks=0
 
-# check <what> <from: lan|internet> <expected status or "tls"> <expected text> <curl arguments...>
+# check <what> <from: lan|internet|podman> <expected status or "tls"> <expected text> <curl arguments...>
 check() {
   checks=$((checks + 1))
   limited check_now "$work/results/$(printf %03d $checks)" "$@"
@@ -133,7 +147,11 @@ check() {
 check_now() {
   local result=$1 what=$2 from=$3 want_code=$4 want_text=$5 address out code
   shift 5
-  [ "$from" = lan ] && address=$lan_client || address=$internet_client
+  case $from in
+    lan) address=$lan_client ;;
+    podman) address=$podman_server ;;
+    *) address=$internet_client ;;
+  esac
   want_text=${want_text//CLIENT/client=$address}
   out=$(podman exec "$net-$from" curl -sk -m 5 -w '\n%{http_code} %{exitcode}' "$@" || true)
   code=$(tail -n1 <<<"$out")
@@ -185,6 +203,12 @@ for from in internet lan; do
   check "a public name on podman-server" $from 200 "podman-server host=nextcloud.ex.test CLIENT" \
     $(at nextcloud.ex.test $podman_server) https://nextcloud.ex.test/
 done
+
+# podman-server is inside LAN_SUBNET, but a break-in there must not reach the
+# admin page. The page itself stays open to it, for the apps' logins.
+check "vaultwarden /admin" podman 403 "" $(at vaultwarden.ex.test $identity_server) https://vaultwarden.ex.test/admin
+check "vaultwarden" podman 200 "identity-server host=vaultwarden.ex.test CLIENT" \
+  $(at vaultwarden.ex.test $identity_server) https://vaultwarden.ex.test/
 
 wait
 # A check that wrote no result counts as failed too.

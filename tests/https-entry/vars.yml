@@ -1,6 +1,7 @@
 # Test values for the variables the nginx templates read. Nothing here is real.
 ROOT_DOMAIN: ex.test
 LAN_SUBNET: 10.89.77.0/28
+ADMIN_HOSTS: [10.89.77.9]
 DNS_ZONE:
   external:
     name: ex.test
