@@ -18,6 +18,17 @@
   gather_facts: yes
 
   vars:
+    # soloist, or librespot as the way back - see docs/spotify-relay.md.
+    spotify_active_player: "{{ spotify_player | default('soloist') }}"
+    spotify_player_units:
+      soloist:
+        - soloist-update.timer
+        - soloist.service
+        - soloist-wireplumber.service
+        - soloist-pipewire.service
+      librespot:
+        - raspotify.service
+
     # AirPlay next to Spotify Connect means two players on one DAC, which opens
     # for one process at a time. With it on, both play to this dmix PCM from
     # /etc/asound.conf instead of to spotify_alsa_device directly.
@@ -30,24 +41,41 @@
          | default(spotify_device_name | default(inventory_hostname)) }}
 
   pre_tasks:
-    # raspotify dropped ARMv6 (Pi 1, Pi Zero v1), and this repo's Pi OS install
-    # script writes the 64-bit image, so anything else here is a surprise worth
-    # stopping for.
-    - name: Check the architecture is one raspotify ships for
+    - name: Check the player and the architecture
       ansible.builtin.assert:
-        that: ansible_facts['architecture'] in ['aarch64', 'armv7l', 'x86_64', 'riscv64']
+        that:
+          - spotify_active_player in spotify_player_units
+          - ansible_facts['architecture'] == 'aarch64'
         fail_msg: >-
-          raspotify has no build for {{ ansible_facts['architecture'] }}. On a Pi this
-          means a 32-bit ARMv6 image on old hardware; reinstall with
-          scripts/rpi-install-lite.sh.
+          spotify_player must be soloist or librespot (it is
+          "{{ spotify_active_player }}"), and the Pi needs the 64-bit image that
+          scripts/rpi-install-lite.sh writes (this one is
+          {{ ansible_facts['architecture'] }}).
       tags: ['always']
 
-    # Before the role, so librespot is never pointed at a PCM that does not
+    # Both players use the same name in the Spotify app, so only one may run.
+    # The other one stays installed.
+    - name: Stop the player that is not in use
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: no
+      loop: >-
+        {{ spotify_player_units | dict2items
+           | rejectattr('key', 'equalto', spotify_active_player)
+           | map(attribute='value') | flatten }}
+      register: spotify_other_player
+      failed_when:
+        - spotify_other_player is failed
+        - "'Could not find the requested service' not in spotify_other_player.msg"
+      tags: ['soloist', 'librespot']
+
+    # Before the roles, so no player is ever pointed at a PCM that does not
     # exist yet. No restart follows a change: alsa-lib re-reads this file
     # whenever a player opens the device, which both do at every play.
     - name: Share the DAC between Spotify Connect and AirPlay
       when: spotify_airplay
-      tags: ['librespot', 'airplay']
+      tags: ['soloist', 'librespot', 'airplay']
       block:
         - name: Check there is a DAC to share
           ansible.builtin.assert:
@@ -91,8 +119,21 @@
         rpi_wifi_power_save: "{{ spotify_wifi_power_save | default(false) }}"
         rpi_wifi_interface: "{{ spotify_wifi_interface | default('wlan0') }}"
 
-    # The tag librespot comes from the role itself.
+    # The tags soloist and librespot come from the roles themselves.
+    - role: audio/soloist
+      when: spotify_active_player == 'soloist'
+      vars:
+        soloist_device_name: "{{ spotify_device_name | default(inventory_hostname) }}"
+        soloist_api_key: "{{ spotify_soloist_api_key | default('') }}"
+        soloist_alsa_device: >-
+          {{ spotify_shared_pcm if spotify_airplay
+             else spotify_alsa_device | default('') }}
+        soloist_initial_volume: "{{ spotify_initial_volume | default(50) }}"
+        soloist_volume_normalization: >-
+          {{ 'normal' if spotify_volume_normalisation | default(true) | bool else 'off' }}
+
     - role: audio/librespot
+      when: spotify_active_player == 'librespot'
       vars:
         librespot_device_name: "{{ spotify_device_name | default(inventory_hostname) }}"
         librespot_alsa_device: >-
@@ -116,8 +157,8 @@
     # Debian's own archive: classic AirPlay, no nqptp, nothing to pin. It needs
     # avahi-daemon to be found, which the role above has already made sure of.
     #
-    # Turning spotify_airplay_enabled back off moves librespot back onto the
-    # DAC, but leaves shairport-sync installed and running - stop it by hand.
+    # Turning spotify_airplay_enabled back off moves the Spotify player back onto
+    # the DAC, but leaves shairport-sync installed and running - stop it by hand.
     - name: Set up the AirPlay receiver
       when: spotify_airplay
       tags: ['airplay']
@@ -147,22 +188,30 @@
             enabled: yes
 
   post_tasks:
-    - name: Check that the service is running
+    - name: Check that the player is running
       ansible.builtin.systemd:
-        name: raspotify
+        name: "{{ 'soloist' if spotify_active_player == 'soloist' else 'raspotify' }}"
       register: spotify_service_state
       changed_when: false
+      tags: ['verify']
+
+    - name: Ask Soloist for its status
+      ansible.builtin.command: runuser -u soloist -- /usr/local/bin/soloist ctl status -D /var/lib/soloist
+      register: spotify_soloist_status
+      changed_when: false
+      failed_when: false
+      when: spotify_active_player == 'soloist'
       tags: ['verify']
 
     - name: Report the endpoint
       ansible.builtin.debug:
         msg: >-
-          raspotify is
+          {{ spotify_active_player }} is
           {{ spotify_service_state.status.ActiveState | default('unknown') }}.
-          It should now appear in Spotify as
-          "{{ spotify_device_name | default(inventory_hostname) }}" - Connect
-          devices are only offered to accounts with Premium, and only on the
-          same LAN segment, since discovery is mDNS.
+          It should appear in the Spotify app as
+          "{{ spotify_device_name | default(inventory_hostname) }}" to phones in
+          the same LAN segment, since discovery is mDNS.
+          {{ spotify_soloist_status.stdout | default('') }}
       tags: ['verify']
 
     - name: Check that the AirPlay receiver is running

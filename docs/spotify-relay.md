@@ -5,14 +5,15 @@ hands the stream over: Spotify's servers talk to the Pi directly, so the phone
 that started the music can walk out of the building without stopping it.
 
 - Playbook: [playbooks/spotify/spotify.yml](../playbooks/spotify/spotify.yml)
-- Role: [roles/audio/librespot](../roles/audio/librespot/README.md)
+- Roles: [raspberry-pi](../roles/audio/raspberry-pi/README.md) for the hardware,
+  [soloist](../roles/audio/soloist/README.md) for the player
 - Install script: [scripts/rpi-install-lite.sh](../scripts/rpi-install-lite.sh)
 - Runs on: a Raspberry Pi 3B, bare metal
 
-Two conditions before any of it is worth setting up: **Spotify Premium is
-required** (librespot cannot authenticate a free account), and the Connect
-protocol is reverse-engineered, so a change at Spotify's end can break playback
-for a week or two until upstream catches up.
+The player is Soloist, Spotify's own headless Connect player. It needs an API key
+from an account with **Spotify Premium**. Until December 2026 it was librespot,
+which Spotify no longer gives the keys to decrypt music: the Pi still shows up and
+accepts playback, but skips every track (`error audio key 0 1` in its log).
 
 ## Why this one is not a container
 
@@ -20,7 +21,8 @@ Everything else here is a rootless Podman pod behind nginx. This is not, on
 purpose. Connect discovery is mDNS on the host network and playback needs
 `/dev/snd`, so a container would need host networking and the sound device
 passed through — which is the whole machine, minus the convenience. There is no
-persistent state to put on ZFS either: the endpoint streams, it stores nothing.
+persistent state worth putting on ZFS either: the Spotify login is replaced by
+pairing again.
 
 So it is one bare-metal playbook against its own inventory group, and the only
 shared role it uses is `unattended-upgrades`.
@@ -41,7 +43,7 @@ the box otherwise idles. Two things do matter:
 **Prefer wired ethernet.** 2.4 GHz-only WLAN carries 320 kbps easily, but it is
 what will cause dropouts in a congested building. On wireless, the playbook also
 turns the radio's power saving off (`spotify_wifi_power_save`) — see
-[the role's note](../roles/audio/librespot/README.md#wi-fi-power-saving) for why
+[the role's note](../roles/audio/raspberry-pi/README.md#wi-fi-power-saving) for why
 that is an audio setting and not a power one.
 
 ## 1. Write the card
@@ -112,7 +114,6 @@ spotify_device_name: Wohnzimmer
 # unset. Empty means "the ALSA default", which is only right with one card.
 spotify_alsa_device: "hw:CARD=USB,DEV=0"
 
-spotify_bitrate: 320
 spotify_initial_volume: 45
 spotify_volume_normalisation: true
 
@@ -125,15 +126,29 @@ spotify_disable_bluetooth: true
 For an **I²S DAC HAT** instead, add `spotify_dtoverlay: hifiberry-dac` and point
 `spotify_alsa_device` at `hw:CARD=sndrpihifiberry,DEV=0`.
 
-The endpoint itself holds no credentials — Spotify authentication happens in the
-phone that selects it — so the only thing in the vault is the MQTT broker
-password, below.
+The vault holds two secrets: the Soloist API key (next section) and the MQTT broker
+password (below). The settings are listed in the
+[soloist](../roles/audio/soloist/README.md) and
+[raspberry-pi](../roles/audio/raspberry-pi/README.md) roles, with `soloist_` or `rpi_` in
+place of `spotify_`.
 
-Every other knob is in
-[roles/audio/librespot/defaults/main.yml](../roles/audio/librespot/defaults/main.yml),
-and anything not covered there goes through `spotify_extra_env`.
+## 3. The API key
 
-## 3. Deploy
+Create it at [developer.spotify.com/dashboard/soloist](https://developer.spotify.com/dashboard/soloist)
+with a Premium account. If the page refuses, log out and in again, or create any app in
+the [dashboard](https://developer.spotify.com/dashboard) first. Then:
+
+```fish
+ansible-vault edit inventories/production/group_vars/spotify/vault.yml
+```
+
+```yaml
+spotify_soloist_api_key: "..."
+```
+
+To replace the key, change it there and deploy with `--tags soloist`.
+
+## 4. Deploy
 
 ```bash
 ansible-playbook -i inventories/production/hosts.ini playbooks/spotify/spotify.yml
@@ -149,20 +164,53 @@ The device string is the one value that cannot be worked out from the control
 node. Leave `spotify_alsa_device` unset for the first run: the playbook prints
 the devices the Pi offers, and you fill it in and run again.
 
-Tags: `boot-config` for `config.txt` and the overlay, `librespot` for the
-package and its configuration, `airplay` for shairport-sync and the shared DAC
+Tags: `boot-config` for `config.txt` and the overlay, `soloist` for the player,
+PipeWire and the shared DAC, `airplay` for shairport-sync and the shared DAC
 (below), `wifi` for the radio's power saving, `base` for unattended-upgrades,
 `verify` for the final status check.
+
+## 5. Pair it
+
+Open Spotify on a phone in the same network and pick the Pi from the device list. That
+logs Soloist in, and it stays logged in across restarts. It holds one login at a time.
+
+To start over, for example with another account:
+
+```bash
+sudo systemctl stop soloist
+sudo runuser -u soloist -- soloist -n audiozhu --pair -D /var/lib/soloist   # now pick it in the app
+sudo systemctl start soloist
+```
+
+## Updates
+
+Every Soloist build stops working 90 days after its build date. `soloist-update.timer`
+looks for a new one 2 minutes after boot and at 05:00, and restarts the player only when no
+music plays. After a long time switched off, the Pi therefore needs a few minutes before it
+shows up in Spotify.
+
+```bash
+systemctl list-timers soloist-update.timer
+journalctl -u soloist-update              # which build was installed, and when it expires
+sudo systemctl start soloist-update       # look now
+```
+
+## Going back to librespot
+
+Set `spotify_player: librespot` in `group_vars/spotify/env.yml` and deploy with
+`--tags soloist,librespot,verify`. This stops Soloist and starts raspotify, which stays
+installed. It only helps if Spotify accepts librespot again.
 
 ## Verifying
 
 On the Pi:
 
 ```bash
-systemctl status raspotify
-journalctl -u raspotify -f          # follow while you select it in the app
+systemctl status soloist soloist-pipewire soloist-wireplumber
+journalctl -u soloist -f            # follow while you select it in the app
+sudo runuser -u soloist -- soloist ctl status -D /var/lib/soloist
 aplay -L                            # the device strings
-speaker-test -D hw:CARD=USB,DEV=0 -c 2               # is the DAC wired up
+speaker-test -D shared_dac -c 2     # is the DAC wired up
 ```
 
 The endpoint should appear in Spotify's device list within seconds of the
@@ -176,42 +224,40 @@ Discovery is mDNS, so the causes are, in order of likelihood:
    cross subnets without a reflector.
 2. **avahi-daemon is not running.** The role installs and enables it; check
    `systemctl status avahi-daemon`.
-3. **The account is not Premium.** Connect targets are not offered to free
-   accounts.
-4. **Upstream broke.** Check `journalctl -u raspotify` for authentication
-   errors and the raspotify issue tracker.
+3. **Soloist is not running.** `journalctl -u soloist` says why: a missing API key, or
+   exit code 10 for an expired build. For the latter see [Updates](#updates).
 
-Playback that stutters on WLAN is the radio, not the Pi — move it to ethernet
-before changing anything else. Crackling on an I²S DAC is usually the mixer:
-`spotify_mixer_type: softvol` (the default) keeps the full range in software,
-which is what a board with no hardware mixer wants.
+Playback that stutters on WLAN is the radio, not the Pi - move it to ethernet
+before changing anything else.
+
+It appears and plays, but there is no sound: look at `journalctl -u soloist-pipewire`.
+While the DAC is switched off, PipeWire is started again every 5 seconds and sound returns
+by itself soon after the DAC is back.
 
 ## Clicks during playback
 
-Start in the journal, not in the config:
+While music plays, watch the `ERR` column of the line `shared_dac`:
 
 ```bash
-journalctl -u raspotify | grep -B4 "underrun occurred"
+sudo runuser -u soloist -- env XDG_RUNTIME_DIR=/run/soloist-audio pw-top
 ```
 
-An underrun is the ALSA buffer having run dry. The PCM stops at its stop
-threshold, `snd_pcm_recover` refills and restarts it, and the DAC gets a
-discontinuity in its sample stream — one audible click per event. The line
-above shows what librespot was doing at the time, which is usually the answer.
+Each count is a buffer that ran dry, and usually one audible click.
 
-| What the journal shows | Where to look |
+| What you see | Where to look |
 |---|---|
-| Underruns landing on `Loading <track>` lines | the network — a fresh fetch and decode at every track change |
-| `Throughput N kbps lower than minimum` nearby | the link, again; check `iw dev wlan0 link` for signal versus `get power_save` for latency |
-| Underruns spread through a track, no pattern | not the network; check the USB path below |
-| No underruns at all, but audible clicks | not ALSA — suspect the USB controller, the DAC's own clock, or interference |
+| Errors at every track change | the network - a fresh fetch at each one |
+| Errors all through a track | the Pi: `vcgencmd get_throttled`, then the USB path below |
+| No errors, but audible clicks | the USB controller, the DAC's own clock, or interference |
+
+For the network, `iw dev wlan0 link` shows the signal and `iw dev wlan0 get power_save` the
+power saving.
 
 A strong signal with collapsed throughput means latency, not bandwidth: that is
 power saving, and `spotify_wifi_power_save: false` (the default) is what turns
 it off.
 
-Clicks with **no** underrun logged are a different fault and the journal will
-not show them. On a Pi the usual cause is the `dwc_otg` USB controller running
+Clicks with **no** error counted are a different fault. On a Pi the usual cause is the `dwc_otg` USB controller running
 out of headroom for isochronous transfers — `snd_usb_audio`'s `lowlatency=Y`
 default queues fewer URBs than that controller reliably survives. Check with:
 
@@ -242,10 +288,10 @@ looking pressable.
 
 ### The password
 
-It is the only secret involved, so it goes in the vault - never `env.yml`:
+It goes in the vault, next to the API key - never `env.yml`:
 
 ```fish
-ansible-vault create inventories/production/group_vars/spotify/vault.yml
+ansible-vault edit inventories/production/group_vars/spotify/vault.yml
 ```
 
 ```yaml
@@ -311,26 +357,23 @@ spotify_airplay_allow_interruption: true  # a new sender takes over
 
 ### One DAC, two players
 
-The DAC opens for one process at a time, so librespot and shairport-sync cannot
-both hold `hw:CARD=USB,DEV=0`. With AirPlay on, the playbook writes
-`/etc/asound.conf` with a dmix PCM, `shared_dac`, over `spotify_alsa_device`,
-and points both players at that instead. `spotify_alsa_device` keeps meaning the
-hardware; only what the players open changes.
+The DAC opens for one process at a time, so Soloist and shairport-sync cannot both hold
+`hw:CARD=USB,DEV=0`. With AirPlay on, the playbook writes `/etc/asound.conf` with a dmix PCM,
+`shared_dac`, over `spotify_alsa_device`. shairport-sync plays into it directly, Soloist
+through its own PipeWire. `spotify_alsa_device` keeps meaning the hardware.
 
-The dmix slave runs at 44.1 kHz/16 bit — what both players send — with the same
-500 ms buffer librespot asks for on its own, so a single source reaches the DAC
-unconverted and the Wi-Fi headroom stays. If Spotify and AirPlay play at once,
-you hear both mixed; stop one.
+The dmix slave runs at 44.1 kHz/16 bit with a 500 ms buffer. That is also the limit for
+Spotify's lossless quality here. If Spotify and AirPlay play at once, you hear both mixed;
+stop one.
 
-The players run as different users (librespot as root inside raspotify's user
-namespace, shairport-sync as `shairport-sync`), which is why the dmix IPC is
-keyed without the uid and mode `0666`.
+The players run as different users, which is why the dmix IPC is keyed without the uid and
+mode `0666`.
 
 ### Deploying
 
 ```fish
 ansible-playbook -i inventories/production/hosts.ini \
-  playbooks/spotify/spotify.yml --tags boot-config,librespot,airplay,verify
+  playbooks/spotify/spotify.yml --tags boot-config,soloist,airplay,verify
 ```
 
 ### On the Linux desktop
@@ -369,7 +412,5 @@ aplay -L | grep -A1 shared_dac      # the shared PCM is defined
 
 ## Multi-room, later
 
-If this ever needs to drive several rooms in sync, the shape changes: Snapcast
-server on this Pi with librespot as a pipe source, Snapcast clients on the other
-endpoints. The role would grow a `librespot_backend: pipe`; nothing else here
-would move.
+If this ever needs to drive several rooms in sync, the shape changes: a Snapcast server on
+this Pi that takes the sound from PipeWire, and Snapcast clients on the other endpoints.

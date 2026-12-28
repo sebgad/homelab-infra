@@ -4,7 +4,7 @@
 # Managed by playbooks/spotify/spotify.yml. Edits here are overwritten on the
 # next run.
 #
-# raspotify and shairport-sync both play to "{{ spotify_shared_pcm }}". The DAC
+# PipeWire (for Soloist) and shairport-sync both play to "{{ spotify_shared_pcm }}". The DAC
 # itself, {{ spotify_dac_hw }}, opens for one process at a time: the
 # second player would fail with "Device or resource busy". dmix opens it once
 # and mixes every client into it instead.
@@ -13,13 +13,12 @@
 # so with one source playing the samples reach the DAC unchanged. The plug in
 # front only converts for a client that asks for something else.
 #
-# The buffer is the 500 ms librespot asks for when it has the DAC to itself.
-# Behind dmix the hardware buffer is the slave's, not the client's, so a
-# shorter one here would undo the Wi-Fi headroom it was sized for.
+# The buffer is 500 ms, to ride out delays on the Wi-Fi. Behind dmix the
+# hardware buffer is the slave's, not the client's, so it has to be set here.
 #
-# The players run as different users (librespot as root in a user namespace,
-# shairport-sync as its own), so the shared memory and semaphores dmix
-# coordinates through are keyed without the uid and readable by everyone.
+# The players run as different users (soloist and shairport-sync), so the shared
+# memory and semaphores dmix coordinates through are keyed without the uid and
+# readable by everyone.
 
 pcm.{{ spotify_shared_pcm }} {
     type plug

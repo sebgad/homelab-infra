@@ -22,7 +22,7 @@
 # would otherwise sit on tty1 waiting for a keyboard that isn't there.
 #
 # Audio is deliberately NOT configured here. config.txt overlays, ALSA and
-# librespot belong to playbooks/spotify/spotify.yml, which is idempotent and
+# the players belong to playbooks/spotify/spotify.yml, which is idempotent and
 # can be re-run; a flashing script runs exactly once.
 #
 # Needs root (it writes to a block device and mounts partitions), so run it
@@ -128,7 +128,7 @@ Other:
                        nothing
   -h, --help           this text
 
-Run it with sudo. Audio, librespot and config.txt are not touched here - that
+Run it with sudo. Audio, the players and config.txt are not touched here - that
 is playbooks/spotify/spotify.yml.
 EOF
 }

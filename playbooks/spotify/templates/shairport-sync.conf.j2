@@ -16,8 +16,8 @@ general =
 	output_backend = "alsa";
 
 	// The DAC has no hardware volume, so there is no mixer_control_name below
-	// and shairport-sync scales the samples itself - the same as librespot's
-	// softvol.
+	// and shairport-sync scales the samples itself - as the
+	// Spotify player does.
 };
 
 sessioncontrol =
@@ -30,8 +30,8 @@ sessioncontrol =
 
 alsa =
 {
-	// The dmix PCM from /etc/asound.conf, not the DAC itself: raspotify plays
-	// through the same one, and the hardware opens for one process at a time.
+	// The dmix PCM from /etc/asound.conf, not the DAC itself: the Spotify
+	// player uses the same one, and the hardware opens for one process at a time.
 	output_device = "{{ spotify_shared_pcm }}";
 
 	// Pinned to what the dmix slave runs at, so nothing is resampled on the
