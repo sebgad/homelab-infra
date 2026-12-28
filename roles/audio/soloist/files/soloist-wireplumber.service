@@ -1,0 +1,25 @@
+# Managed by roles/audio/soloist.
+[Unit]
+Description=WirePlumber for Spotify Soloist
+Wants=soloist-pipewire.service
+After=soloist-pipewire.service
+StartLimitIntervalSec=0
+
+[Service]
+User=soloist
+Environment=XDG_RUNTIME_DIR=/run/soloist-audio
+# It wants to create this directory, though it stores nothing in it.
+Environment=XDG_STATE_HOME=/run/soloist-wireplumber
+RuntimeDirectory=soloist-wireplumber
+ExecStart=/usr/bin/wireplumber -p soloist
+# It exits whenever PipeWire does.
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

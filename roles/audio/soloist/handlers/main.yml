@@ -1,0 +1,16 @@
+---
+# Also restarts WirePlumber and Soloist, see soloist-pipewire.service.
+- name: Restart soloist-pipewire
+  ansible.builtin.systemd:
+    name: soloist-pipewire
+    state: restarted
+    daemon_reload: yes
+
+- name: Restart soloist
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: restarted
+    daemon_reload: yes
+  loop:
+    - soloist-wireplumber
+    - soloist

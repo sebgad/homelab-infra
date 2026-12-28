@@ -1,0 +1,10 @@
+# Managed by roles/audio/soloist.
+[Unit]
+Description=Look for a new Spotify Soloist build after boot and once a day
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*-*-* 05:00
+
+[Install]
+WantedBy=timers.target

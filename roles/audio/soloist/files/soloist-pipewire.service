@@ -1,0 +1,35 @@
+# Managed by roles/audio/soloist.
+[Unit]
+Description=PipeWire for Spotify Soloist
+After=sound.target
+StartLimitIntervalSec=0
+
+[Service]
+User=soloist
+SupplementaryGroups=audio
+Environment=XDG_RUNTIME_DIR=/run/soloist-audio
+RuntimeDirectory=soloist-audio
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+# A socket left over from a crash would look like a running PipeWire.
+ExecStartPre=/bin/rm -f /run/soloist-audio/pipewire-0
+ExecStart=/usr/bin/pipewire
+# Ready once the socket is there, failed once PipeWire has exited. Then WirePlumber and Soloist have to connect
+# again; at boot they are not running yet and nothing happens.
+ExecStartPost=/bin/sh -c 'until [ -S /run/soloist-audio/pipewire-0 ]; do kill -0 $MAINPID || exit 1; sleep 0.1; done'
+ExecStartPost=+/usr/bin/systemctl --no-block try-restart soloist-wireplumber.service soloist.service
+TimeoutStartSec=15
+# PipeWire exits while the DAC is switched off, so it keeps trying.
+Restart=always
+RestartSec=5
+LimitRTPRIO=95
+LimitNICE=-11
+LimitMEMLOCK=64M
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

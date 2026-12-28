@@ -1,0 +1,32 @@
+# {{ ansible_managed }}
+# Managed by roles/audio/soloist.
+[Unit]
+Description=Spotify Connect (Soloist)
+Documentation=https://developer.spotify.com/documentation/soloist
+Wants=network-online.target soloist-wireplumber.service
+After=network-online.target soloist-wireplumber.service avahi-daemon.service
+StartLimitIntervalSec=0
+
+[Service]
+User=soloist
+Environment=XDG_RUNTIME_DIR=/run/soloist-audio
+# Holds the API key and the Spotify login.
+StateDirectory=soloist
+StateDirectoryMode=0700
+RuntimeDirectory=soloist
+RuntimeDirectoryMode=0700
+# --ws lets "soloist ctl" ask whether music plays, on this machine only.
+ExecStart=/usr/local/bin/soloist -n "{{ soloist_device_name | replace('%', '%%') }}" -i {{ soloist_initial_volume }} --volume-normalization {{ soloist_volume_normalization }} -C /run/soloist -z {{ soloist_cache_mb }} --ws 127.0.0.1:0
+Restart=on-failure
+RestartSec=5
+# 10: the build has expired. soloist-update.service installs a new one and
+# starts this again.
+RestartPreventExitStatus=10
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

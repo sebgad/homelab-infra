@@ -1,0 +1,213 @@
+---
+- name: Check the required settings
+  ansible.builtin.assert:
+    that:
+      - soloist_alsa_device | length > 0
+      - soloist_api_key is match('^[!-~]+$')
+    fail_msg: >-
+      Soloist needs soloist_alsa_device and soloist_api_key. The playbook takes the
+      key from spotify_soloist_api_key in
+      inventories/<env>/group_vars/spotify/vault.yml - see docs/spotify-relay.md.
+    quiet: yes
+  no_log: true
+  tags: ['soloist']
+
+# ============================================================================
+# PipeWire
+# ============================================================================
+# The packages would start PipeWire for every user who logs in, over SSH too,
+# and that one would reach for the DAC. Masked before they are installed.
+- name: Keep PipeWire from starting for logged-in users
+  ansible.builtin.file:
+    src: /dev/null
+    dest: "/etc/systemd/user/{{ item }}"
+    state: link
+    force: yes
+    owner: root
+    group: root
+  loop:
+    - pipewire.socket
+    - pipewire.service
+    - wireplumber.service
+  tags: ['soloist']
+
+- name: Install PipeWire and what Soloist needs
+  ansible.builtin.apt:
+    name:
+      - pipewire
+      - pipewire-bin
+      - wireplumber
+      - libatomic1
+      - alsa-utils
+      - curl
+    state: present
+    install_recommends: no
+    update_cache: yes
+    cache_valid_time: 3600
+  tags: ['soloist']
+
+- name: Create the soloist user
+  ansible.builtin.user:
+    name: soloist
+    system: yes
+    groups: audio
+    append: yes
+    home: /var/lib/soloist
+    create_home: no
+    shell: /usr/sbin/nologin
+  tags: ['soloist']
+
+- name: Create the directory for the API key and the login
+  ansible.builtin.file:
+    path: /var/lib/soloist
+    state: directory
+    owner: soloist
+    group: soloist
+    mode: '0700'
+  tags: ['soloist']
+
+- name: Create the configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /etc/pipewire/pipewire.conf.d
+    - /etc/wireplumber/wireplumber.conf.d
+  tags: ['soloist']
+
+- name: Configure the output in PipeWire
+  ansible.builtin.template:
+    src: shared-dac.conf.j2
+    dest: /etc/pipewire/pipewire.conf.d/10-shared-dac.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart soloist-pipewire
+  tags: ['soloist']
+
+- name: Configure WirePlumber
+  ansible.builtin.copy:
+    src: wireplumber.conf
+    dest: /etc/wireplumber/wireplumber.conf.d/10-soloist.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart soloist-pipewire
+  tags: ['soloist']
+
+# ============================================================================
+# Units
+# ============================================================================
+- name: Install the PipeWire unit
+  ansible.builtin.copy:
+    src: soloist-pipewire.service
+    dest: /etc/systemd/system/soloist-pipewire.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart soloist-pipewire
+  tags: ['soloist']
+
+- name: Install the WirePlumber unit
+  ansible.builtin.copy:
+    src: soloist-wireplumber.service
+    dest: /etc/systemd/system/soloist-wireplumber.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart soloist
+  tags: ['soloist']
+
+- name: Install the Soloist unit
+  ansible.builtin.template:
+    src: soloist.service.j2
+    dest: /etc/systemd/system/soloist.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart soloist
+  tags: ['soloist']
+
+- name: Install the update units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - soloist-update.service
+    - soloist-update.timer
+  tags: ['soloist']
+
+- name: Install the update script
+  ansible.builtin.copy:
+    src: soloist-update.sh
+    dest: /usr/local/sbin/soloist-update.sh
+    owner: root
+    group: root
+    mode: '0755'
+  tags: ['soloist']
+
+# ============================================================================
+# Soloist
+# ============================================================================
+- name: Download Soloist
+  ansible.builtin.command: /usr/local/sbin/soloist-update.sh
+  args:
+    creates: /usr/local/bin/soloist
+  tags: ['soloist']
+
+# Soloist cannot tell which key it has, so a hash of the last one is kept.
+- name: Read the hash of the stored API key
+  ansible.builtin.slurp:
+    src: /var/lib/soloist/.api-key.sha256
+  register: soloist_stored_key
+  failed_when: false
+  no_log: true
+  tags: ['soloist']
+
+- name: Store the API key
+  when: >-
+    (soloist_stored_key.content | default('') | b64decode | trim)
+    != (soloist_api_key | hash('sha256'))
+  tags: ['soloist']
+  block:
+    - name: Stop Soloist to change its key
+      ansible.builtin.systemd:
+        name: soloist
+        state: stopped
+        daemon_reload: yes
+
+    # Over stdin: arguments are visible to every user of the machine.
+    - name: Give Soloist the API key
+      ansible.builtin.command:
+        cmd: runuser -u soloist -- /usr/local/bin/soloist setup-api-key -D /var/lib/soloist
+        stdin: "{{ soloist_api_key }}"
+      changed_when: true
+      no_log: true
+
+    - name: Remember the hash of the key
+      ansible.builtin.copy:
+        content: "{{ soloist_api_key | hash('sha256') }}\n"
+        dest: /var/lib/soloist/.api-key.sha256
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+
+- name: Enable and start Soloist
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: started
+    enabled: yes
+    daemon_reload: yes
+  loop:
+    - soloist-pipewire.service
+    - soloist-wireplumber.service
+    - soloist.service
+    - soloist-update.timer
+  tags: ['soloist']

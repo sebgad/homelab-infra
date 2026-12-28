@@ -1,0 +1,22 @@
+---
+# Spotify Connect endpoint: Soloist, Spotify's own headless player.
+
+# What the endpoint is called in the Spotify app.
+soloist_device_name: "{{ inventory_hostname }}"
+
+# From https://developer.spotify.com/dashboard/soloist; needs Spotify Premium.
+# Required, and belongs in a vault.
+soloist_api_key: ""
+
+# Where PipeWire plays to: hw:CARD=...,DEV=..., or a PCM from /etc/asound.conf.
+# Required.
+soloist_alsa_device: ""
+
+# Percent.
+soloist_initial_volume: 50
+
+# off, quiet, normal, loud, or auto (keeps what was set last).
+soloist_volume_normalization: normal
+
+# The playback cache is kept in RAM, to spare the SD card. At least 100.
+soloist_cache_mb: 100

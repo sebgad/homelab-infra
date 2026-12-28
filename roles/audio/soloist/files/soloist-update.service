@@ -1,0 +1,10 @@
+# Managed by roles/audio/soloist. Started by soloist-update.timer.
+[Unit]
+Description=Install the current Spotify Soloist build
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+StateDirectory=soloist-update
+ExecStart=/usr/local/sbin/soloist-update.sh
