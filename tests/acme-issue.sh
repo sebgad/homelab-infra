@@ -36,7 +36,7 @@ P
 defaults=$(python3 -c 'import json,yaml; print(json.dumps(yaml.safe_load(open("roles/acme-certificate/defaults/main.yml"))))')
 cat >"$work/vars.json" <<J
 {"acme_home": "$work", "acme_domain": "*.int.example.org", "acme_alt_names": ["a.example.org", "b.example.org"],
- "NETCUP_API_KEY": "key with \$HOME 'quotes' \\\\ and %s", "NETCUP_API_PASSWORD": "pass|word", "NETCUP_CID": 12345}
+ "netcup_api_key": "key with \$HOME 'quotes' \\\\ and %s", "netcup_api_password": "pass|word", "netcup_cid": 12345}
 J
 ANSIBLE_LOCALHOST_WARNING=False ansible localhost -c local -e "$defaults" -e "@$work/vars.json" \
   -m ansible.builtin.shell -a "$(cat "$work/args.json")" >"$work/output" 2>&1 </dev/null

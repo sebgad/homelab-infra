@@ -34,7 +34,7 @@ Six things, all of which you create:
 4. `playbooks/<service>/templates/k8s/deployment.yml.j2` — the pod manifest
 5. `playbooks/<service>/<app>.yml` — the playbook wiring the shared roles together
 6. The name in `group_vars/all/env.yml`: a DNS A record for an internal domain; an entry in
-   `PODMAN_SERVER_PUBLIC_NAMES` for an external one. Without it, identity-server refuses the
+   `podman_server_public_names` for an external one. Without it, identity-server refuses the
    name from the internet
 
 ## Ask before you build
@@ -42,7 +42,7 @@ Six things, all of which you create:
 Do not guess these. Ask the user in one batch if the request does not answer them:
 
 - container image(s) and the port the app listens on
-- internal (`DNS_ZONE.internal`) or external (`DNS_ZONE.external`) domain
+- internal (`dns_zone.internal`) or external (`dns_zone.external`) domain
 - persistent storage — which paths, and does the container run as a non-root UID
 - which values are secrets
 

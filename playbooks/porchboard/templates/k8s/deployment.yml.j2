@@ -9,15 +9,15 @@ metadata:
 spec:
   restartPolicy: always
   # These names resolve to the podman server's LAN address (Immich through
-  # DNS_SPLIT_HORIZON_ZONES), which from inside this pasta pod is the pod
+  # dns_split_horizon_zones), which from inside this pasta pod is the pod
   # itself. Send the pod's calls through the host gateway to the host nginx
   # instead; TLS verifies, nginx serves the same certificates there.
   # The LLM name is for the AI provider users set up inside Porchboard, the Immich
   # name for IMMICH_URL.
   hostAliases:
-    - ip: {{ PODMAN_HOST_GATEWAY_IP }}
+    - ip: {{ podman_host_gateway_ip }}
       hostnames:
-        - {{ OLLAMA_API_URL }}
+        - {{ ollama_api_url }}
         - {{ immich_domain }}
   containers:
     - name: backend
@@ -65,7 +65,7 @@ spec:
         # Callback URL for the authentik provider:
         # https://{{ porchboard_domain }}/api/v1/auth/oidc/callback
         - name: OIDC_ISSUER
-          value: "https://authentik.{{ DNS_ZONE.external.name }}/application/o/porchboard/"
+          value: "https://authentik.{{ dns_zone.external.name }}/application/o/porchboard/"
         - name: OIDC_LABEL
           value: authentik
         - name: OIDC_CLIENT_ID

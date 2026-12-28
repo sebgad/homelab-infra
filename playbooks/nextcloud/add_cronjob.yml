@@ -8,6 +8,6 @@
     - name: Add cronjob for Nextcloud background jobs
       ansible.builtin.cron:
         name: "Nextcloud background jobs"
-        user: "{{ NEXTCLOUD_USER }}"
+        user: "{{ nextcloud_user }}"
         minute: "*/5"
-        job: "podman exec -u www-data {{ NEXTCLOUD_APP_NAME }}-backend php -f cron.php"
+        job: "podman exec -u www-data {{ nextcloud_app_name }}-backend php -f cron.php"

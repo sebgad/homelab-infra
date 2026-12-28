@@ -17,7 +17,7 @@ import_environment {
 oauth2 {
   # Variables in the userinfo part are URL-escaped by dovecot.
   introspection_mode = post
-  introspection_url = https://%{env:DOVECOT_OAUTH2_CLIENT_ID}:%{env:DOVECOT_OAUTH2_CLIENT_SECRET}@authentik.{{ DNS_ZONE.external.name }}/application/o/introspect/
+  introspection_url = https://%{env:DOVECOT_OAUTH2_CLIENT_ID}:%{env:DOVECOT_OAUTH2_CLIENT_SECRET}@authentik.{{ dns_zone.external.name }}/application/o/introspect/
   # The login name has to equal this claim, so a user can only log in to the
   # mailbox Authentik names for them. Mailboxes shared with them show up
   # under "shared" instead, see 30-shared-mailboxes.conf.

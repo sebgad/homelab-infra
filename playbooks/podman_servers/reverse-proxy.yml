@@ -31,13 +31,13 @@
         from_ip: "{{ item.0 }}"
         to_port: "{{ item.1 }}"
         proto: tcp
-      loop: "{{ ADMIN_HOSTS | product(['22', '9090']) | list }}"
+      loop: "{{ admin_hosts | product(['22', '9090']) | list }}"
       tags: ['ufw']
 
     - name: Allow HTTP from the LAN, which redirects to HTTPS
       community.general.ufw:
         rule: allow
-        from_ip: "{{ LAN_SUBNET }}"
+        from_ip: "{{ lan_subnet }}"
         to_port: "80"
         proto: tcp
       tags: ['ufw']
@@ -46,7 +46,7 @@
     - name: Allow HTTPS from the LAN
       community.general.ufw:
         rule: allow
-        from_ip: "{{ LAN_SUBNET }}"
+        from_ip: "{{ lan_subnet }}"
         to_port: "443"
         proto: tcp
       tags: ['ufw']
@@ -56,8 +56,8 @@
     - name: Allow the HTTPS connections identity-server passes on
       community.general.ufw:
         rule: allow
-        from_ip: "{{ IDENTITY_SERVER_LAN_ADDRESS }}"
-        to_port: "{{ HTTPS_PASSTHROUGH_PORT }}"
+        from_ip: "{{ identity_server_lan_address }}"
+        to_port: "{{ https_passthrough_port }}"
         proto: tcp
       when: nginx_proxy_protocol_from is defined
       tags: ['ufw']
@@ -75,7 +75,7 @@
     - name: Remove UFW rules this host no longer wants
       community.general.ufw:
         rule: allow
-        from_ip: "{{ LAN_SUBNET }}"
+        from_ip: "{{ lan_subnet }}"
         to_port: "{{ item.port }}"
         proto: "{{ item.proto }}"
         delete: true
@@ -112,7 +112,7 @@
         to_port: "636"
         proto: tcp
         delete: true
-      loop: "{{ ADMIN_HOSTS }}"
+      loop: "{{ admin_hosts }}"
       tags: ['ufw']
 
     - name: Enable UFW
@@ -177,7 +177,7 @@
 
     - name: Make log directory for nginx
       ansible.builtin.file:
-        path: /var/log/nginx/{{ DNS_ZONE.external.name }}
+        path: /var/log/nginx/{{ dns_zone.external.name }}
         state: directory
         owner: root
         group: root
@@ -209,11 +209,11 @@
         mode: '0644'
       vars:
         site_name: "impressum"
-        domain: "{{ DNS_ZONE.external.name }}"
+        domain: "{{ dns_zone.external.name }}"
         ssl_enabled: "{{ nginx_ssl_enabled }}"
-        ssl_certificate_path: "{{ DNS_ZONE.external.ssl_certificate }}"
-        ssl_certificate_key_path: "{{ DNS_ZONE.external.ssl_certificate_key }}"
-        ssl_trusted_certificate_path: "{{ DNS_ZONE.external.ssl_trusted_certificate }}"
+        ssl_certificate_path: "{{ dns_zone.external.ssl_certificate }}"
+        ssl_certificate_key_path: "{{ dns_zone.external.ssl_certificate_key }}"
+        ssl_trusted_certificate_path: "{{ dns_zone.external.ssl_trusted_certificate }}"
       notify:
         - Validate and restart nginx
         - Restart nginx after validation

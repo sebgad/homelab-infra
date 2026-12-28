@@ -3,7 +3,7 @@
 # names and passes podman-server's public ones on, still encrypted. The vhosts of
 # the services come from their own playbooks. Tested by tests/https-entry/run.sh.
 #
-# Run this after changing PODMAN_SERVER_PUBLIC_NAMES.
+# Run this after changing podman_server_public_names.
 - name: Configure the entry point for HTTPS
   hosts: identity_servers
   become: yes

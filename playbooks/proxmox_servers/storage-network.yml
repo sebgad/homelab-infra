@@ -2,14 +2,14 @@
 # One host-internal storage network, in three steps, each with its own tag.
 # Imported by setup-network.yml once per network, with:
 #
-#   storage_network     a dict shaped like STORAGE_NETWORK in group_vars/all
+#   vm_network          a dict shaped like storage_network in group_vars/all
 #   storage_netplan_id  names the netplan file and interface ID inside the VMs,
 #                       so that a VM can be on more than one of these networks
 #
 # The steps:
 #
 #   storage-bridge  the bridge on the Proxmox host
-#   storage-nic     a NIC on that bridge for every VM in storage_network.vms,
+#   storage-nic     a NIC on that bridge for every VM in vm_network.vms,
 #                   hot-plugged, so the VMs keep running
 #   storage-guest   that NIC's address inside each VM, then a check across
 #                   by ARP (the VMs have no ping)
@@ -30,7 +30,7 @@
   gather_facts: no
 
   vars:
-    storage_bridge_file: "/etc/network/interfaces.d/{{ storage_network.bridge }}"
+    storage_bridge_file: "/etc/network/interfaces.d/{{ vm_network.bridge }}"
 
   tasks:
     - name: Check this is a Proxmox host with ifupdown2
@@ -51,7 +51,7 @@
     # interfaces.d/* glob matches nothing, which would mask a match.
     - name: Check the bridge is not already defined elsewhere  # noqa: risky-shell-pipe
       ansible.builtin.shell: >-
-        grep -lE '^\s*(auto|iface)\s+{{ storage_network.bridge }}(\s|$)'
+        grep -lE '^\s*(auto|iface)\s+{{ vm_network.bridge }}(\s|$)'
         /etc/network/interfaces /etc/network/interfaces.d/* 2>/dev/null
         | grep -vx {{ storage_bridge_file | quote }}
       register: storage_bridge_elsewhere
@@ -63,7 +63,7 @@
     # the template task to change next time, so apply whenever the bridge is
     # not up yet as well.
     - name: Check whether the storage bridge exists
-      ansible.builtin.command: "ip link show dev {{ storage_network.bridge }}"
+      ansible.builtin.command: "ip link show dev {{ vm_network.bridge }}"
       register: storage_bridge_link
       changed_when: false
       failed_when: false
@@ -110,7 +110,7 @@
       tags: ['storage-bridge']
 
     - name: Show the storage bridge
-      ansible.builtin.command: "ip -br addr show dev {{ storage_network.bridge }}"
+      ansible.builtin.command: "ip -br addr show dev {{ vm_network.bridge }}"
       register: storage_bridge_state
       changed_when: false
       tags: ['storage-bridge']
@@ -134,7 +134,7 @@
       ansible.builtin.shell: |
         set -euo pipefail
         VMID={{ item.value | int }}
-        BRIDGE={{ storage_network.bridge | quote }}
+        BRIDGE={{ vm_network.bridge | quote }}
         on_bridge() { qm config "$VMID" --current | grep -E "^net[0-9]+: .*bridge=$BRIDGE(,|$)" || true; }
 
         if [ -z "$(on_bridge)" ]; then
@@ -156,7 +156,7 @@
         echo "$NIC"
       args:
         executable: /bin/bash
-      loop: "{{ storage_network.vms | dict2items }}"
+      loop: "{{ vm_network.vms | dict2items }}"
       loop_control:
         label: "{{ item.key }} ({{ item.value }})"
       register: storage_nics
@@ -200,12 +200,12 @@
          else 'podman_server' }}
     storage_nic_mac: >-
       {{ hostvars[groups['proxmox_servers'][0]].storage_nic_macs[storage_network_member] | default('') }}
-    storage_nic_address: "{{ storage_network.addresses[storage_network_member] }}"
+    storage_nic_address: "{{ vm_network.addresses[storage_network_member] }}"
 
   tasks:
     - name: Skip servers that are not on this network
       ansible.builtin.meta: end_host
-      when: storage_network_member not in storage_network.vms
+      when: storage_network_member not in vm_network.vms
       tags: ['storage-guest']
 
     - name: Check the storage NIC MAC address is known
@@ -258,7 +258,7 @@
                   macaddress: "{{ storage_nic_mac }}"
                 addresses:
                   - "{{ storage_nic_address }}"
-                mtu: {{ storage_network.mtu | default(1500) }}
+                mtu: {{ vm_network.mtu | default(1500) }}
                 dhcp4: false
                 dhcp6: false
                 accept-ra: false
@@ -300,18 +300,18 @@
 
   vars:
     storage_network_member: "{{ 'identity_server' if 'identity_servers' in group_names else 'podman_server' }}"
-    storage_peer_address: "{{ storage_network.addresses.nfs_server | split('/') | first }}"
+    storage_peer_address: "{{ vm_network.addresses.nfs_server | split('/') | first }}"
     storage_peer_mac: "{{ hostvars[groups['proxmox_servers'][0]].storage_nic_macs.nfs_server }}"
 
   tasks:
     - name: Skip servers that are not on this network
       ansible.builtin.meta: end_host
-      when: storage_network_member not in storage_network.vms
+      when: storage_network_member not in vm_network.vms
       tags: ['storage-guest']
 
     # Neighbour resolution rather than ping: the cloud images ship without
     # iputils-ping, and TCP is still closed -- the firewalls only admit
-    # LAN_SUBNET until the NFS move. ARP sits below the firewall, and getting
+    # lan_subnet until the NFS move. ARP sits below the firewall, and getting
     # back the MAC Proxmox gave nfs-server's storage NIC proves the right VM
     # answered. The UDP datagram only exists to make the kernel resolve.
     - name: Resolve nfs-server's storage address to its NIC

@@ -65,7 +65,7 @@ Most app playbooks under `playbooks/` follow the same shape and expose:
 authentik, vaultwarden and netcup run on identity-server, everything else on
 podman-server. Each has its own `setup-system.yml`, which may reboot it; other
 playbooks for both take `--limit identity_server` or `--limit podman_server`. A
-change to `PODMAN_SERVER_PUBLIC_NAMES` needs
+change to `podman_server_public_names` needs
 `playbooks/identity_servers/certificates.yml` and then `https-entry.yml`.
 
 The user and storage plays of the services are in

@@ -48,7 +48,7 @@
         app_name: "{{ bentopdf_app_name }}"
         nginx_upstream_server: "{{ bentopdf_upstream_server }}:{{ bentopdf_upstream_server_port }}"
         nginx_domain: "{{ bentopdf_domain }}"
-        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+        nginx_ssl_certificate_path: "{{ dns_zone.internal.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ dns_zone.internal.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ dns_zone.internal.ssl_trusted_certificate }}"
       tags: ['nginx-reverse-proxy']

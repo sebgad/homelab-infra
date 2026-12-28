@@ -5,10 +5,10 @@
   gather_facts: yes
   vars:
     # The internal zone plus the split-horizon overrides of single public
-    # names (DNS_SPLIT_HORIZON_ZONES in group_vars/all/env.yml). Those have only
+    # names (dns_split_horizon_zones in group_vars/all/env.yml). Those have only
     # a name and an address; the rest is the same for all and filled in below.
     dns_zones: >-
-      {{ ([DNS_ZONE.internal] if DNS_ZONE.internal is defined and DNS_ZONE.internal else []) + (DNS_SPLIT_HORIZON_ZONES
+      {{ ([dns_zone.internal] if dns_zone.internal is defined and dns_zone.internal else []) + (dns_split_horizon_zones
       | default([])) }}
 
   tasks:
@@ -25,11 +25,11 @@
       vars:
         zone_name: "{{ item.name }}"
         zone_serial: "{{ item.serial | default(ansible_facts['date_time']['iso8601_basic_short'][:8]) }}"
-        zone_soa_primary: "{{ item.soa_primary | default(DNS_ZONE.internal.soa_primary) }}"
-        zone_soa_email: "{{ item.soa_email | default(DNS_ZONE.internal.soa_email) }}"
+        zone_soa_primary: "{{ item.soa_primary | default(dns_zone.internal.soa_primary) }}"
+        zone_soa_email: "{{ item.soa_email | default(dns_zone.internal.soa_email) }}"
         zone_records: >-
           {{ item.records if item.records is defined else
-          [{'type': 'NS', 'value': DNS_ZONE.internal.soa_primary}, {'type': 'A', 'value': item.address}] }}
+          [{'type': 'NS', 'value': dns_zone.internal.soa_primary}, {'type': 'A', 'value': item.address}] }}
         # Both are read by db.zone.j2 and were previously missing here, so the
         # template fell through to its own defaults instead of the zone's
         # declared values.
@@ -49,7 +49,7 @@
           // Zone definitions
           zone "{{ item.name }}" {
               type master;
-          {% if DNS_SERVER_TSIG_SECRET is defined %}
+          {% if dns_server_tsig_secret is defined %}
               allow-update { key "{{ item.name }}";};
           {% endif %}
               file "/etc/bind/zones/master/db.{{ item.name }}";

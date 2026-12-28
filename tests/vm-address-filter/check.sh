@@ -16,13 +16,13 @@ all:
   vars:
     ansible_user: root
     ansible_python_interpreter: /usr/bin/python3
-    LAN_SUBNET: 10.1.0.0/24
-    PODMAN_SERVER_LAN_ADDRESS: 10.1.0.200
-    IDENTITY_SERVER_LAN_ADDRESS: 10.1.0.145
-    STORAGE_NETWORK: { bridge: vmbr1 }
-    STORAGE_NFS_SERVER: 10.2.0.2
-    STORAGE_NFS_CLIENT: 10.2.0.3
-    PROXMOX_VMIDS: { podman_server: 109 }
+    lan_subnet: 10.1.0.0/24
+    podman_server_lan_address: 10.1.0.200
+    identity_server_lan_address: 10.1.0.145
+    storage_network: { bridge: vmbr1 }
+    storage_nfs_server: 10.2.0.2
+    storage_nfs_client: 10.2.0.3
+    proxmox_vmids: { podman_server: 109 }
     proxmox_firewall_rollback_seconds: 300
   children:
     proxmox_servers: { hosts: { pve: { ansible_host: 10.1.0.1 } } }
@@ -47,7 +47,7 @@ exec 9>/root/in; echo one >&9
 if [ "$1" = rollback ]; then
 
 # ── An address podman-server does not use: stop before changing anything ─────
-play wrong -e PODMAN_SERVER_LAN_ADDRESS=10.1.0.201; check "wrong address refused" 2 $?
+play wrong -e podman_server_lan_address=10.1.0.201; check "wrong address refused" 2 $?
 check "nothing changed" "0 none" "$(state)"
 
 # ── A check fails behind the filter: the timer undoes the change ─────────────

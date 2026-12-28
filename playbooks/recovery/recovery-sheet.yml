@@ -23,16 +23,16 @@
     nfs_host: "{{ groups['nfs_servers'] | first }}"
     proxmox_host: "{{ groups['proxmox_servers'] | first }}"
     required_vars:
-      - ZFS_AUTOBACKUP_KEY
-      - WG_PRIVATE_KEY
-      - WG_PEER_PUBLIC_KEY
-      - WG_PRESHARED_KEY
-      - WG_ENDPOINT
-      - NFS_SERVER_WIREGUARD_CONFIG
+      - zfs_autobackup_key
+      - wg_private_key
+      - wg_peer_public_key
+      - wg_preshared_key
+      - wg_endpoint
+      - nfs_server_wireguard_config
       - zfs_backup_offsite_address
     # No inventory group holds localhost, so this vault is loaded explicitly.
     recovery_vault_file: "{{ hostvars[nfs_host].inventory_dir }}/group_vars/recovery/vault.yml"
-    wg: "{{ hostvars[nfs_host].NFS_SERVER_WIREGUARD_CONFIG }}"
+    wg: "{{ hostvars[nfs_host].nfs_server_wireguard_config }}"
     # A play variable of setup-storage.yml, so read from there to avoid a copy.
     offsite_target: >-
       {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../nfs_servers/setup-storage.yml')
@@ -100,8 +100,8 @@
           Ansible vault passphrase
           {{ recovery.ansible_vault_passphrase }}
 
-          ZFS key (ZFS_AUTOBACKUP_KEY), keyformat hex
-          {{ hostvars[nfs_host].ZFS_AUTOBACKUP_KEY }}
+          ZFS key (zfs_autobackup_key), keyformat hex
+          {{ hostvars[nfs_host].zfs_autobackup_key }}
 
           Offsite host
           Address: {{ hostvars[nfs_host].zfs_backup_offsite_address }}
@@ -118,16 +118,16 @@
           offsite host.
 
           [Interface]
-          PrivateKey = {{ hostvars[nfs_host].WG_PRIVATE_KEY }}
+          PrivateKey = {{ hostvars[nfs_host].wg_private_key }}
           Address = {{ wg.wg_address_ipv4 }},{{ wg.wg_address_ipv6 }}
           DNS = {{ wg.wg_dns_server[0] }},{{ wg.wg_dns_server[1] }}
           DNS = {{ wg.wg_dns }}
 
           [Peer]
-          PublicKey = {{ hostvars[nfs_host].WG_PEER_PUBLIC_KEY }}
-          PresharedKey = {{ hostvars[nfs_host].WG_PRESHARED_KEY }}
+          PublicKey = {{ hostvars[nfs_host].wg_peer_public_key }}
+          PresharedKey = {{ hostvars[nfs_host].wg_preshared_key }}
           AllowedIPs = {{ wg.wg_allowed_ips }}
-          Endpoint = {{ hostvars[nfs_host].WG_ENDPOINT }}
+          Endpoint = {{ hostvars[nfs_host].wg_endpoint }}
           PersistentKeepalive = {{ wg.wg_persistent_keepalive }}
       no_log: true
       diff: false

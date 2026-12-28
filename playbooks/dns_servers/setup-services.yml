@@ -30,8 +30,8 @@
     # Never blocked, subdomains included. Add a name here when the blocklist
     # breaks something.
     dns_adblock_allowlist:
-      - "{{ ROOT_DOMAIN }}"
-      - "{{ INTERNAL_ROOT_DOMAIN }}"
+      - "{{ root_domain }}"
+      - "{{ internal_root_domain }}"
 
   tasks:
     # ============================================================================
@@ -178,7 +178,7 @@
           acl internals {
             127.0.0.1;
             ::1;
-            {{ LAN_SUBNET }};
+            {{ lan_subnet }};
           };
 
           options {

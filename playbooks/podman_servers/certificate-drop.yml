@@ -55,7 +55,7 @@
 
   vars:
     cert_drop_home: /var/lib/certdrop
-    cert_drop_names: "{{ SERVER_CERTIFICATES | selectattr('push') | map(attribute='name') | join(' ') }}"
+    cert_drop_names: "{{ server_certificates | selectattr('push') | map(attribute='name') | join(' ') }}"
     cert_push_key: >-
       {{ hostvars[groups['identity_servers'][0]].cert_push_public_key.content | b64decode | trim }}
 
@@ -101,7 +101,7 @@
       ansible.builtin.copy:
         dest: "{{ cert_drop_home }}/.ssh/authorized_keys"
         content: >
-          restrict,from="{{ IDENTITY_SERVER_LAN_ADDRESS }}",command="/usr/bin/rrsync
+          restrict,from="{{ identity_server_lan_address }}",command="/usr/bin/rrsync
           -wo {{ cert_drop_home }}/incoming" {{ cert_push_key }}
         owner: root
         group: root
@@ -110,7 +110,7 @@
     - name: Allow SSH from identity-server
       community.general.ufw:
         rule: allow
-        from_ip: "{{ IDENTITY_SERVER_LAN_ADDRESS }}"
+        from_ip: "{{ identity_server_lan_address }}"
         to_port: "22"
         proto: tcp
       tags: ['ufw']
@@ -122,12 +122,12 @@
 
     - name: Create the certificate directories
       ansible.builtin.file:
-        path: "{{ SHARED_CERT_DIRECTORY }}/{{ item.name }}"
+        path: "{{ shared_cert_directory }}/{{ item.name }}"
         state: directory
         owner: root
         group: ssl-cert
         mode: '0750'
-      loop: "{{ SERVER_CERTIFICATES | selectattr('push') }}"
+      loop: "{{ server_certificates | selectattr('push') }}"
       loop_control:
         label: "{{ item.name }}"
 
@@ -135,21 +135,21 @@
     # dovecot.yml adds its own block to that of its certificate.
     - name: Reload nginx after a new certificate for its sites
       ansible.builtin.lineinfile:
-        path: "{{ SHARED_CERT_DIRECTORY }}/{{ item }}/post_install.sh"
+        path: "{{ shared_cert_directory }}/{{ item }}/post_install.sh"
         line: systemctl reload nginx
         create: true
         owner: root
         group: ssl-cert
         mode: '0750'
       loop:
-        - "{{ PODMAN_SERVER_PUBLIC_NAMES[0] }}"
-        - "*.{{ DNS_ZONE.internal.name }}"
+        - "{{ podman_server_public_names[0] }}"
+        - "*.{{ dns_zone.internal.name }}"
 
     # LDAPS moved to identity-server with authentik. Left in, this would copy the
     # key into a directory that no longer exists and report every renewal as failed.
     - name: Stop copying the internal wildcard to authentik
       ansible.builtin.blockinfile:
-        path: "{{ SHARED_CERT_DIRECTORY }}/*.{{ DNS_ZONE.internal.name }}/post_install.sh"
+        path: "{{ shared_cert_directory }}/*.{{ dns_zone.internal.name }}/post_install.sh"
         marker: "# {mark} Install Authentik LDAPS certificate"
         state: absent
 
@@ -166,7 +166,7 @@
         group: ssl-cert
         mode: '0750'
       vars:
-        cockpit_cert_source: "{{ SHARED_CERT_DIRECTORY }}/podman-server.{{ DNS_ZONE.internal.name }}"
+        cockpit_cert_source: "{{ shared_cert_directory }}/podman-server.{{ dns_zone.internal.name }}"
 
     - name: Install the installer
       ansible.builtin.copy:
@@ -191,7 +191,7 @@
           [Service]
           Type=oneshot
           Environment=CERT_INCOMING={{ cert_drop_home }}/incoming
-          Environment=CERT_ROOT={{ SHARED_CERT_DIRECTORY }}
+          Environment=CERT_ROOT={{ shared_cert_directory }}
           Environment=CERT_GROUP=ssl-cert
           Environment="CERT_ALLOWED={{ cert_drop_names }}"
           ExecStart=/usr/local/sbin/cert-install
@@ -248,7 +248,7 @@
         content: |
           # Managed by Ansible (playbooks/podman_servers/certificate-drop.yml).
           Host podman-server
-              HostName {{ PODMAN_SERVER_LAN_ADDRESS }}
+              HostName {{ podman_server_lan_address }}
               HostKeyAlias podman-server
               User certdrop
               IdentityFile /etc/cert-push/id_ed25519

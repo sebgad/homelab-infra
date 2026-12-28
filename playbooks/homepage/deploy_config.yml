@@ -21,7 +21,7 @@
     # ============================================================================
     # iterate over every file in templates/config and render it to the NFS server
     # with correct permissions. `template` rather than `copy`: services.yaml.j2
-    # refers to the domain through DNS_ZONE / ROOT_DOMAIN so that no deployment's
+    # refers to the domain through dns_zone / root_domain so that no deployment's
     # own hostnames are baked into this repository. The other four config files
     # hold no Jinja, so rendering them is a no-op.
     # ============================================================================

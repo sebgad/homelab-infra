@@ -1,9 +1,9 @@
 ---
 # Test values for the variables the nginx templates read. Nothing here is real.
-ROOT_DOMAIN: ex.test
-LAN_SUBNET: 10.89.77.0/28
-ADMIN_HOSTS: [10.89.77.9]
-DNS_ZONE:
+root_domain: ex.test
+lan_subnet: 10.89.77.0/28
+admin_hosts: [10.89.77.9]
+dns_zone:
   external:
     name: ex.test
     ssl_certificate: /certs/fullchain.pem
@@ -15,14 +15,14 @@ DNS_ZONE:
     ssl_certificate_key: /certs/privkey.pem
     ssl_trusted_certificate: /certs/fullchain.pem
 
-PODMAN_SERVER_LAN_ADDRESS: 10.89.77.3
-IDENTITY_SERVER_LAN_ADDRESS: 10.89.77.4
-HTTPS_PASSTHROUGH_PORT: 8443
-PODMAN_SERVER_PUBLIC_NAMES: [ex.test, nextcloud.ex.test, immich.ex.test]
-IDENTITY_SERVER_PUBLIC_NAMES: [authentik.ex.test, vaultwarden.ex.test]
+podman_server_lan_address: 10.89.77.3
+identity_server_lan_address: 10.89.77.4
+https_passthrough_port: 8443
+podman_server_public_names: [ex.test, nextcloud.ex.test, immich.ex.test]
+identity_server_public_names: [authentik.ex.test, vaultwarden.ex.test]
 
-NEXTCLOUD_DOMAIN: nextcloud.ex.test
-NEXTCLOUD_TALK_SIGNALING_PORT: 9002
+nextcloud_domain: nextcloud.ex.test
+nextcloud_talk_signaling_port: 9002
 
 # What roles/nginx-reverse-proxy passes to its template.
 ssl_enabled: true

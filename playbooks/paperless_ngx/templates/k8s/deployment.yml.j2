@@ -136,7 +136,7 @@ spec:
               name: {{ paperless_app_name }}
               key: socialaccount_providers
         - name: PAPERLESS_LOGOUT_REDIRECT_URL
-          value: "https://authentik.{{ DNS_ZONE.external.name }}/application/o/paperless/end-session/"
+          value: "https://authentik.{{ dns_zone.external.name }}/application/o/paperless/end-session/"
         - name: PAPERLESS_SOCIAL_AUTO_SIGNUP
           value: true
         - name: PAPERLESS_SOCIALACCOUNT_ALLOW_SIGNUPS

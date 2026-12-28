@@ -24,7 +24,7 @@
     - name: Configure UFW firewall rules for DNS
       community.general.ufw:
         rule: allow
-        from_ip: "{{ LAN_SUBNET }}"
+        from_ip: "{{ lan_subnet }}"
         to_port: "{{ item.port }}"
         proto: "{{ item.protocol }}"
       loop:
@@ -38,14 +38,14 @@
         from_ip: "{{ item.0 }}"
         to_port: "{{ item.1 }}"
         proto: tcp
-      loop: "{{ ADMIN_HOSTS | product(['22', '9090']) | list }}"
+      loop: "{{ admin_hosts | product(['22', '9090']) | list }}"
       tags: ['ufw']
 
     # After the rule above, so the run never cuts off its own SSH connection.
     - name: Remove the former SSH rule for the whole LAN
       community.general.ufw:
         rule: allow
-        from_ip: "{{ LAN_SUBNET }}"
+        from_ip: "{{ lan_subnet }}"
         to_port: "22"
         proto: tcp
         delete: true

@@ -5,7 +5,7 @@
   gather_facts: yes
 
   vars:
-    nfs_cert_directory: "{{ SHARED_CERT_DIRECTORY | default('/srv/certs') }}/{{ NFS_SERVER_COCKPIT_DOMAIN }}"
+    nfs_cert_directory: "{{ shared_cert_directory | default('/srv/certs') }}/{{ nfs_server_cockpit_domain }}"
     cockpit_cert_file: /etc/cockpit/ws-certs.d/99-nfs-server.cert
     cockpit_key_file: /etc/cockpit/ws-certs.d/99-nfs-server.key
 
@@ -16,11 +16,11 @@
     - name: Ensure Netcup DNS API credentials are available
       ansible.builtin.assert:
         that:
-          - NETCUP_API_KEY is defined
-          - NETCUP_API_PASSWORD is defined
-          - NETCUP_CID is defined
+          - netcup_api_key is defined
+          - netcup_api_password is defined
+          - netcup_cid is defined
         fail_msg: >-
-          NETCUP_API_KEY, NETCUP_API_PASSWORD and NETCUP_CID must be defined in
+          netcup_api_key, netcup_api_password and netcup_cid must be defined in
           group_vars/netcup/vault.yml.
 
     # ============================================================================
@@ -30,8 +30,8 @@
       ansible.builtin.import_role:
         name: acme-certificate
       vars:
-        cert_root_directory: "{{ SHARED_CERT_DIRECTORY | default('/srv/certs') }}"
-        acme_domain: "{{ NFS_SERVER_COCKPIT_DOMAIN }}"
+        cert_root_directory: "{{ shared_cert_directory | default('/srv/certs') }}"
+        acme_domain: "{{ nfs_server_cockpit_domain }}"
 
     # ============================================================================
     # Hand the certificate over to Cockpit
@@ -45,7 +45,7 @@
       ansible.builtin.fail:
         msg: >-
           No certificate in {{ nfs_cert_directory }}. acme.sh failed to issue
-          {{ NFS_SERVER_COCKPIT_DOMAIN }} - see the stdout/stderr of the
+          {{ nfs_server_cockpit_domain }} - see the stdout/stderr of the
           "Debug - Certificate generation result" task above.
       when: not nfs_cert_installed.stat.exists
 

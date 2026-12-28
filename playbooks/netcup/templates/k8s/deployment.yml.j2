@@ -23,7 +23,7 @@ spec:
         type: Directory
       name: etc-localtime
     - hostPath:
-        path: {{ NETCUP_DATASETS.config.nfs.client_mount_point }}/config.php
+        path: {{ netcup_datasets.config.nfs.client_mount_point }}/config.php
         type: File
       name: config
 {% for mount_name, mount_config in k8s_nfs_mounts.items() %}

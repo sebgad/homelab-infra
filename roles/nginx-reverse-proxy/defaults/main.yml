@@ -22,10 +22,10 @@ nginx_public_https_listen: []
 # 443. Pods calling a vhost through the host arrive from the host's own LAN
 # address, so the subnet covers them too.
 #
-# A vhost is LAN-only when its domain sits under DNS_ZONE.internal.name; set
+# A vhost is LAN-only when its domain sits under dns_zone.internal.name; set
 # nginx_lan_only to true or false to override that.
 nginx_lan_allowed_sources:
-  - "{{ LAN_SUBNET }}"
+  - "{{ lan_subnet }}"
   - "127.0.0.1"
   - "::1"
 

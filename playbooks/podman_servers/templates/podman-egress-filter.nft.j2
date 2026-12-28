@@ -31,7 +31,7 @@ table inet podman_egress {
         meta skuid {{ rule.uid }} ip daddr {{ rule.address }} tcp dport {{ rule.port }} accept comment "{{ rule.comment }}"
 {% endfor %}
 {% if podman_egress_lan_uids | length > 0 %}
-        meta skuid { {{ podman_egress_lan_uids | join(', ') }} } ip daddr {{ LAN_SUBNET }} ip daddr != { {{ podman_egress_protected_hosts | join(', ') }} } accept
+        meta skuid { {{ podman_egress_lan_uids | join(', ') }} } ip daddr {{ lan_subnet }} ip daddr != { {{ podman_egress_protected_hosts | join(', ') }} } accept
 {% endif %}
 
         ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } goto blocked

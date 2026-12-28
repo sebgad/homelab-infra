@@ -35,7 +35,7 @@ Everything else can be derived from these. Without them the backups are inert by
 ### 1. The Ansible vault passphrase
 
 Opens all 32 `vault.yml` files. Those hold every service credential *and* the WireGuard
-keys (`WG_PRIVATE_KEY`, `WG_PRESHARED_KEY`, `WG_PEER_PUBLIC_KEY`, `WG_ENDPOINT`) that
+keys (`wg_private_key`, `wg_preshared_key`, `wg_peer_public_key`, `wg_endpoint`) that
 [setup-network.yml](../playbooks/nfs_servers/setup-network.yml) renders into
 `/etc/wireguard/wg0.conf`. Lose the passphrase and you lose the tunnel to the offsite
 host along with everything else.
@@ -117,7 +117,7 @@ spelling out because it is invisible until the day it matters:
 
 ```
 inventory   ->  contains vault.yml
-vault.yml   ->  contains WG_PRIVATE_KEY / WG_PRESHARED_KEY / WG_ENDPOINT
+vault.yml   ->  contains wg_private_key / wg_preshared_key / wg_endpoint
 those keys  ->  render /etc/wireguard/wg0.conf
 wg0.conf    ->  the only route to the offsite host
 offsite     ->  where the backup lives
@@ -221,7 +221,7 @@ Proxmox first, then the cloud-image template, then the VMs:
 
 Give each VM the hostname and address its `hosts.ini` entry expects — the playbooks and
 the DNS zone both assume them. Bring up the **DNS server first**: almost everything else
-in `group_vars` is expressed as a name under `DNS_ZONE.internal.name`.
+in `group_vars` is expressed as a name under `dns_zone.internal.name`.
 
 ### Phase 4 — configure, but do not start services
 
@@ -245,7 +245,7 @@ The ZFS pools must exist and be **encrypted with the original key** before
 permanently unreadable — this is the irreversible step in the whole procedure.
 
 Certificates need no restore — `certificates.yml` re-issues them into
-`SHARED_CERT_DIRECTORY`. They need the netcup DNS API credentials from the vault to answer
+`shared_cert_directory`. They need the netcup DNS API credentials from the vault to answer
 the DNS-01 challenge, which is one more thing that fails silently if phase 1 was skipped.
 
 ### Phase 5 — restore the data, before anything starts
@@ -327,7 +327,7 @@ It is not in the weekly dumps on purpose: a dump would put the certificate keys 
 DNS credentials on the NFS server, outside the separation this VM exists for.
 
 1. On the Proxmox host, create the VM from the cloud-image template, with the ID from
-   `PROXMOX_VMIDS` and the address from `IDENTITY_SERVER_LAN_ADDRESS`:
+   `proxmox_vmids` and the address from `identity_server_lan_address`:
 
    ```fish
    qm clone <template> <vmid> --name identity-server --full --storage local-lvm
@@ -375,7 +375,7 @@ the bay is gone too, use the full runbook above.
    zpool export kubernetes
    ```
 
-3. Restore each VM under its old ID, from `PROXMOX_VMIDS`. Do not start anything yet:
+3. Restore each VM under its old ID, from `proxmox_vmids`. Do not start anything yet:
 
    ```fish
    qmrestore /var/lib/vz/dump/vzdump-qemu-<vmid>-<newest>.vma.zst <vmid> --storage local-lvm
@@ -419,7 +419,7 @@ the bay is gone too, use the full runbook above.
 
    Then run `playbooks/proxmox_servers/nfs-server-hook.yml` and `vzdump-backup.yml`, which
    put the hookscript, start order, nightly snippet sync and backup jobs back, and
-   `firewall.yml`, which limits the web UI and SSH to `ADMIN_HOSTS` and masks rpcbind.
+   `firewall.yml`, which limits the web UI and SSH to `admin_hosts` and masks rpcbind.
    Once podman-server and identity-server (step 10) run again, `vm-address-filter.yml`
    limits podman-server to its own addresses.
    Two-factor login for `root@pam` is not in the repository: set the WebAuthn settings

@@ -1,12 +1,12 @@
 <?php
 
 // Enter your netcup customer number here.
-define('CUSTOMERNR', {{ NETCUP_CID }});
+define('CUSTOMERNR', {{ netcup_cid }});
 
 
 // Enter your API-Password and -Key here - you can generate them in your CCP at https://ccp.netcup.net
-define('APIPASSWORD', '{{ NETCUP_API_PASSWORD }}');
-define('APIKEY', '{{ NETCUP_API_KEY }}');
+define('APIPASSWORD', '{{ netcup_api_password }}');
+define('APIKEY', '{{ netcup_api_key }}');
 
 
 // Define domains and subdomains which should be used for dynamic DNS in the following format:
@@ -18,7 +18,7 @@ define('APIKEY', '{{ NETCUP_API_KEY }}');
 // Subdomain configuration: Use '@' for the domain without subdomain. Use '*' for wildcard: All subdomains (except ones already defined in DNS).
 // Each public name gets a record of its own. While a certificate is issued, a temporary record exists below the name,
 // and from then on '*' no longer covers it: without its own record the name would be gone from public DNS.
-define('DOMAINLIST', '{{ ROOT_DOMAIN }}: *, @{% for name in PODMAN_SERVER_PUBLIC_NAMES + IDENTITY_SERVER_PUBLIC_NAMES if name != ROOT_DOMAIN %}, {{ name | replace('.' ~ ROOT_DOMAIN, '') }}{% endfor %}');
+define('DOMAINLIST', '{{ root_domain }}: *, @{% for name in podman_server_public_names + identity_server_public_names if name != root_domain %}, {{ name | replace('.' ~ root_domain, '') }}{% endfor %}');
 
 // Enter an URL to use to determine the public IPv4 address.
 // [Optional; will be set to default value 'https://get-ipv4.steck.cc' if missing.]

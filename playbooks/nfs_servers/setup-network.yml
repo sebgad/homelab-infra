@@ -29,17 +29,17 @@
       ansible.builtin.copy:
         content: |
           [Interface]
-          PrivateKey = {{ WG_PRIVATE_KEY }}
-          Address = {{ NFS_SERVER_WIREGUARD_CONFIG.wg_address_ipv4 }},{{ NFS_SERVER_WIREGUARD_CONFIG.wg_address_ipv6 }}
-          DNS = {{ NFS_SERVER_WIREGUARD_CONFIG.wg_dns_server[0] }},{{ NFS_SERVER_WIREGUARD_CONFIG.wg_dns_server[1] }}
-          DNS = {{ NFS_SERVER_WIREGUARD_CONFIG.wg_dns }}
+          PrivateKey = {{ wg_private_key }}
+          Address = {{ nfs_server_wireguard_config.wg_address_ipv4 }},{{ nfs_server_wireguard_config.wg_address_ipv6 }}
+          DNS = {{ nfs_server_wireguard_config.wg_dns_server[0] }},{{ nfs_server_wireguard_config.wg_dns_server[1] }}
+          DNS = {{ nfs_server_wireguard_config.wg_dns }}
 
           [Peer]
-          PublicKey = {{ WG_PEER_PUBLIC_KEY }}
-          PresharedKey = {{ WG_PRESHARED_KEY }}
-          AllowedIPs = {{ NFS_SERVER_WIREGUARD_CONFIG.wg_allowed_ips }}
-          Endpoint = {{ WG_ENDPOINT }}
-          PersistentKeepalive = {{ NFS_SERVER_WIREGUARD_CONFIG.wg_persistent_keepalive }}
+          PublicKey = {{ wg_peer_public_key }}
+          PresharedKey = {{ wg_preshared_key }}
+          AllowedIPs = {{ nfs_server_wireguard_config.wg_allowed_ips }}
+          Endpoint = {{ wg_endpoint }}
+          PersistentKeepalive = {{ nfs_server_wireguard_config.wg_persistent_keepalive }}
         dest: /etc/wireguard/wg0.conf
         owner: root
         group: root

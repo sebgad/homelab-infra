@@ -1,5 +1,5 @@
 ---
-# Issues every certificate of identity-server and podman-server (SERVER_CERTIFICATES
+# Issues every certificate of identity-server and podman-server (server_certificates
 # in group_vars/all) and renews them with the acme-renew timer. Those for
 # podman-server are sent there after each renewal: run
 # playbooks/podman_servers/certificate-drop.yml first.
@@ -13,21 +13,21 @@
     - name: Ensure Netcup DNS API credentials are available
       ansible.builtin.assert:
         that:
-          - NETCUP_API_KEY is defined
-          - NETCUP_API_PASSWORD is defined
-          - NETCUP_CID is defined
+          - netcup_api_key is defined
+          - netcup_api_password is defined
+          - netcup_cid is defined
         fail_msg: >-
-          NETCUP_API_KEY, NETCUP_API_PASSWORD and NETCUP_CID must be defined in
+          netcup_api_key, netcup_api_password and netcup_cid must be defined in
           group_vars/netcup/vault.yml.
 
     - name: Issue and install the certificates
       ansible.builtin.include_role:
         name: acme-certificate
       vars:
-        cert_root_directory: "{{ SHARED_CERT_DIRECTORY }}"
+        cert_root_directory: "{{ shared_cert_directory }}"
         acme_domain: "{{ certificate.name }}"
         acme_alt_names: "{{ certificate.alt_names }}"
-      loop: "{{ SERVER_CERTIFICATES }}"
+      loop: "{{ server_certificates }}"
       loop_control:
         loop_var: certificate
         label: "{{ certificate.name }}"
@@ -42,11 +42,11 @@
           - -ext
           - subjectAltName
           - -in
-          - "{{ SHARED_CERT_DIRECTORY }}/{{ item.name }}/fullchain.pem"
+          - "{{ shared_cert_directory }}/{{ item.name }}/fullchain.pem"
       vars:
         names_wanted: "{{ [item.name] + item.alt_names }}"
         names_covered: "{{ certificate_names.stdout | regex_findall('DNS:([^, ]+)') }}"
-      loop: "{{ SERVER_CERTIFICATES }}"
+      loop: "{{ server_certificates }}"
       loop_control:
         label: "{{ item.name }}"
       register: certificate_names
@@ -55,13 +55,13 @@
 
     - name: Send or use a certificate after each renewal
       ansible.builtin.blockinfile:
-        path: "{{ SHARED_CERT_DIRECTORY }}/{{ item.name }}/post_install.sh"
+        path: "{{ shared_cert_directory }}/{{ item.name }}/post_install.sh"
         block: "{{ push if item.push else reload }}"
         marker: "# {mark} After renewal"
       vars:
         push: /usr/local/sbin/cert-push "{{ item.name }}"
         reload: systemctl reload nginx
-      loop: "{{ SERVER_CERTIFICATES }}"
+      loop: "{{ server_certificates }}"
       loop_control:
         label: "{{ item.name }}"
       register: certificate_hooks
@@ -72,7 +72,7 @@
       ansible.builtin.command:
         argv:
           - sh
-          - "{{ SHARED_CERT_DIRECTORY }}/{{ item.item.name }}/post_install.sh"
+          - "{{ shared_cert_directory }}/{{ item.item.name }}/post_install.sh"
       loop: "{{ certificate_hooks.results }}"
       loop_control:
         label: "{{ item.item.name }}"

@@ -3,7 +3,7 @@
 # ones prove nothing: the firewall keeps them open whatever the rules say.
 - name: Reach podman-server from the control node
   ansible.builtin.wait_for:
-    host: "{{ PODMAN_SERVER_LAN_ADDRESS }}"
+    host: "{{ podman_server_lan_address }}"
     port: "{{ item }}"
     timeout: 20
   delegate_to: localhost
@@ -17,8 +17,8 @@
     timeout: 20
   delegate_to: "{{ address_filter_guest }}"
   loop:
-    - { host: "{{ STORAGE_NFS_SERVER }}", port: 2049 }
-    - { host: "{{ IDENTITY_SERVER_LAN_ADDRESS }}", port: 443 }
+    - { host: "{{ storage_nfs_server }}", port: 2049 }
+    - { host: "{{ identity_server_lan_address }}", port: 443 }
   loop_control:
     label: "{{ item.host }}:{{ item.port }}"
 

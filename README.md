@@ -121,14 +121,14 @@ To use these playbooks you supply your own, shaped like this:
 inventories/production/
 ├── hosts.ini
 └── group_vars/
-    ├── all/env.yml              ROOT_DOMAIN, DNS_ZONE, LAN_SUBNET, SHARED_CERT_DIRECTORY
+    ├── all/env.yml              root_domain, dns_zone, lan_subnet, shared_cert_directory
     └── <service>/
         ├── env.yml              <service>_domain, _user, _datasets, _upstream_port, …
         └── vault.yml            ansible-vault encrypted
 ```
 
-Names in `env.yml` are expressed through `DNS_ZONE.internal.name` and
-`ROOT_DOMAIN` rather than written out, so one variable moves a deployment to a
+Names in `env.yml` are expressed through `dns_zone.internal.name` and
+`root_domain` rather than written out, so one variable moves a deployment to a
 different domain.
 
 How that directory is itself backed up and restored — and the deadlock you get if

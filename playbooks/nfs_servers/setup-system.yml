@@ -56,7 +56,7 @@
 
     - name: Set hostname
       ansible.builtin.hostname:
-        name: "{{ NFS_SERVER_HOSTNAME }}"
+        name: "{{ nfs_server_hostname }}"
         use: systemd
 
     - name: Set sudo to sudo.ws

@@ -19,11 +19,11 @@ server {
     listen [::]:443 ssl;
     http2 on;
 
-    server_name {{ DNS_ZONE.internal.name }} *.{{ DNS_ZONE.internal.name }};
+    server_name {{ dns_zone.internal.name }} *.{{ dns_zone.internal.name }};
 
-    ssl_certificate {{ DNS_ZONE.internal.ssl_certificate }};
-    ssl_certificate_key {{ DNS_ZONE.internal.ssl_certificate_key }};
-    ssl_trusted_certificate {{ DNS_ZONE.internal.ssl_trusted_certificate }};
+    ssl_certificate {{ dns_zone.internal.ssl_certificate }};
+    ssl_certificate_key {{ dns_zone.internal.ssl_certificate_key }};
+    ssl_trusted_certificate {{ dns_zone.internal.ssl_trusted_certificate }};
 
     access_log /var/log/nginx/unknown-host.access.log;
     error_log /var/log/nginx/unknown-host.error.log warn;

@@ -126,7 +126,7 @@
     # Firewall
     # ==========================================================================
     # The builder serves nothing, so the only way in is SSH from the admin
-    # hosts, as on the podman server. ADMIN_HOSTS has to contain the control
+    # hosts, as on the podman server. admin_hosts has to contain the control
     # node; otherwise enabling ufw cuts off this run. The SSH rule goes in
     # before ufw is enabled for the same reason.
     #
@@ -158,7 +158,7 @@
         from_ip: "{{ item }}"
         to_port: "22"
         proto: tcp
-      loop: "{{ ADMIN_HOSTS }}"
+      loop: "{{ admin_hosts }}"
       tags: ['ufw']
 
     - name: Enable UFW

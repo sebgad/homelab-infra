@@ -12,9 +12,9 @@
         tasks_from: main
       vars:
         app_name: "openweb-ui"
-        nginx_upstream_server: "{{ OLLAMA_FRONTEND_UPSTREAM_URL }}:{{ OLLAMA_FRONTEND_UPSTREAM_PORT }}"
-        nginx_domain: "{{ OLLAMA_FRONTEND_URL }}"
-        nginx_ssl_certificate_path: "{{ DNS_ZONE.internal.ssl_certificate }}"
-        nginx_ssl_certificate_key_path: "{{ DNS_ZONE.internal.ssl_certificate_key }}"
-        nginx_ssl_trusted_certificate_path: "{{ DNS_ZONE.internal.ssl_trusted_certificate }}"
+        nginx_upstream_server: "{{ ollama_frontend_upstream_url }}:{{ ollama_frontend_upstream_port }}"
+        nginx_domain: "{{ ollama_frontend_url }}"
+        nginx_ssl_certificate_path: "{{ dns_zone.internal.ssl_certificate }}"
+        nginx_ssl_certificate_key_path: "{{ dns_zone.internal.ssl_certificate_key }}"
+        nginx_ssl_trusted_certificate_path: "{{ dns_zone.internal.ssl_trusted_certificate }}"
       tags: ['nginx-reverse-proxy']

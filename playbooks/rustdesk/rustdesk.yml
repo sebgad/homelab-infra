@@ -20,11 +20,11 @@
       ansible.builtin.assert:
         that:
           - ansible_default_ipv4.address is defined
-          - rustdesk_bind_address != STORAGE_NFS_CLIENT
+          - rustdesk_bind_address != storage_nfs_client
         fail_msg: >-
           The default route is on {{ rustdesk_lan_interface | default('nothing') }}
           ({{ rustdesk_bind_address | default('no address') }}); RustDesk must
-          bind to the LAN, never to the storage network {{ STORAGE_NETWORK.cidr }}.
+          bind to the LAN, never to the storage network {{ storage_network.cidr }}.
       tags: ['deploy-app']
 
     - name: Deploy Rustdesk via Podman

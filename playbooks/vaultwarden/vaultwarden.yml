@@ -102,9 +102,9 @@
         nginx_ssl_trusted_certificate_path: "{{ login_ssl_certificate_dir }}/ca.pem"
         # The admin panel (and its API, all under /admin) is guarded only by
         # ADMIN_TOKEN; keep it off the internet, and away from podman-server,
-        # which is inside LAN_SUBNET.
+        # which is inside lan_subnet.
         nginx_lan_only_locations: ['/admin']
-        nginx_lan_allowed_sources: "{{ ADMIN_HOSTS }}"
+        nginx_lan_allowed_sources: "{{ admin_hosts }}"
         client_max_body_size: "525M"
         extra_definitions: |
           # Needed to support websocket connections

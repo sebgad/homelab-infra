@@ -5,7 +5,7 @@ metadata:
     io.containers.autoupdate: registry
   labels:
     app: nextcloud
-  name: {{ NEXTCLOUD_APP_NAME }}
+  name: {{ nextcloud_app_name }}
 spec:
   restartPolicy: always
   podManagementPolicy: OrderedReady
@@ -34,10 +34,10 @@ spec:
   # itself, so IMAP is refused. Through the host gateway it reaches dovecot's
   # published ports, and IMAPS verifies against dovecot's mail.* certificate.
   hostAliases:
-    - ip: {{ NEXTCLOUD_HOST_GATEWAY_IP }}
+    - ip: {{ nextcloud_host_gateway_ip }}
       hostnames:
         - {{ domain }}
-        - mail.{{ DNS_ZONE.internal.name }}
+        - mail.{{ dns_zone.internal.name }}
   containers:
     - name: webserver
       image: {{ nextcloud_webserver_image }}
@@ -46,7 +46,7 @@ spec:
           value: Europe/Berlin
       ports:
         - containerPort: 80
-          hostPort: {{ NEXTCLOUD_UPSTREAM_PORT }}
+          hostPort: {{ nextcloud_upstream_port }}
           hostIP: 127.0.0.1 # nginx is the only client
       volumeMounts:
         - mountPath: /etc/nginx/nginx.conf
@@ -67,7 +67,7 @@ spec:
         - name: password
           valueFrom:
             secretKeyRef:
-              name: {{ NEXTCLOUD_APP_NAME }}
+              name: {{ nextcloud_app_name }}
               key: cool_pw
         - name: TZ
           value: Europe/Berlin
@@ -105,7 +105,7 @@ spec:
         - name: POSTGRES_PASSWORD
           valueFrom:
             secretKeyRef:
-              name: {{ NEXTCLOUD_APP_NAME }}
+              name: {{ nextcloud_app_name }}
               key: database_user_pw
         - name: TZ
           value: Europe/Berlin
@@ -175,7 +175,7 @@ spec:
         - name: REDIS_PASSWORD
           valueFrom:
             secretKeyRef:
-              name: {{ NEXTCLOUD_APP_NAME }}
+              name: {{ nextcloud_app_name }}
               key: redis_pw
         - name: TZ
           value: Europe/Berlin
@@ -203,7 +203,7 @@ spec:
         - name: NC_dbpassword
           valueFrom:
             secretKeyRef:
-              name: {{ NEXTCLOUD_APP_NAME }}
+              name: {{ nextcloud_app_name }}
               key: database_user_pw
         # Redis is a nested value, which NC_ cannot express - it only carries
         # flat strings. The image ships config/redis.config.php, which builds
@@ -216,7 +216,7 @@ spec:
         - name: REDIS_HOST_PASSWORD
           valueFrom:
             secretKeyRef:
-              name: {{ NEXTCLOUD_APP_NAME }}
+              name: {{ nextcloud_app_name }}
               key: redis_pw
       volumeMounts:
         - mountPath: /var/www/html
@@ -252,21 +252,21 @@ spec:
         - name: TALK_HOST
           value: '{{ domain }}'
         - name: TALK_PORT
-          value: '{{ NEXTCLOUD_TALK_TURN_PORT }}'
+          value: '{{ nextcloud_talk_turn_port }}'
         - name: TURN_SECRET
           valueFrom:
             secretKeyRef:
-              name: {{ NEXTCLOUD_APP_NAME }}
+              name: {{ nextcloud_app_name }}
               key: talk_turn_secret
         - name: SIGNALING_SECRET
           valueFrom:
             secretKeyRef:
-              name: {{ NEXTCLOUD_APP_NAME }}
+              name: {{ nextcloud_app_name }}
               key: talk_signaling_secret
         - name: INTERNAL_SECRET
           valueFrom:
             secretKeyRef:
-              name: {{ NEXTCLOUD_APP_NAME }}
+              name: {{ nextcloud_app_name }}
               key: talk_internal_secret
         - name: TZ
           value: Europe/Berlin
@@ -274,15 +274,15 @@ spec:
         # Plain HTTP, reached only through the host nginx, which terminates TLS
         # and proxies /standalone-signaling/ to it.
         - containerPort: 8081
-          hostPort: {{ NEXTCLOUD_TALK_SIGNALING_PORT }}
+          hostPort: {{ nextcloud_talk_signaling_port }}
           hostIP: 127.0.0.1 # nginx is the only client
         # TURN. Clients reach this directly, so it has to survive the router as
         # well as the host firewall, on both protocols.
-        - containerPort: {{ NEXTCLOUD_TALK_TURN_PORT }}
-          hostPort: {{ NEXTCLOUD_TALK_TURN_PORT }}
+        - containerPort: {{ nextcloud_talk_turn_port }}
+          hostPort: {{ nextcloud_talk_turn_port }}
           protocol: TCP
-        - containerPort: {{ NEXTCLOUD_TALK_TURN_PORT }}
-          hostPort: {{ NEXTCLOUD_TALK_TURN_PORT }}
+        - containerPort: {{ nextcloud_talk_turn_port }}
+          hostPort: {{ nextcloud_talk_turn_port }}
           protocol: UDP
   volumes:
     - hostPath:

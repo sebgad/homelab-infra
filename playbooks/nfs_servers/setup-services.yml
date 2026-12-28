@@ -22,9 +22,9 @@
 
     - name: Check the scanner's address is set
       ansible.builtin.assert:
-        that: NFS_SERVER_SCANNER_HOST | default('') | length > 0
+        that: nfs_server_scanner_host | default('') | length > 0
         fail_msg: >-
-          Set NFS_SERVER_SCANNER_HOST in group_vars/nfs_servers/env.yml to the
+          Set nfs_server_scanner_host in group_vars/nfs_servers/env.yml to the
           scanner's IP; scan-to-FTP is only allowed from there.
       tags: ['ufw']
 
@@ -34,7 +34,7 @@
         from_ip: "{{ item.0 }}"
         to_port: "{{ item.1 }}"
         proto: tcp
-      loop: "{{ ADMIN_HOSTS | product(['22', '9090']) | list }}"
+      loop: "{{ admin_hosts | product(['22', '9090']) | list }}"
       tags: ['ufw']
 
     - name: Allow NFS from the LAN clients
@@ -43,7 +43,7 @@
         from_ip: "{{ item }}"
         to_port: "2049"
         proto: tcp
-      loop: "{{ NFS_SERVER_LAN_CLIENTS }}"
+      loop: "{{ nfs_server_lan_clients }}"
       tags: ['ufw']
 
     - name: Allow rpcbind from the clients that probe it
@@ -52,7 +52,7 @@
         from_ip: "{{ item }}"
         to_port: "111"
         proto: tcp
-      loop: "{{ NFS_SERVER_RPCBIND_CLIENTS }}"
+      loop: "{{ nfs_server_rpcbind_clients }}"
       tags: ['ufw']
 
     # NFS over the host-internal storage network (vmbr1): podman-server to
@@ -60,8 +60,8 @@
     - name: Allow NFS from podman-server over the storage network
       community.general.ufw:
         rule: allow
-        from_ip: "{{ STORAGE_NFS_CLIENT }}"
-        to_ip: "{{ STORAGE_NFS_SERVER }}"
+        from_ip: "{{ storage_nfs_client }}"
+        to_ip: "{{ storage_nfs_server }}"
         to_port: "2049"
         proto: tcp
       tags: ['ufw']
@@ -70,8 +70,8 @@
     - name: Allow NFS from identity-server over its storage network
       community.general.ufw:
         rule: allow
-        from_ip: "{{ IDENTITY_NFS_CLIENT }}"
-        to_ip: "{{ IDENTITY_NFS_SERVER }}"
+        from_ip: "{{ identity_nfs_client }}"
+        to_ip: "{{ identity_nfs_server }}"
         to_port: "2049"
         proto: tcp
       tags: ['ufw']
@@ -79,7 +79,7 @@
     - name: Allow scan-to-FTP from the scanner
       community.general.ufw:
         rule: allow
-        from_ip: "{{ NFS_SERVER_SCANNER_HOST }}"
+        from_ip: "{{ nfs_server_scanner_host }}"
         to_port: "{{ item }}"
         proto: tcp
       loop:
@@ -92,7 +92,7 @@
     - name: Remove the LAN-wide rules
       community.general.ufw:
         rule: allow
-        from_ip: "{{ LAN_SUBNET }}"
+        from_ip: "{{ lan_subnet }}"
         to_port: "{{ item }}"
         proto: tcp
         delete: true
@@ -102,7 +102,7 @@
     - name: Remove the storage-network-wide rules
       community.general.ufw:
         rule: allow
-        from_ip: "{{ STORAGE_NETWORK.cidr }}"
+        from_ip: "{{ storage_network.cidr }}"
         to_port: "{{ item }}"
         proto: tcp
         delete: true
@@ -179,7 +179,7 @@
 
     - name: Create the scans folder
       ansible.builtin.file:
-        path: "{{ NFS_SERVER_SCAN_MOVER.source_dir }}"
+        path: "{{ nfs_server_scan_mover.source_dir }}"
         state: directory
         owner: brotherscan
         group: network-share-homelab
@@ -195,7 +195,7 @@
 
     - name: Install document-mover via pip
       ansible.builtin.pip:
-        name: "document-mover=={{ NFS_SERVER_SCAN_MOVER.version }}"
+        name: "document-mover=={{ nfs_server_scan_mover.version }}"
         virtualenv: /root/.venv
       tags: ['move-scans']
 
@@ -210,15 +210,15 @@
         content: |
           [Unit]
           Description=Move PDFs from scan folder to paperless consume folder. Merge PDFs if double-sided.
-          RequiresMountsFor={{ NFS_SERVER_SCAN_MOVER.dest_dir }}
+          RequiresMountsFor={{ nfs_server_scan_mover.dest_dir }}
 
           [Service]
           Type=oneshot
           ExecStart=/root/.venv/bin/document-mover \
-            --source-dir {{ NFS_SERVER_SCAN_MOVER.source_dir }} \
-            --dest-dir {{ NFS_SERVER_SCAN_MOVER.dest_dir }} \
-            --user-id {{ NFS_SERVER_SCAN_MOVER.uid }} \
-            --group-id {{ NFS_SERVER_SCAN_MOVER.gid }} \
+            --source-dir {{ nfs_server_scan_mover.source_dir }} \
+            --dest-dir {{ nfs_server_scan_mover.dest_dir }} \
+            --user-id {{ nfs_server_scan_mover.uid }} \
+            --group-id {{ nfs_server_scan_mover.gid }} \
             --dual-side-prefix "double-sided"
       notify: Restart move-scans timer
       tags: ['move-scans']

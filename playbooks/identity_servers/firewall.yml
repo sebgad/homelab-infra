@@ -22,12 +22,12 @@
         from_ip: "{{ item }}"
         to_port: "22"
         proto: tcp
-      loop: "{{ ADMIN_HOSTS }}"
+      loop: "{{ admin_hosts }}"
 
     - name: Allow HTTP from the LAN, which redirects to HTTPS
       community.general.ufw:
         rule: allow
-        from_ip: "{{ LAN_SUBNET }}"
+        from_ip: "{{ lan_subnet }}"
         to_port: "80"
         proto: tcp
 
@@ -44,7 +44,7 @@
         from_ip: "{{ item }}"
         to_port: "636"
         proto: tcp
-      loop: "{{ IDENTITY_SERVER_LDAPS_CLIENTS }}"
+      loop: "{{ identity_server_ldaps_clients }}"
 
     - name: Enable UFW
       community.general.ufw:

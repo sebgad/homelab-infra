@@ -10,11 +10,11 @@
 - name: Network between nfs-server and podman-server
   ansible.builtin.import_playbook: storage-network.yml
   vars:
-    storage_network: "{{ STORAGE_NETWORK }}"
+    vm_network: "{{ storage_network }}"
     storage_netplan_id: storage
 
 - name: Network between nfs-server and identity-server
   ansible.builtin.import_playbook: storage-network.yml
   vars:
-    storage_network: "{{ IDENTITY_STORAGE_NETWORK }}"
+    vm_network: "{{ identity_storage_network }}"
     storage_netplan_id: storage-identity

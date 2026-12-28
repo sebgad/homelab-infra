@@ -47,7 +47,7 @@
         ssl_trusted_certificate_path: "{{ nginx_ssl_trusted_certificate_path | default(default_cert_path) }}"
         upstream_ssl: "{{ nginx_upstream_ssl | default(false) }}"
         lan_only: >-
-          {{ nginx_lan_only | default(domain is search('\.' ~ (DNS_ZONE.internal.name | regex_escape) ~ '$')) | bool }}
+          {{ nginx_lan_only | default(domain is search('\.' ~ (dns_zone.internal.name | regex_escape) ~ '$')) | bool }}
 
     - name: Enable nginx site
       ansible.builtin.file:

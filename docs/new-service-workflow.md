@@ -31,7 +31,7 @@ Before writing anything, know:
 | Container image(s) | pin the registry, e.g. `docker.io/…` |
 | Container port | the port the app listens on inside the pod |
 | Host port | must be unique across all services — see step 1 |
-| Domain | internal (`DNS_ZONE.internal`) or external (`DNS_ZONE.external`) |
+| Domain | internal (`dns_zone.internal`) or external (`dns_zone.external`) |
 | Persistent storage | if none, skip the ZFS/NFS plays entirely |
 | Secrets | anything sensitive goes into `vault.yml`, never `env.yml` |
 
@@ -48,12 +48,12 @@ through the nginx reverse proxy.
 
 ### Internal domains
 
-Internal names are served by BIND from `DNS_ZONE.internal.records` in
+Internal names are served by BIND from `dns_zone.internal.records` in
 [inventories/production/group_vars/all/env.yml](../inventories/production/group_vars/all/env.yml).
 Add an A record pointing at the podman server:
 
 ```yaml
-      - { name: "<service>", type: "A", value: "{{ PODMAN_SERVER_LAN_ADDRESS }}" }
+      - { name: "<service>", type: "A", value: "{{ podman_server_lan_address }}" }
 ```
 
 Apply with [playbooks/dns_servers/setup-dns-zones.yml](../playbooks/dns_servers/setup-dns-zones.yml).
@@ -63,9 +63,9 @@ Apply with [playbooks/dns_servers/setup-dns-zones.yml](../playbooks/dns_servers/
 HTTPS from the internet arrives at identity-server, which only passes on names it knows.
 **A public name that is missing from the list below is refused**, and it is not in the
 certificate either. In `group_vars/all/env.yml`,
-add `<service>.{{ ROOT_DOMAIN }}` to `PODMAN_SERVER_PUBLIC_NAMES`. The certificate, the
+add `<service>.{{ root_domain }}` to `podman_server_public_names`. The certificate, the
 forwarding, the public DNS record, the expiry alert and the name's LAN address
-(`DNS_SPLIT_HORIZON_ZONES`) all come from this list. With the LAN address, LAN clients
+(`dns_split_horizon_zones`) all come from this list. With the LAN address, LAN clients
 reach the app directly and not through the router.
 
 Then run, in this order:
@@ -100,7 +100,7 @@ A stateless service has nothing on `nfs_servers` and can leave it out.
 ```yaml
 ---
 # Domain(s) for <Service>
-<service>_domain: <service>.{{ DNS_ZONE.internal.name }}
+<service>_domain: <service>.{{ dns_zone.internal.name }}
 <service>_upstream_server: "127.0.0.1"
 <service>_upstream_port: <host-port>
 
@@ -272,7 +272,7 @@ Notes:
    `playbooks/vaultwarden/vaultwarden.yml` does.
 3. **Configure nginx** (`podman_servers`) — role `nginx-reverse-proxy` with
    `nginx_upstream_server: "{{ <service>_upstream_server }}:{{ <service>_upstream_port }}"`,
-   `nginx_domain`, and the three SSL paths from the matching `DNS_ZONE` entry.
+   `nginx_domain`, and the three SSL paths from the matching `dns_zone` entry.
 
 Tag every task so partial runs work. The established tags:
 
@@ -333,7 +333,7 @@ curl -I https://<service>.<zone>
 
 - [ ] Free host port chosen
 - [ ] Internal name: DNS A record added and zone applied
-- [ ] Public name: in `PODMAN_SERVER_PUBLIC_NAMES`, and the playbooks of step 2 run
+- [ ] Public name: in `podman_server_public_names`, and the playbooks of step 2 run
 - [ ] `[<service>:children]` group in the relevant `hosts.ini`
 - [ ] `group_vars/<service>/env.yml` with `<service>_`-prefixed vars
 - [ ] `group_vars/<service>/vault.yml` with `<service>_podman_secrets` (if needed)

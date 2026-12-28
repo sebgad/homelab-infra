@@ -38,24 +38,24 @@
   gather_facts: no
 
   vars:
-    nfs_server_vmid: "{{ PROXMOX_VMIDS.nfs_server }}"
+    nfs_server_vmid: "{{ proxmox_vmids.nfs_server }}"
     # nfs-server's addresses straight from the inventory -- its LAN A record
     # and its storage-network address -- not its DNS name, so finding the
     # storages does not depend on the DNS server being up and serving the
     # internal zone.
     nfs_server_names: >-
-      {{ DNS_ZONE.internal.records | selectattr('name', 'eq', 'nfs-server')
+      {{ dns_zone.internal.records | selectattr('name', 'eq', 'nfs-server')
          | selectattr('type', 'eq', 'A') | map(attribute='value') | list
-         + [STORAGE_NFS_SERVER] }}
+         + [storage_nfs_server] }}
     # Proxmox starts guests by ascending order and stops them in reverse. up=
     # is how long Proxmox waits before starting the next one: DNS has to
     # answer before nfs-server exports by name, NFS before podman mounts it.
     # identity-server comes before podman-server, whose apps log in through it.
     guest_startup:
-      - { name: dns-server, vmid: "{{ PROXMOX_VMIDS.dns_server }}", startup: "order=1,up=30" }
-      - { name: nfs-server, vmid: "{{ PROXMOX_VMIDS.nfs_server }}", startup: "order=2,up=60" }
-      - { name: identity-server, vmid: "{{ PROXMOX_VMIDS.identity_server }}", startup: "order=3,up=30" }
-      - { name: podman-server, vmid: "{{ PROXMOX_VMIDS.podman_server }}", startup: "order=4" }
+      - { name: dns-server, vmid: "{{ proxmox_vmids.dns_server }}", startup: "order=1,up=30" }
+      - { name: nfs-server, vmid: "{{ proxmox_vmids.nfs_server }}", startup: "order=2,up=60" }
+      - { name: identity-server, vmid: "{{ proxmox_vmids.identity_server }}", startup: "order=3,up=30" }
+      - { name: podman-server, vmid: "{{ proxmox_vmids.podman_server }}", startup: "order=4" }
     nfs_server_startup: "{{ (guest_startup | selectattr('name', 'eq', 'nfs-server') | first).startup }}"
     nfs_server_order: "{{ nfs_server_startup | regex_search('order=[0-9]+') | split('=') | last | int }}"
     hook_storage: local

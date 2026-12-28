@@ -5,7 +5,7 @@
 # Until 2026-12-24 the firewall was disabled, so the web UI, SSH, SPICE and
 # rpcbind answered the whole LAN and the storage bridge - every pod on
 # podman-server included, since pasta gives pods the LAN. Now only
-# proxmox_firewall_management_hosts (ADMIN_HOSTS) reach the management ports,
+# proxmox_firewall_management_hosts (admin_hosts) reach the management ports,
 # and the LAN may ping. Of the guests only podman-server is filtered, by
 # vm-address-filter.yml, which needs the datacenter switch set here. The other
 # NICs have no firewall=1, so it changes nothing for their traffic.
@@ -33,7 +33,7 @@
     proxmox_firewall_staging: /root/pve-firewall
     proxmox_firewall_live: /etc/pve/firewall/cluster.fw
     proxmox_firewall_rollback_unit: pve-firewall-rollback
-    proxmox_web_ui: "https://pve.{{ DNS_ZONE.internal.name }}:8006/"
+    proxmox_web_ui: "https://pve.{{ dns_zone.internal.name }}:8006/"
     proxmox_nfs_storage: nfs-server
 
   pre_tasks:

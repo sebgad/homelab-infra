@@ -5,11 +5,11 @@
   ansible.builtin.import_playbook: ../podman_servers/service-user-storage.yml
   vars:
     service_hosts: identity_servers
-    service_user: "{{ NETCUP_USER }}"
+    service_user: "{{ netcup_user }}"
     service_user_uid: "{{ netcup_user_uid | default('') }}"
     service_user_gid: "{{ netcup_user_gid | default('') }}"
     service_user_subid_start: "{{ netcup_user_subid_start | default('') }}"
-    service_datasets: "{{ NETCUP_DATASETS }}"
+    service_datasets: "{{ netcup_datasets }}"
 
 - name: Deploy Netcup via Podman
   hosts: identity_servers
@@ -22,48 +22,48 @@
     # ============================================================================
     - name: Ensure read permissions for podman user on k8s manifest directory
       ansible.builtin.file:
-        path: "{{ NETCUP_K8S_ROOT_PATH }}"
+        path: "{{ netcup_k8s_root_path }}"
         state: directory
         mode: '0755'
-        owner: "{{ NETCUP_USER }}"
-        group: "{{ NETCUP_USER }}"
+        owner: "{{ netcup_user }}"
+        group: "{{ netcup_user }}"
       become: yes
       tags: ['deploy-app']
 
     - name: Ensure k8s manifest directory exists
       ansible.builtin.file:
-        path: "{{ NETCUP_K8S_MANIFEST_PATH | dirname }}"
+        path: "{{ netcup_k8s_manifest_path | dirname }}"
         state: directory
         mode: '0744'
       become: true
-      become_user: "{{ NETCUP_USER }}"
+      become_user: "{{ netcup_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['k8s-manifest', 'deploy-app']
 
     - name: Generate Kubernetes deployment manifest from template
       become: true
-      become_user: "{{ NETCUP_USER }}"
+      become_user: "{{ netcup_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       ansible.builtin.template:
         src: templates/k8s/deployment.yml.j2
-        dest: "{{ NETCUP_K8S_MANIFEST_PATH }}"
+        dest: "{{ netcup_k8s_manifest_path }}"
         mode: '0644'
       vars:
-        k8s_nfs_mounts: "{{ NETCUP_DATASETS }}"
-        webserver_mountpoint_root: "/{{ NETCUP_FAST_DATASET_ROOT }}"
-        domain: "{{ NETCUP_DOMAIN }}"
+        k8s_nfs_mounts: "{{ netcup_datasets }}"
+        webserver_mountpoint_root: "/{{ netcup_fast_dataset_root }}"
+        domain: "{{ netcup_domain }}"
       tags: ['k8s-manifest', 'deploy-app']
 
     - name: Generate config.php file from template
       become: true
-      become_user: "{{ NETCUP_USER }}"
+      become_user: "{{ netcup_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       ansible.builtin.template:
         src: templates/config.php.j2
-        dest: "{{ NETCUP_DATASETS.config.nfs.client_mount_point }}/config.php"
+        dest: "{{ netcup_datasets.config.nfs.client_mount_point }}/config.php"
         mode: '0600'
       diff: false # the file carries the Netcup API key and password
       register: netcup_config
@@ -71,7 +71,7 @@
 
     - name: Change file permissions for config.php
       ansible.builtin.file:
-        path: "{{ NETCUP_DATASETS.config.nfs.client_mount_point }}/config.php"
+        path: "{{ netcup_datasets.config.nfs.client_mount_point }}/config.php"
         mode: '0600'
         owner: "{{ podman_user_uid }}"
         group: "{{ podman_user_uid }}"
@@ -87,17 +87,17 @@
         name: podman/kube-unit
         tasks_from: main
       become: true
-      become_user: "{{ NETCUP_USER }}"
+      become_user: "{{ netcup_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       vars:
-        kube_manifest_file: "{{ NETCUP_K8S_MANIFEST_PATH }}"
-        kube_unit_path: "{{ NETCUP_USER_HOME }}/.config/containers/systemd/{{ NETCUP_APP_NAME }}.kube"
+        kube_manifest_file: "{{ netcup_k8s_manifest_path }}"
+        kube_unit_path: "{{ netcup_user_home }}/.config/containers/systemd/{{ netcup_app_name }}.kube"
         # The same dict the manifest above turns into hostPath volumes, so the
         # unit waits for those shares to be mounted before podman resolves the
         # bind mounts. This playbook builds its kube unit itself rather than
         # through podman/deploy-app, so it has to pass this on its own.
-        kube_nfs_mounts: "{{ NETCUP_DATASETS }}"
+        kube_nfs_mounts: "{{ netcup_datasets }}"
 
       tags: ['podman-kube-unit', 'deploy-app']
 
@@ -106,7 +106,7 @@
         daemon_reload: yes
         scope: user
       become: true
-      become_user: "{{ NETCUP_USER }}"
+      become_user: "{{ netcup_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['podman-kube-unit', 'deploy-app']
@@ -125,18 +125,18 @@
         name: podman/deploy-app
         tasks_from: user-uid
       vars:
-        app_user: "{{ NETCUP_USER }}"
+        app_user: "{{ netcup_user }}"
       tags: ['podman-kube-start']
 
     # config.php is mounted on its own, so a running pod keeps the old file.
     - name: Start kube service as podman user
       ansible.builtin.systemd:
-        name: "{{ NETCUP_APP_NAME }}"
+        name: "{{ netcup_app_name }}"
         state: "{{ 'restarted' if netcup_config is defined and netcup_config is changed else 'started' }}"
         enabled: yes
         scope: user
       become: true
-      become_user: "{{ NETCUP_USER }}"
+      become_user: "{{ netcup_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ podman_user_uid }}"
       tags: ['podman-kube-start', 'deploy-app']

@@ -3,7 +3,7 @@
 # page, and whether the client's address survives both nginx servers.
 #
 # Renders the real templates and serves them from two nginx containers. A client
-# inside LAN_SUBNET (see vars.yml) stands for the LAN, one outside it for the
+# inside lan_subnet (see vars.yml) stands for the LAN, one outside it for the
 # internet. Needs podman, openssl and uv; touches nothing outside its containers.
 #
 #   bash tests/https-entry/run.sh
@@ -206,7 +206,7 @@ for from in internet lan; do
     $(at nextcloud.ex.test $podman_server) https://nextcloud.ex.test/
 done
 
-# podman-server is inside LAN_SUBNET, but a break-in there must not reach the
+# podman-server is inside lan_subnet, but a break-in there must not reach the
 # admin page. The page itself stays open to it, for the apps' logins.
 check "vaultwarden /admin" podman 403 "" $(at vaultwarden.ex.test $identity_server) https://vaultwarden.ex.test/admin
 check "vaultwarden" podman 200 "identity-server host=vaultwarden.ex.test CLIENT" \

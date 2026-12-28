@@ -9,7 +9,7 @@ NFS server's address there. Neither side uses DNS for this.
 - Network: [playbooks/proxmox_servers/setup-network.yml](../playbooks/proxmox_servers/setup-network.yml)
 - Exports: [roles/storage/zfs-nfs](../roles/storage/zfs-nfs), mounts: [roles/storage/nfs](../roles/storage/nfs)
 - Firewall rule: [playbooks/nfs_servers/setup-services.yml](../playbooks/nfs_servers/setup-services.yml) (tag `ufw`)
-- Addresses: `STORAGE_NETWORK` in `inventories/<env>/group_vars/all/env.yml`
+- Addresses: `storage_network` in `inventories/<env>/group_vars/all/env.yml`
 
 ## Why
 
@@ -25,7 +25,7 @@ NFS server's address there. Neither side uses DNS for this.
 
 ```yaml
 # inventories/<env>/group_vars/all/env.yml
-STORAGE_NETWORK:
+storage_network:
   bridge: vmbr1
   cidr: <subnet>
   mtu: 1500
@@ -37,16 +37,16 @@ STORAGE_NETWORK:
     nfs_server: <vmid>
     podman_server: <vmid>
 
-STORAGE_NFS_SERVER: "{{ STORAGE_NETWORK.addresses.nfs_server | split('/') | first }}"
-STORAGE_NFS_CLIENT: "{{ STORAGE_NETWORK.addresses.podman_server | split('/') | first }}"
+storage_nfs_server: "{{ storage_network.addresses.nfs_server | split('/') | first }}"
+storage_nfs_client: "{{ storage_network.addresses.podman_server | split('/') | first }}"
 ```
 
 `group_vars/podman_servers` passes the two plain addresses on to every dataset of the
 services there, so a dataset names neither:
 
 ```yaml
-service_nfs_server: "{{ STORAGE_NFS_SERVER }}"
-service_nfs_client: "{{ STORAGE_NFS_CLIENT }}"
+service_nfs_server: "{{ storage_nfs_server }}"
+service_nfs_client: "{{ storage_nfs_client }}"
 ```
 
 `group_vars/identity_servers` does the same with the addresses of the second bridge.
@@ -68,14 +68,14 @@ mount the password database. On a bridge podman-server has no NIC on, it cannot.
 It has the same shape, without an address for the Proxmox host:
 
 ```yaml
-IDENTITY_STORAGE_NETWORK:     # bridge, cidr, mtu, addresses, vms, as above
+identity_storage_network:     # bridge, cidr, mtu, addresses, vms, as above
 
-IDENTITY_NFS_SERVER: ...      # the NFS server's address on it
-IDENTITY_NFS_CLIENT: ...      # identity-server's
+identity_nfs_server: ...      # the NFS server's address on it
+identity_nfs_client: ...      # identity-server's
 ```
 
 Datasets of services in the group `identity_servers` use these two instead of the
-`STORAGE_NFS_*` ones. `setup-network.yml` sets up both bridges.
+`storage_nfs_*` ones. `setup-network.yml` sets up both bridges.
 
 ## The address filter
 
@@ -102,7 +102,7 @@ minutes if podman-server cannot be reached or loses its storage.
 | Tag | What it does |
 | --- | --- |
 | `storage-bridge` | writes the bridge to `/etc/network/interfaces.d/<bridge>` on the Proxmox host and applies it with `ifreload -a`, which leaves vmbr0 and the running VMs alone |
-| `storage-nic` | hot-plugs a virtio NIC on the bridge into each VM in `STORAGE_NETWORK.vms` (`qm set --netN`) and reads its MAC back |
+| `storage-nic` | hot-plugs a virtio NIC on the bridge into each VM in `storage_network.vms` (`qm set --netN`) and reads its MAC back |
 | `storage-guest` | addresses that NIC inside each VM with `/etc/netplan/60-storage.yaml`, matched by MAC; turns off cloud-init's network config; checks the link by ARP |
 
 `storage-guest` needs the MACs that `storage-nic` reads, so those tasks run under both
@@ -129,14 +129,14 @@ The first NFS mount at boot decides which address that connection uses. Hence:
 
 - Moving one service at a time doesn't work. Unmounting a share and mounting it again
   by the new address keeps it on the old connection.
-- Every `fstab` entry has to name `STORAGE_NFS_SERVER` before the podman server boots.
+- Every `fstab` entry has to name `storage_nfs_server` before the podman server boots.
   An entry left on the LAN name either pulls every mount onto the LAN, where the
   exports refuse them, or is refused itself.
-- Changing addresses means changing them in `STORAGE_NETWORK`, running each service's
+- Changing addresses means changing them in `storage_network`, running each service's
   `create-zfs-datasets` and `create-nfs-mounts`, and then rebooting the podman server
   once.
 
-Check it on the podman server. This should list only `STORAGE_NFS_SERVER`, once per mount:
+Check it on the podman server. This should list only `storage_nfs_server`, once per mount:
 
 ```bash
 findmnt -t nfs4 -n -o SOURCE | cut -d: -f1 | sort | uniq -c
@@ -155,7 +155,7 @@ The address actually in use is `addr=` in `findmnt -o OPTIONS`.
 ## Changing exports safely
 
 Each `zfs set sharenfs` on the NFS server reloads **all** exports, not just the one
-being set. Exports listing only `STORAGE_NFS_CLIENT` are immune to DNS problems. A
+being set. Exports listing only `storage_nfs_client` are immune to DNS problems. A
 reload can still slow everyone down while `exportfs` waits on any hostname that doesn't
 resolve. Keep stale hostnames out of `sharenfs`.
 

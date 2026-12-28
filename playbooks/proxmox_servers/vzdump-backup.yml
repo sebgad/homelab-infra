@@ -36,18 +36,18 @@
     vzdump_copy_script: /usr/local/sbin/vzdump-copy-to-nfs.sh
     vzdump_copy_keep: 3
     vzdump_excluded_disks:
-      - { vmid: "{{ PROXMOX_VMIDS.nfs_server }}", disk: scsi1 }
+      - { vmid: "{{ proxmox_vmids.nfs_server }}", disk: scsi1 }
     vzdump_jobs:
       - id: backup-nfs-server
         schedule: "sun 22:00"
         storage: local
-        vmid: "{{ PROXMOX_VMIDS.nfs_server }}"
+        vmid: "{{ proxmox_vmids.nfs_server }}"
         keep_last: 1
         script: "{{ vzdump_copy_script }}"
       - id: backup-guests
         schedule: "sun 22:30"
         storage: "{{ vzdump_nfs_storage }}"
-        vmid: "{{ PROXMOX_VMIDS.dns_server }},{{ PROXMOX_VMIDS.podman_server }}"
+        vmid: "{{ proxmox_vmids.dns_server }},{{ proxmox_vmids.podman_server }}"
         keep_last: 3
 
   tasks:

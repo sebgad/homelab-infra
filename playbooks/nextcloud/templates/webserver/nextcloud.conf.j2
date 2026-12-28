@@ -16,7 +16,7 @@ upstream nextcloud-upstream {
 server {
     listen 80;
     listen [::]:80;
-    server_name {{ NEXTCLOUD_DOMAIN }};
+    server_name {{ nextcloud_domain }};
 
     location / {
         return 301 https://$server_name$request_uri;
@@ -33,12 +33,12 @@ server {
 {% endfor %}
     http2 on;
 
-    server_name {{ NEXTCLOUD_DOMAIN }};
+    server_name {{ nextcloud_domain }};
 
     # SSL Certificates
-    ssl_certificate {{ DNS_ZONE.external.ssl_certificate }};
-    ssl_certificate_key {{ DNS_ZONE.external.ssl_certificate_key }};
-    ssl_trusted_certificate {{ DNS_ZONE.external.ssl_trusted_certificate }};
+    ssl_certificate {{ dns_zone.external.ssl_certificate }};
+    ssl_certificate_key {{ dns_zone.external.ssl_certificate_key }};
+    ssl_trusted_certificate {{ dns_zone.external.ssl_trusted_certificate }};
 
     # Prevent nginx HTTP Server Detection
     server_tokens off;
@@ -169,8 +169,8 @@ server {
     location ~ ^/(?:\.|autotest|occ|issue|indie|db_|console)                { return 404; }
 
     # Logging
-    access_log /var/log/nginx/{{ NEXTCLOUD_DOMAIN }}.access.log;
-    error_log /var/log/nginx/{{ NEXTCLOUD_DOMAIN }}.error.log warn;
+    access_log /var/log/nginx/{{ nextcloud_domain }}.access.log;
+    error_log /var/log/nginx/{{ nextcloud_domain }}.error.log warn;
 
 
     location / {
@@ -196,7 +196,7 @@ server {
     # Listed first only for readability -- nginx picks the longest matching
     # prefix, so this wins over the block below regardless of order.
     location ^~ /standalone-signaling/spreed {
-        proxy_pass http://127.0.0.1:{{ NEXTCLOUD_TALK_SIGNALING_PORT }}/spreed;
+        proxy_pass http://127.0.0.1:{{ nextcloud_talk_signaling_port }}/spreed;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "Upgrade";
@@ -210,7 +210,7 @@ server {
     }
 
     location ^~ /standalone-signaling/ {
-        proxy_pass http://127.0.0.1:{{ NEXTCLOUD_TALK_SIGNALING_PORT }}/;
+        proxy_pass http://127.0.0.1:{{ nextcloud_talk_signaling_port }}/;
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -233,7 +233,7 @@ server {
     # static files
     location ^~ /browser {
         location ~* ^/browser/[^/]+/+admin/ {
-{% for source in [LAN_SUBNET, '127.0.0.1', '::1'] %}
+{% for source in [lan_subnet, '127.0.0.1', '::1'] %}
             allow {{ source }};
 {% endfor %}
             deny all;
@@ -263,7 +263,7 @@ server {
     # would otherwise also match /cool/adminws/ws, and ^/(c|l)ool takes
     # /lool/... and /cool/getMetrics.
     location ~* ^/(c|l)ool/+(adminws|getMetrics) {
-{% for source in [LAN_SUBNET, '127.0.0.1', '::1'] %}
+{% for source in [lan_subnet, '127.0.0.1', '::1'] %}
         allow {{ source }};
 {% endfor %}
         deny all;

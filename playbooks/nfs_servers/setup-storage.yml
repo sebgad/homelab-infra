@@ -543,7 +543,7 @@
     - name: Create zfs-autobackup key file
       ansible.builtin.copy:
         content: |
-          {{ ZFS_AUTOBACKUP_KEY }}
+          {{ zfs_autobackup_key }}
         dest: /root/zfs-autobackup.key
         owner: root
         group: root

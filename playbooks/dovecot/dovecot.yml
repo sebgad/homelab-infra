@@ -35,7 +35,7 @@
     - name: Create ufw allow rules for dovecot ports from LAN
       community.general.ufw:
         rule: allow
-        from_ip: "{{ LAN_SUBNET }}"
+        from_ip: "{{ lan_subnet }}"
         port: "{{ item }}"
         proto: tcp
       loop:
@@ -61,18 +61,18 @@
     # the begin and end line were identical. Drop that legacy block once.
     - name: Remove the legacy mailserver certificate block from the post_install hook
       ansible.builtin.blockinfile:
-        path: "{{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"
+        path: "{{ shared_cert_directory }}/mail.{{ dns_zone.internal.name }}/post_install.sh"
         marker: "# Install mailserver certificates"
         state: absent
       tags: ['generate-certificates']
 
     - name: Add block in post_install hook for mailserver service
       ansible.builtin.blockinfile:
-        path: "{{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"
+        path: "{{ shared_cert_directory }}/mail.{{ dns_zone.internal.name }}/post_install.sh"
         mode: '0644'
         create: yes
         block: |
-          CERT_SRC="{{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}"
+          CERT_SRC="{{ shared_cert_directory }}/mail.{{ dns_zone.internal.name }}"
           CERT_DST="{{ dovecot_datasets['dovecot-certs'].nfs.client_mount_point }}"
 
           # The certs dataset is exported all_squash with anonuid/anongid of the
@@ -96,7 +96,7 @@
     # once.
     # Inline, not a handler: it must run once now, even if a later task fails.
     - name: Install the freshly issued certificate into the dovecot certs mount  # noqa: no-handler
-      ansible.builtin.command: "sh {{ SHARED_CERT_DIRECTORY }}/mail.{{ DNS_ZONE.internal.name }}/post_install.sh"
+      ansible.builtin.command: "sh {{ shared_cert_directory }}/mail.{{ dns_zone.internal.name }}/post_install.sh"
       when: dovecot_cert_hook is changed
       changed_when: true
       tags: ['generate-certificates']

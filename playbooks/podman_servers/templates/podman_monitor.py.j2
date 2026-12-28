@@ -240,10 +240,10 @@ class PodmanMonitor:
 
 if __name__ == "__main__":
     monitor = PodmanMonitor(
-        broker="{{ PODMAN_MONITOR_MQTT_BROKER }}",
-        port={{ PODMAN_MONITOR_MQTT_PORT }},
-        username="{{ PODMAN_MONITOR_MQTT_USERNAME }}",
-        password="{{ PODMAN_MONITOR_MQTT_PASSWORD }}",
+        broker="{{ podman_monitor_mqtt_broker }}",
+        port={{ podman_monitor_mqtt_port }},
+        username="{{ podman_monitor_mqtt_username }}",
+        password="{{ podman_monitor_mqtt_password }}",
         users={{ podman_monitor_users | to_json }},
     )
     monitor.run()

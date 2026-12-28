@@ -43,13 +43,13 @@ spec:
       - name: GF_AUTH_GENERIC_OAUTH_SCOPES
         value: "openid profile email entitlements"
       - name: GF_AUTH_GENERIC_OAUTH_AUTH_URL
-        value: https://authentik.{{ DNS_ZONE.external.name }}/application/o/authorize/
+        value: https://authentik.{{ dns_zone.external.name }}/application/o/authorize/
       - name: GF_AUTH_GENERIC_OAUTH_TOKEN_URL
-        value: https://authentik.{{ DNS_ZONE.external.name }}/application/o/token/
+        value: https://authentik.{{ dns_zone.external.name }}/application/o/token/
       - name: GF_AUTH_GENERIC_OAUTH_API_URL
-        value: https://authentik.{{ DNS_ZONE.external.name }}/application/o/userinfo/
+        value: https://authentik.{{ dns_zone.external.name }}/application/o/userinfo/
       - name: GF_AUTH_SIGNOUT_REDIRECT_URL
-        value: https://authentik.{{ DNS_ZONE.external.name }}/application/o/{{ monitoring_grafana_app_name }}/end-session/
+        value: https://authentik.{{ dns_zone.external.name }}/application/o/{{ monitoring_grafana_app_name }}/end-session/
       - name: GF_AUTH_OAUTH_AUTO_LOGIN
         value: "true"
       # Auto login only redirects; /login?disableAutoLogin=true still showed

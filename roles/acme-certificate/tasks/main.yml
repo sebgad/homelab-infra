@@ -121,9 +121,9 @@
     create: true
     mode: '0600'
   loop:
-    - { name: SAVED_NC_Apikey, value: "{{ NETCUP_API_KEY }}" }
-    - { name: SAVED_NC_Apipw, value: "{{ NETCUP_API_PASSWORD }}" }
-    - { name: SAVED_NC_CID, value: "{{ NETCUP_CID }}" }
+    - { name: SAVED_NC_Apikey, value: "{{ netcup_api_key }}" }
+    - { name: SAVED_NC_Apipw, value: "{{ netcup_api_password }}" }
+    - { name: SAVED_NC_CID, value: "{{ netcup_cid }}" }
   no_log: true
 
 # The credentials go through stdin: with become, environment: ends up on the
@@ -141,9 +141,9 @@
         -d "{{ acme_domain }}"{% for name in acme_alt_names %} -d "{{ name }}"{% endfor %}
 
     stdin: |
-      {{ NETCUP_API_KEY }}
-      {{ NETCUP_API_PASSWORD }}
-      {{ NETCUP_CID }}
+      {{ netcup_api_key }}
+      {{ netcup_api_password }}
+      {{ netcup_cid }}
   environment:
     LE_WORKING_DIR: "{{ acme_home }}"
   no_log: true

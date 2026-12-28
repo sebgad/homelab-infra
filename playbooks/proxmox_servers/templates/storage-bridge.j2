@@ -1,15 +1,15 @@
 # {{ ansible_managed }}
-# Host-internal storage network (STORAGE_NETWORK in group_vars/all/env.yml).
+# Host-internal storage network (storage_network in group_vars/all/env.yml).
 # No bridge-ports: nothing outside this host can reach it. No bridge-fd (only
 # meaningful with STP) and no mtu (a bridge takes its ports' MTU; set it on the
 # VM NICs instead) -- ifupdown2 warns about both here.
 
-auto {{ storage_network.bridge }}
-{% if storage_network.addresses.proxmox | default(none) %}
-iface {{ storage_network.bridge }} inet static
-    address {{ storage_network.addresses.proxmox }}
+auto {{ vm_network.bridge }}
+{% if vm_network.addresses.proxmox | default(none) %}
+iface {{ vm_network.bridge }} inet static
+    address {{ vm_network.addresses.proxmox }}
 {% else %}
-iface {{ storage_network.bridge }} inet manual
+iface {{ vm_network.bridge }} inet manual
 {% endif %}
     bridge-ports none
     bridge-stp off
