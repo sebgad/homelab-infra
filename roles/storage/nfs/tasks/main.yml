@@ -53,9 +53,6 @@
       item.value.zfs.group | int - 1) }}
     mode: "{{ item.value.zfs.mode.directory | default('0755') }}"
   loop: "{{ datasets | dict2items }}"
-  when: datasets is defined
-  register: nfs_mount_dirs
-  ignore_errors: yes
 
 # ============================================================================
 # Add NFS entries to fstab
@@ -78,7 +75,6 @@
     nfs_entry_options: >-
       {{ (nfs_opts_given + (nfs_ordering_mount_options | zip(nfs_ordering_mount_options | map('regex_replace', '=.*$',
       '') | list) | rejectattr('1', 'in', nfs_opts_keys) | map(attribute='0') | list)) | join(',') }}
-  register: fstab_result
 
 # ============================================================================
 # Retry NFS mounts that failed at boot
@@ -113,6 +109,9 @@
 # ============================================================================
 # Mount NFS shares
 # ============================================================================
+# On every run, not only after a change in fstab: a share can drop out later. One
+# that is mounted already is left alone. A share that fails stops the run after the
+# others were tried, or the pod would start on the empty directory underneath.
 - name: Mount NFS shares
   ansible.posix.mount:
     name: "{{ item.value.nfs.client_mount_point }}"
@@ -121,9 +120,7 @@
     opts: "{{ nfs_entry_options }}"
     state: mounted
   loop: "{{ datasets | dict2items }}"
-  when:
-    - datasets is defined
-    - fstab_result is changed
+  timeout: "{{ nfs_mount_timeout }}"
   vars:
     nfs_opts_given: "{{ (item.value.nfs.options | default(nfs_default_mount_options)).split(',') | select | list }}"
     nfs_opts_keys: "{{ nfs_opts_given | map('regex_replace', '=.*$', '') | list }}"
@@ -131,19 +128,31 @@
     nfs_entry_options: >-
       {{ (nfs_opts_given + (nfs_ordering_mount_options | zip(nfs_ordering_mount_options | map('regex_replace', '=.*$',
       '') | list) | rejectattr('1', 'in', nfs_opts_keys) | map(attribute='0') | list)) | join(',') }}
-  register: nfs_mounts
-  ignore_errors: yes
 
 # ============================================================================
 # Verify NFS mounts
 # ============================================================================
-- name: Verify NFS mounts
-  ansible.builtin.command: findmnt --noheadings --types nfs,nfs4
-  register: datasets_status
-  failed_when: false
+# The task above does not notice another share at the same place: a dataset that was
+# renamed in the inventory stays mounted from the old one until it is unmounted. Only
+# the dataset is compared, as a new server address takes effect at the next reboot.
+- name: Look up what is mounted
+  ansible.builtin.command:
+    argv: [findmnt, -n, -o, SOURCE, --mountpoint, "{{ item.value.nfs.client_mount_point }}"]
+  loop: "{{ datasets | dict2items }}"
+  register: nfs_mounts
   changed_when: false
+  failed_when: false
 
-- name: Display NFS mount status
-  ansible.builtin.debug:
-    msg: "{{ datasets_status.stdout_lines }}"
-  when: datasets_status.stdout_lines | length > 0
+- name: Stop unless every share is mounted from its dataset
+  ansible.builtin.assert:
+    that: nfs_source is search(':/' ~ (item.item.value.zfs.dataset | regex_escape) ~ '$')
+    fail_msg: >-
+      {{ item.item.value.nfs.client_mount_point }} should be mounted from {{ item.item.value.zfs.dataset }}, but it is
+      {{ ('mounted from ' ~ nfs_source) if nfs_source else 'not mounted' }}
+    quiet: true
+  loop: "{{ nfs_mounts.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  when: item is not skipped
+  vars:
+    nfs_source: "{{ item.stdout_lines | default([]) | last | default('') }}"

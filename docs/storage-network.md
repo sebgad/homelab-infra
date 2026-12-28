@@ -136,6 +136,12 @@ The first NFS mount at boot decides which address that connection uses. Hence:
   `create-zfs-datasets` and `create-nfs-mounts`, and then rebooting the podman server
   once.
 
+`create-nfs-mounts` mounts whatever is missing and stops the run, naming the share, if
+one cannot be mounted or something else is mounted in its place. A dataset that got a new
+name in the inventory stays mounted from the old one, so stop the pod and unmount the
+share by hand first. A changed server address is not reported; it takes effect with the
+reboot.
+
 Check it on the podman server. This should list only `storage_nfs_server`, once per mount:
 
 ```bash

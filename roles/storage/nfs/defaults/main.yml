@@ -19,6 +19,10 @@ nfs_ordering_mount_options:
   - '_netdev'
   - 'x-systemd.mount-timeout=30'
 
+# How many seconds one share may take to mount before the run gives up on it.
+# Without this, mount tries a server that does not answer for two minutes.
+nfs_mount_timeout: 60
+
 # nfs-mount-retry.service keeps starting the fstab NFS mounts that failed at
 # boot until all are up or this many seconds have passed. The pods' mount guard
 # (kube_mount_guard_timeout in podman/kube-unit) must outlast it, or a pod gives
