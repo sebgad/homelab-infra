@@ -48,7 +48,7 @@
   when: acme_cloned is not skipped
 
 - name: Install acme.sh
-  ansible.builtin.shell: cd /tmp/acme.sh && ./acme.sh --install --home {{ acme_home }}
+  ansible.builtin.shell: cd /tmp/acme.sh && ./acme.sh --install --nocron --home {{ acme_home }}
   environment:
     LE_WORKING_DIR: "{{ acme_home }}"
   when: acme_cloned is not skipped
@@ -307,3 +307,19 @@
     enabled: yes
     state: started
     daemon_reload: yes
+
+# Installations from before --nocron have both. The timer logs to the journal and
+# catches up after a reboot, cron does neither.
+- name: Look for the cron job acme.sh used to install
+  ansible.builtin.command: crontab -l
+  register: acme_crontab
+  changed_when: false
+  failed_when: false # there may be no crontab at all
+
+- name: Remove the cron job, the timer does the renewals
+  ansible.builtin.command:
+    argv: ["{{ acme_home }}/acme.sh", --uninstall-cronjob, --home, "{{ acme_home }}"]
+  environment:
+    LE_WORKING_DIR: "{{ acme_home }}"
+  when: acme_crontab.stdout | default('') is search('acme.sh"* --cron')
+  changed_when: true

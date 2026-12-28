@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the task of roles/acme-certificate that issues a certificate against a
 # stand-in for acme.sh, and checks how the timer unit is written and that a new
-# Netcup key reaches the renewals. Needs ansible.
+# Netcup key reaches the renewals and acme.sh's own cron job goes. Needs ansible.
 #
 #   bash tests/acme-issue.sh
 set -uo pipefail
@@ -89,6 +89,44 @@ check "a missing file is created, for the owner only" test "$(stat -c %a "$work/
 check "Ansible does not log the saving" grep -qx True "$work/save_no_log"
 check "nor shows a password in the diff" bash -c \
   "grep -q 'changed=[1-9]' '$work/first' && ! grep -qE 'word|quotes' '$work/first' '$work/third'"
+
+# acme.sh installs a cron job of its own, next to the timer.
+python3 - "$work" <<'P'
+import json, sys, yaml
+tasks = yaml.safe_load(open("roles/acme-certificate/tasks/main.yml"))
+cron = [t for t in tasks if "crontab" in json.dumps(t) or "uninstall-cronjob" in json.dumps(t)]
+yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": cron}], open(f"{sys.argv[1]}/cron.yml", "w"))
+names = [json.dumps(t) for t in tasks]
+timer = next(i for i, t in enumerate(tasks) if t.get("ansible.builtin.systemd", {}).get("name") == "acme-renew.timer")
+last = bool(cron) and all(tasks.index(t) > timer for t in cron)
+open(f"{sys.argv[1]}/cron_last", "w").write(str(last))
+open(f"{sys.argv[1]}/install", "w").write(next(n for n in names if "acme.sh --install " in n))
+P
+mkdir "$work/bin"
+cat >"$work/bin/crontab" <<'C'
+#!/bin/sh
+[ "$*" = -l ] || exit 2
+[ -s "$FAKE_CRONTAB" ] || { echo "no crontab for root" >&2; exit 1; }
+cat "$FAKE_CRONTAB"
+C
+chmod +x "$work/bin/crontab"
+cron() { # <the crontab>: sets $out and leaves the arguments acme.sh got in argv
+  rm -f "$work/argv"
+  printf '%s' "$1" >"$work/tab"
+  out=$(FAKE_CRONTAB="$work/tab" PATH="$work/bin:$PATH" ansible-playbook -i localhost, -c local \
+    -e "$defaults" -e "@$work/vars.json" "$work/cron.yml" </dev/null 2>&1 | tail -3)
+}
+cron '5 4 * * * other-job
+7 0,6,12,18 * * * "/root/.acme.sh"/acme.sh --cron --home "/root/.acme.sh" > /dev/null
+'
+check "acme.sh removes its cron job" grep -qx -- --uninstall-cronjob "$work/argv"
+cron '5 4 * * * other-job
+'
+check "another cron job is left alone" bash -c "[ ! -e '$work/argv' ] && grep -q 'ok=1 .*changed=0 .*failed=0' <<<'$out'"
+cron ''
+check "no crontab at all is fine" bash -c "[ ! -e '$work/argv' ] && grep -q 'ok=1 .*changed=0 .*failed=0' <<<'$out'"
+check "the timer runs before the cron job goes" grep -qx True "$work/cron_last"
+check "a new installation gets none" grep -q -- --nocron "$work/install"
 
 echo "$passed of $total passed"
 [ "$passed" = "$total" ]
