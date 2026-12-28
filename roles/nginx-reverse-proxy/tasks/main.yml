@@ -30,7 +30,7 @@
   block:
     - name: Generate nginx reverse proxy site configuration
       ansible.builtin.template:
-        src: nginx-site.conf.j2
+        src: "{{ nginx_vhost_template }}"
         dest: "/etc/nginx/sites-available/{{ app_name }}.conf"
         mode: '0644'
         backup: true

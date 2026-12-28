@@ -301,6 +301,11 @@ A task under a tag of its own that needs `podman_user_uid` looks it up with the 
 credential in the URL), and the security headers listed in
 [roles/nginx-reverse-proxy/defaults/main.yml](../roles/nginx-reverse-proxy/defaults/main.yml).
 
+If those are not enough, the app can bring a whole vhost of its own: put it in the
+playbook's `templates/` directory and name it in `nginx_vhost_template`, as
+[playbooks/nextcloud/nextcloud.yml](../playbooks/nextcloud/nextcloud.yml) does. It is
+tested and rolled back like any other.
+
 ### Connections to the LAN or to other services
 
 Service users reach the internet, DNS and the host's nginx (443). Everything else on

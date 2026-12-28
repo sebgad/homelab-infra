@@ -60,7 +60,17 @@ render $shared/nginx.conf.j2 "$p/nginx.conf"
 render $shared/proxy-protocol.conf.j2 "$p/conf.d/proxy-protocol.conf" "{\"nginx_proxy_protocol_from\": \"$identity_server\"}"
 render $shared/default-server.conf.j2 "$p/sites-enabled/default-server.conf" "{$listen}"
 render $shared/impressum.conf.j2 "$p/sites-enabled/impressum.conf" "{$listen, \"domain\": \"ex.test\"}"
-render playbooks/nextcloud/templates/webserver/nextcloud.conf.j2 "$p/sites-enabled/nextcloud.conf" "{$listen}"
+# The template nextcloud.yml names, so this notices when it installs another one.
+nextcloud=$(cd "$repo" && uv run python - <<'PY'
+import yaml
+plays = yaml.safe_load(open("playbooks/nextcloud/nextcloud.yml"))
+site = next(t["vars"] for p in plays for t in p.get("tasks", []) if "nginx_upstream_server" in t.get("vars", {}))
+own = site.get("nginx_vhost_template")
+print(f"playbooks/nextcloud/templates/{own}" if own else "roles/nginx-reverse-proxy/templates/nginx-site.conf.j2")
+PY
+)
+render "$nextcloud" "$p/sites-enabled/nextcloud.conf" \
+  "{$listen, \"site_name\": \"nextcloud\", \"domain\": \"nextcloud.ex.test\", \"lan_only\": false}"
 render $role "$p/sites-enabled/immich.conf" "{$listen, \"site_name\": \"immich\", \"domain\": \"immich.ex.test\", \"lan_only\": false}"
 render $role "$p/sites-enabled/home.conf" "{$listen, \"site_name\": \"home\", \"domain\": \"home.int.ex.test\", \"lan_only\": true}"
 
@@ -100,8 +110,7 @@ server {
     listen 127.0.0.1:9001;
     listen 127.0.0.1:9002;
     listen 127.0.0.1:9980;
-    listen 127.0.0.1:8083;
-    location / { return 200 "$host-server host=\$http_host client=\$http_x_real_ip"; }
+    location / { return 200 "$host-server port=\$server_port upgrade=\$http_upgrade host=\$http_host client=\$http_x_real_ip"; }
 }
 CONF
 done
@@ -171,14 +180,26 @@ for from in internet lan; do
   [ $from = lan ] && lan_only=200 || lan_only=403
 
   for name in nextcloud immich; do
-    check "$name through identity-server" $from 200 "podman-server host=$name.ex.test CLIENT" \
+    check "$name through identity-server" $from 200 "podman-server port=9001 upgrade= host=$name.ex.test CLIENT" \
       $(at $name.ex.test $identity_server) https://$name.ex.test/
   done
   for name in authentik vaultwarden; do
-    check "$name on identity-server" $from 200 "identity-server host=$name.ex.test CLIENT" \
+    check "$name on identity-server" $from 200 "identity-server port=9001 upgrade= host=$name.ex.test CLIENT" \
       $(at $name.ex.test $identity_server) https://$name.ex.test/
   done
   check "the apex through identity-server" $from 404 "" $(at ex.test $identity_server) https://ex.test/
+
+  # Collabora and the Talk signaling server have ports of their own.
+  for route in hosting/discovery=9980 standalone-signaling/api/v1/welcome=9002; do
+    check "nextcloud /${route%=*}" $from 200 "port=${route#*=} " \
+      $(at nextcloud.ex.test $identity_server) https://nextcloud.ex.test/${route%=*}
+  done
+
+  # Without the Upgrade header Collabora refuses to open a document.
+  for route in cool/ws cool/some-document/ws; do
+    check "the websocket at /$route" $from 200 "port=9980 upgrade=websocket " --http1.1 -H "Upgrade: websocket" \
+      $(at nextcloud.ex.test $identity_server) "https://nextcloud.ex.test/$route?WOPISrc=x"
+  done
 
   # Pages for the LAN only, on otherwise public names.
   check "vaultwarden /admin" $from $lan_only "" $(at vaultwarden.ex.test $identity_server) https://vaultwarden.ex.test/admin
@@ -202,14 +223,14 @@ for from in internet lan; do
   check "port 8443 without a PROXY header" $from tls "" \
     --resolve nextcloud.ex.test:8443:$podman_server https://nextcloud.ex.test:8443/
   check "an internal name on podman-server" $from $lan_only "" $(at home.int.ex.test $podman_server) https://home.int.ex.test/
-  check "a public name on podman-server" $from 200 "podman-server host=nextcloud.ex.test CLIENT" \
+  check "a public name on podman-server" $from 200 "podman-server port=9001 upgrade= host=nextcloud.ex.test CLIENT" \
     $(at nextcloud.ex.test $podman_server) https://nextcloud.ex.test/
 done
 
 # podman-server is inside lan_subnet, but a break-in there must not reach the
 # admin page. The page itself stays open to it, for the apps' logins.
 check "vaultwarden /admin" podman 403 "" $(at vaultwarden.ex.test $identity_server) https://vaultwarden.ex.test/admin
-check "vaultwarden" podman 200 "identity-server host=vaultwarden.ex.test CLIENT" \
+check "vaultwarden" podman 200 "identity-server port=9001 upgrade= host=vaultwarden.ex.test CLIENT" \
   $(at vaultwarden.ex.test $identity_server) https://vaultwarden.ex.test/
 
 wait

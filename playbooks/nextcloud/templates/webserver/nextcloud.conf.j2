@@ -8,7 +8,7 @@ map $arg_v $asset_immutable {
 # Upstream backend servers
 upstream nextcloud-upstream {
     zone nextcloud-upstream 64k;
-    server 127.0.0.1:8083 max_fails=3 fail_timeout=30s;
+    server {{ nginx_upstream_server }} max_fails=3 fail_timeout=30s;
     keepalive 32;
 }
 
@@ -275,8 +275,8 @@ server {
         proxy_read_timeout 36000s;
     }
 
-    # main websocket
-    location ~ ^/cool/(.*)/ws$ {
+    # main websocket: /cool/ws since Collabora 26.04, /cool/<document>/ws before
+    location ~ ^/cool/(.*/)?ws$ {
         proxy_pass http://127.0.0.1:9980;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "Upgrade";

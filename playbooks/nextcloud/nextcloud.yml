@@ -95,7 +95,8 @@
       vars:
         app_name: "{{ nextcloud_app_name }}"
         nginx_upstream_server: "{{ nextcloud_upstream_server }}:{{ nextcloud_upstream_port }}"
-        nginx_domain: "{{ nextcloud_domain }}"
+        # With the routes to Collabora and the Talk signaling server.
+        nginx_vhost_template: webserver/nextcloud.conf.j2
       tags: ['nginx-reverse-proxy']
 
 - name: Run and verify Nextcloud deployment

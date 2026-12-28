@@ -1,5 +1,10 @@
 ---
 default_cert_dir: "/etc/nginx/certs"
+
+# The vhost template. An app whose vhost needs more than the variables below can
+# name one from the templates/ directory of its own playbook, as nextcloud does.
+nginx_vhost_template: nginx-site.conf.j2
+
 nginx_ssl_enabled: true
 nginx_upstream_ssl: false
 client_body_buffer_size: "128k"

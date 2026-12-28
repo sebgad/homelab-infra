@@ -20,14 +20,16 @@ spec:
   # address"), and the host gateway is 169.254.1.2, so every CheckFileInfo
   # failed and no document opened. richdocuments instead hands Collabora
   # wopi_callback_url=http://localhost/, the webserver container in this same
-  # pod. That needs 127.0.0.1 in wopi_allowlist and localhost in
-  # trusted_domains. It also needs overwritecondaddr to exempt 127.0.0.1 from
-  # overwriteprotocol=https, or the settings preset URL Nextcloud hands back
-  # becomes https://localhost/, which nothing in the pod serves, and Collabora
-  # fails with "No child available". User requests arrive with the real client
-  # address, so they still get https. All four are set live with occ, not by
-  # this playbook. The webserver's fastcgi HTTPS param is turned off for the
-  # same 127.0.0.1 peer in webserver/nginx.conf, for the same reason.
+  # pod. That needs localhost in an aliasgroup of the office container, and
+  # 127.0.0.1 in wopi_allowlist and localhost in trusted_domains. It also
+  # needs overwritecondaddr to exempt 127.0.0.1 from overwriteprotocol=https,
+  # or the settings preset URL Nextcloud hands back becomes
+  # https://localhost/, which nothing in the pod serves, and Collabora fails
+  # with "No child available". User requests arrive with the real client
+  # address, so they still get https. Except for the aliasgroup, all of this
+  # is set live with occ, not by this playbook. The webserver's fastcgi HTTPS
+  # param is turned off for the same 127.0.0.1 peer in webserver/nginx.conf,
+  # for the same reason.
   #
   # The mail name gets the same treatment for the Mail app: it resolves to the
   # podman server's LAN address, which from inside a pasta pod is the pod
@@ -60,6 +62,10 @@ spec:
       env:
         - name: aliasgroup1
           value: '{{ domain }}:443'
+        # Where wopi_callback_url points, see above. Without it: "No authorized
+        # hosts found matching the target host [localhost]".
+        - name: aliasgroup2
+          value: 'http://localhost:80'
         - name: extra_params
           value: "--o:ssl.enable=false --o:ssl.termination=true"
         - name: username
