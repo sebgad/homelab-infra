@@ -105,7 +105,8 @@ same three images, with a seeded database rather than on the real one.
      pg_isready -U vaultwarden -d vaultwarden
    ```
 
-Everything below runs on podman-server. `podman` is the vaultwarden user's, so
+Everything below ran on podman-server (Vaultwarden moved to identity-server on
+2026-12-28). `podman` is the vaultwarden user's, so
 either prefix each command with
 `sudo -u vaultwarden XDG_RUNTIME_DIR=/run/user/$(id -u vaultwarden)` or drop
 into a shell as that user first; the commands are written bare for readability.

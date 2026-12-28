@@ -229,10 +229,14 @@ Run the infrastructure playbooks from the Playbook Runner dashboard, in dependen
 
 1. `dns_servers` → `setup-bind9.yml`, `setup-dns-zones.yml`
 2. `nfs_servers` → `setup-system.yml`, `setup-network.yml`, `setup-users.yml`, `setup-storage.yml`
-3. `identity_servers` → `identity-server-sites.yml`
+3. `identity_servers` → `identity-server-sites.yml`, with `--limit identity_server`
 4. `podman_servers` → `setup-system.yml`, `acme.yml`, `certificate-drop.yml`
 5. `identity_servers` → `certificates.yml`, which sends podman-server its certificates
 6. `podman_servers` → `reverse-proxy.yml`
+
+identity-server is rebuilt, never restored: it holds nothing that is not in this
+repository, the vaults or on the NFS server. See
+[below](#identity-server-lost-rebuild-it) for creating the VM.
 
 The ZFS pools must exist and be **encrypted with the original key** before
 `setup-storage.yml` is useful. Creating a fresh key here makes the offsite data
@@ -268,6 +272,10 @@ Repeat for `kubernetes-fast`. Verify the NFS exports and mount points match what
 
 ### Phase 6 — start the services
 
+The three services on identity-server come first, because most of the others log in
+through Authentik: `authentik.yml`, `vaultwarden.yml`, `netcup.yml`. Authentik and
+Vaultwarden refuse to start without a database on their mounted share.
+
 Run each service playbook, or use the `podman-kube-start` tag. Start one service and
 verify it fully before starting the rest — a systematic problem (wrong mount point, wrong
 UID, unloaded key) is far cheaper to find once than twenty times.
@@ -280,8 +288,8 @@ service comes up but nobody can reach it — UFW drops the traffic silently. Run
 each of those playbooks with `--tags ufw` as well.
 
 Then run `podman_servers` → `egress-filter.yml`, which limits what the service users
-can connect to. It tests itself as the immich user and against nginx, so both have to
-exist first.
+can connect to. It tests itself as the immich user on podman-server, as the vaultwarden
+user on identity-server and against nginx, so all of them have to exist first.
 
 ### Phase 7 — verify
 
@@ -306,13 +314,47 @@ offsite script's comments describe.
 
 **NFS server lost, offsite intact** — the real test of this document. Phases 3 through 5.
 
+**identity-server lost** — nothing is reachable from the internet, and nobody can log in
+through Authentik. The data is safe on the NFS server. Rebuild the VM, see below.
+
 **Proxmox host lost, HDD bay intact** — restore the VMs from their dumps, see below.
+
+### identity-server lost: rebuild it
+
+It is not in the weekly dumps on purpose: a dump would put the certificate keys and the
+DNS credentials on the NFS server, outside the separation this VM exists for.
+
+1. On the Proxmox host, create the VM from the cloud-image template, with the ID from
+   `PROXMOX_VMIDS` and the address from `IDENTITY_SERVER_LAN_ADDRESS`:
+
+   ```fish
+   qm clone <template> <vmid> --name identity-server --full --storage local-lvm
+   qm set <vmid> --cores 2 --memory 3072 --onboot 1 --ciuser identity-server --sshkeys <public key file>
+   qm set <vmid> --ipconfig0 ip=<address>/24,gw=<router> --nameserver <dns-server>
+   qm set <vmid> --scsi0 "$(qm config <vmid> | sed -n 's/^scsi0: //p'),discard=on"
+   qm disk resize <vmid> scsi0 16G
+   qm start <vmid>
+   ```
+
+2. Remove its old host key on the control node (`ssh-keygen -R`), then run
+   `proxmox_servers/setup-network.yml` for its NIC on the storage bridge,
+   `proxmox_servers/nfs-server-hook.yml` for the start order, and
+   `identity_servers/identity-server-sites.yml --limit identity_server`.
+3. Run `podman_servers/certificate-drop.yml`, because the key for sending certificates is
+   a new one, then `identity_servers/certificates.yml`. Each of the five certificates takes
+   about 15 minutes. podman-server keeps its current ones until the new ones arrive.
+4. Create the service users: run `authentik.yml`, `vaultwarden.yml` and `netcup.yml` once
+   with `--tags podman-user-setup`. The next step needs them.
+5. Run `podman_servers/egress-filter.yml`, `monitoring/setup-telegraf.yml` and
+   `monitoring/setup-host-metrics.yml`, each with `--limit identity_server`.
+6. Run the three service playbooks in full, each with
+   `-e set_ownership=false -e set_permissions=false`.
 
 ### Proxmox host lost: restore the VMs with qmrestore
 
 [vzdump-backup.yml](../playbooks/proxmox_servers/vzdump-backup.yml) dumps dns-server,
 nfs-server and podman-server every week into `kubernetes/proxmox/dump`, on the HDD bay. So
-the VMs come back from their dumps, and the `kubernetes` and `backup` pools are not
+these VMs come back from their dumps (identity-server is rebuilt, step 10), and the `kubernetes` and `backup` pools are not
 restored at all. Only `kubernetes-fast` is, because it is a virtual disk on the host.
 
 Restoring a real dump to a spare VM ID has been tested. The path as a whole has not. If
@@ -337,8 +379,8 @@ the bay is gone too, use the full runbook above.
    qmrestore /var/lib/vz/dump/vzdump-qemu-<vmid>-<newest>.vma.zst <vmid> --storage local-lvm
    ```
 
-4. Run `playbooks/proxmox_servers/setup-network.yml` to recreate `vmbr1`. The restored NICs
-   need it, and a VM does not start on a missing bridge.
+4. Run `playbooks/proxmox_servers/setup-network.yml` to recreate `vmbr1` and `vmbr2`. The
+   restored NICs need them, and a VM does not start on a missing bridge.
 
 5. Prepare nfs-server. Its `kubernetes-fast` disk was excluded from the dump, so add an
    empty one. Remove the hookscript, which is not on the new host yet, and check the USB
@@ -380,7 +422,9 @@ the bay is gone too, use the full runbook above.
    (Datacenter → Options, ID `pve.int.sebastianyue.de`) and register the YubiKeys and new
    recovery keys again in the web UI.
 
-10. Verify as in phase 7.
+10. Rebuild identity-server, see [above](#identity-server-lost-rebuild-it).
+
+11. Verify as in phase 7.
 
 ## Known gaps
 
@@ -399,7 +443,7 @@ Ranked by how likely each is to hurt.
 3. **The ZFS encryption key is unmanaged and undocumented** (see above).
 4. **Proxmox host configuration is barely captured** — only the internal storage bridge
    (`playbooks/proxmox_servers/setup-network.yml`), nfs-server's shutdown hookscript, the
-   nightly snippet sync and the dns-server → nfs-server → podman-server startup order
+   nightly snippet sync and the dns-server → nfs-server → identity-server → podman-server startup order
    (`playbooks/proxmox_servers/nfs-server-hook.yml`) and the firewall
    (`playbooks/proxmox_servers/firewall.yml`). `vmbr0`, the storage definitions, two-factor
    login and the rest of `/etc/pve` are not. The VMs are restored from weekly `vzdump`

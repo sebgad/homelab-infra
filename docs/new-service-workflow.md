@@ -7,8 +7,12 @@ playbook that stitches the shared roles together.
 Reference implementations:
 
 - **Stateless, internal domain** — [playbooks/bentopdf/bentopdf.yml](../playbooks/bentopdf/bentopdf.yml)
-- **Stateful + secrets + external domain** — [playbooks/vaultwarden/vaultwarden.yml](../playbooks/vaultwarden/vaultwarden.yml)
+- **Stateful + secrets + external domain** — [playbooks/immich/immich.yml](../playbooks/immich/immich.yml)
 - **Extra config files pushed into NFS mounts** — [playbooks/homepage/deploy_config.yml](../playbooks/homepage/deploy_config.yml)
+
+New services run on podman-server. authentik, vaultwarden and netcup are not examples to
+copy: they run on identity-server, which is kept to the login services on purpose, and use
+its addresses and certificate.
 
 Naming: `<service>` is the inventory group / `group_vars` directory name and uses
 snake_case (`paperless_ngx`). `<app>` is the podman/systemd unit name and uses kebab-case
@@ -41,7 +45,9 @@ grep -rhn "upstream_port\|upstream_server_port" inventories/*/group_vars/*/env.y
 Take a port that is not in the list. Host ports are bound on `127.0.0.1` and only reached
 through the nginx reverse proxy.
 
-## 2. Add the DNS record (internal domains only)
+## 2. Register the name
+
+### Internal domains
 
 Internal names are served by BIND from `DNS_ZONE.internal.records` in
 [inventories/production/group_vars/all/env.yml](../inventories/production/group_vars/all/env.yml).
@@ -53,9 +59,29 @@ Add an A record pointing at the podman server (its LAN address, `<podman-server-
 
 Apply with [playbooks/dns_servers/setup-dns-zones.yml](../playbooks/dns_servers/setup-dns-zones.yml).
 
-External names live in the Netcup DNS zone and are managed outside this repo — the
-wildcard certificate for `*.{{ ROOT_DOMAIN }}` already covers new subdomains, so no ACME
-work is needed for a new external service.
+### External domains
+
+HTTPS from the internet arrives at identity-server, which only passes on names it knows.
+**A public name that is missing from the list below is refused**, and it is not in the
+certificate either. In `group_vars/all/env.yml`:
+
+1. Add `<service>.{{ ROOT_DOMAIN }}` to `PODMAN_SERVER_PUBLIC_NAMES`. The certificate, the
+   forwarding, the public DNS record and the expiry alert all come from this list.
+2. Add a zone for it to `DNS_SPLIT_HORIZON_ZONES`, with podman-server's LAN address, so
+   that LAN clients reach the app directly and not through the router.
+
+Then run, in this order:
+
+| Playbook | Why |
+|---|---|
+| `playbooks/netcup/netcup.yml --tags deploy-app` | creates the public DNS record |
+| `playbooks/dns_servers/setup-dns-zones.yml` | the name on the LAN |
+| `playbooks/identity_servers/certificates.yml` | issues podman-server's certificate again with the new name and sends it there; takes about 15 minutes |
+| `playbooks/identity_servers/https-entry.yml` | passes the name on to podman-server |
+| `playbooks/monitoring/setup-host-metrics.yml --limit identity_server` and `playbooks/monitoring/monitoring.yml --tags podman-user-setup,grafana-provisioning,podman-kube-start` | watches the certificate |
+
+Paths that only the LAN may use (`nginx_lan_only_locations`) still work: podman-server gets
+the client's real address along with the connection.
 
 ## 3. Register the inventory group
 
@@ -304,7 +330,8 @@ curl -I https://<service>.<zone>
 ## Checklist
 
 - [ ] Free host port chosen
-- [ ] DNS A record added (internal only) and zone applied
+- [ ] Internal name: DNS A record added and zone applied
+- [ ] Public name: in `PODMAN_SERVER_PUBLIC_NAMES` and `DNS_SPLIT_HORIZON_ZONES`, and the playbooks of step 2 run
 - [ ] `[<service>:children]` group in the relevant `hosts.ini`
 - [ ] `group_vars/<service>/env.yml` with `<service>_`-prefixed vars
 - [ ] `group_vars/<service>/vault.yml` with `<service>_podman_secrets` (if needed)

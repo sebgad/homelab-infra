@@ -55,12 +55,17 @@ Most app playbooks under `playbooks/` follow the same shape and expose:
 | --- | --- |
 | `podman-user-setup` | Creates the per-app rootless podman user |
 | `create-zfs-datasets` | ZFS datasets and NFS exports on the NFS server |
-| `create-nfs-mounts` | fstab entries and mounts on the podman server |
+| `create-nfs-mounts` | fstab entries and mounts on the server the app runs on |
 | `deploy-app` | Renders the k8s manifest and the `.kube` quadlet unit |
 | `podman-kube-unit` | Just the quadlet unit (subset of `deploy-app`) |
 | `nginx-reverse-proxy` | The vhost in front of the app |
 | `podman-kube-start` | Restarts the app's user systemd unit |
 | `ufw` | Firewall rules: the base set in `podman_servers/reverse-proxy.yml`, plus the ports dovecot, homeassistant, nextcloud and rustdesk publish themselves |
+
+authentik, vaultwarden and netcup run on identity-server, everything else on
+podman-server. A playbook for both servers takes `--limit identity_server` or
+`--limit podman_server`. A change to `PODMAN_SERVER_PUBLIC_NAMES` needs
+`playbooks/identity_servers/certificates.yml` and then `https-entry.yml`.
 
 `deploy-app` runs the shared `roles/podman/deploy-app` role, so uncommitted
 changes to that role or to `roles/podman/kube-unit` ship along with any app

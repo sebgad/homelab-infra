@@ -15,8 +15,11 @@ full procedure, the file templates, and the gotchas. Then read the closest exist
 service as a reference and mirror its structure:
 
 - stateless, internal domain → `playbooks/bentopdf/` + `inventories/production/group_vars/bentopdf/`
-- persistent storage + secrets + external domain → `playbooks/vaultwarden/` + `inventories/production/group_vars/vaultwarden/`
+- persistent storage + secrets + external domain → `playbooks/immich/` + `inventories/production/group_vars/immich/`
 - config files pushed into NFS mounts before start → `playbooks/homepage/` (`deploy_config.yml`)
+
+Do not copy authentik, vaultwarden or netcup: they run on identity-server, not on
+podman-server, where new services go.
 
 Consistency with the existing services beats any improvement you might have in mind.
 Match their play order, tag names, variable naming and comment style.
@@ -30,7 +33,9 @@ Six things, all of which you create:
 3. `inventories/<env>/group_vars/<service>/vault.yml` — `<service>_podman_secrets`, if the service has secrets
 4. `playbooks/<service>/templates/k8s/deployment.yml.j2` — the pod manifest
 5. `playbooks/<service>/<app>.yml` — the playbook wiring the shared roles together
-6. A DNS A record in `group_vars/all/env.yml` (internal domains only)
+6. The name in `group_vars/all/env.yml`: a DNS A record for an internal domain; an entry in
+   `PODMAN_SERVER_PUBLIC_NAMES` and `DNS_SPLIT_HORIZON_ZONES` for an external one. Without
+   the first of these, identity-server refuses the name from the internet
 
 ## Ask before you build
 
@@ -81,5 +86,6 @@ workflow doc's final section.
 ## Reporting back
 
 Summarise as: files created (as clickable paths), the host port and domain you chose, any
-DNS record that still needs applying, the vault keys the user must fill in, and the exact
+DNS record that still needs applying (for a public name, the playbooks of the workflow doc's
+step 2, in order), the vault keys the user must fill in, and the exact
 command to deploy. Flag anything you had to assume.

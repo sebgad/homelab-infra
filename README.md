@@ -1,9 +1,10 @@
 # homelab-infra
 
 Ansible automation for a self-hosted homelab: containerised services running as
-rootless Podman pods on one server, with their persistent data on ZFS datasets
-exported over NFS from another, internal DNS from BIND, TLS from ACME, and
-Telegraf/InfluxDB/Grafana watching all of it.
+rootless Podman pods, with their persistent data on ZFS datasets exported over NFS
+from another server, internal DNS from BIND, TLS from ACME, and
+Telegraf/InfluxDB/Grafana watching all of it. Logins and passwords run on a small
+server of their own, which is also the only one the internet reaches.
 
 It is a real deployment rather than a reference architecture, so it is opinionated
 in places. The parts specific to *my* deployment — domain, addresses, credentials —
@@ -29,17 +30,18 @@ playbook — `playbooks/nextcloud/nextcloud.yml` — against an environment.
 
 | Group | Runs |
 | --- | --- |
-| `podman_servers` | the service pods, nginx reverse proxy, ACME |
+| `podman_servers` | the service pods, nginx reverse proxy |
 | `nfs_servers` | ZFS pools, NFS exports, snapshot/backup/offsite jobs |
 | `dns_servers` | BIND, serving the internal zone |
 | `install_servers` | PXE/install tooling |
-| `identity_servers` | Entry point for HTTPS from the internet; will run Authentik and Vaultwarden |
+| `identity_servers` | entry point for HTTPS from the internet, which it passes on to podman-server without decrypting it; Authentik, Vaultwarden and the dynamic DNS updater; issues all certificates |
 | `spotify` | a Raspberry Pi as a Spotify Connect endpoint, on bare metal |
 | `podman_image_builder_servers` | a VM that boots daily, builds and pushes the `sebgad/*` images from [podman-images](https://github.com/sebgad/podman-images), and powers itself off |
 | `proxmox_servers` | the hypervisor itself: the host-internal storage bridge, the hookscript that unmounts nfs-server's storages before nfs-server stops and the nightly snippet sync that must not delete it, vzdump backups, and unattended Debian security updates |
 
 Services are inventory groups too — `[nextcloud:children]` pulls in both
-`nfs_servers` and `podman_servers`, because deploying one touches both.
+`nfs_servers` and `podman_servers`, because deploying one touches both. `authentik`,
+`vaultwarden` and `netcup` pull in `identity_servers` instead of `podman_servers`.
 
 ## How a service is deployed
 
@@ -60,9 +62,10 @@ Every service playbook is the same five-stage pipeline, composed from roles:
    Podman secrets from the vault, and starts it as a systemd **user** unit via
    `podman kube play` (`podman/kube-unit`).
 
-Then **`nginx-reverse-proxy`** writes the vhost, using certificates that
-**`acme-certificate`** obtained once into a shared directory and that every
-service reuses.
+Then **`nginx-reverse-proxy`** writes the vhost. The certificates are shared:
+identity-server obtains them with **`acme-certificate`** and sends podman-server its own
+([certificate-drop.yml](playbooks/podman_servers/certificate-drop.yml)), so podman-server
+holds neither the DNS credentials nor a certificate for the login services.
 
 Adding a service means following that shape — [docs/new-service-workflow.md](docs/new-service-workflow.md)
 walks it end to end.

@@ -51,8 +51,31 @@ Every dataset in a service's group vars uses the two plain addresses:
       allowed_hosts: ["{{ STORAGE_NFS_CLIENT }}"]
 ```
 
-The only other NFS clients are the desktop (paperless's consume share) and the Proxmox
+The services on identity-server use a second bridge, see
+[The second bridge](#the-second-bridge). The only other NFS clients are the desktop (paperless's consume share) and the Proxmox
 host (the `kubernetes/proxmox` storage, which holds VM disks). Both stay on the LAN.
+
+## The second bridge
+
+identity-server runs Authentik, Vaultwarden and the dynamic DNS updater, apart from the
+other apps, so that a break-in on podman-server does not reach the logins and passwords.
+Its NFS traffic has a bridge of its own, `vmbr2`, that only it and the NFS server are on.
+
+One bridge for both would undo that. NFS trusts the client's address, and root on
+podman-server could take over identity-server's address on a bridge they share, and then
+mount the password database. On a bridge podman-server has no NIC on, it cannot.
+
+It has the same shape, without an address for the Proxmox host:
+
+```yaml
+IDENTITY_STORAGE_NETWORK:     # bridge, cidr, mtu, addresses, vms, as above
+
+IDENTITY_NFS_SERVER: ...      # the NFS server's address on it
+IDENTITY_NFS_CLIENT: ...      # identity-server's
+```
+
+Datasets of services in the group `identity_servers` use these two instead of the
+`STORAGE_NFS_*` ones. `setup-network.yml` sets up both bridges.
 
 ## Building it
 
