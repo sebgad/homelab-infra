@@ -10,6 +10,9 @@
 # the playbook, not kept on the NFS share, and without it nfs-server refuses to
 # start (it did, after the power outage of 2026-11-24). The exclude keeps
 # rsync from deleting it.
+#
+# --chown: on nfs-server the snippets belong to uid 1000. Here root owns them,
+# as the playbook sets it for the directory.
 [Unit]
 Description=Synchronize Snippets
 # Never mirror an unmounted mountpoint: with nfs-server down the source would
@@ -19,5 +22,5 @@ ConditionPathIsDirectory={{ snippets_sync_source }}
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/rsync -av --delete --exclude=/{{ hook_name }} {{ snippets_sync_source }}/ {{ snippets_sync_dest }}/
+ExecStart=/usr/bin/rsync -av --chown=root:root --delete --exclude=/{{ hook_name }} {{ snippets_sync_source }}/ {{ snippets_sync_dest }}/
 Nice=5
