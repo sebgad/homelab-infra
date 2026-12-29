@@ -1,0 +1,35 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# From playbooks/dns_servers/setup-services.yml. Loads the current blocklist, or
+# keeps the loaded one if the download is cut off or does more than block names.
+# Tested by tests/rpz-blocklist.sh.
+set -eu
+url="{{ dns_adblock_list_url }}"
+min_entries={{ dns_adblock_min_entries }}
+dest=${RPZ_DEST:-/var/lib/bind/db.rpz.block}
+
+tmp=$(mktemp "$dest.XXXXXX")
+trap 'rm -f "$tmp" "$tmp.records"' EXIT
+
+curl -fsSL --retry 3 --retry-delay 30 --max-time 300 -o "$tmp" "$url"
+
+# Checked as bind reads it, one full record per line, so that no spelling of a
+# record gets past. "CNAME ." blocks a name, anything else could redirect it.
+named-checkzone -q -D -o "$tmp.records" rpz.block "$tmp"
+other=$(awk '!($4 == "CNAME" && $5 == ".") && !($1 == "rpz.block." && ($4 == "SOA" || $4 == "NS"))' "$tmp.records")
+if [ -n "$other" ]; then
+  echo "the list does more than block, keeping the loaded one:" >&2
+  echo "$other" | head -n 5 >&2
+  exit 1
+fi
+entries=$(grep -c 'CNAME' "$tmp.records" || true)
+if [ "$entries" -lt "$min_entries" ]; then
+  echo "only $entries records (< $min_entries), keeping the loaded list" >&2
+  exit 1
+fi
+
+chown root:bind "$tmp"
+chmod 0644 "$tmp"
+mv "$tmp" "$dest"
+rndc reload rpz.block
+echo "loaded $entries records from $url"

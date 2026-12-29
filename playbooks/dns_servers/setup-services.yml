@@ -19,7 +19,8 @@
     # Ad/tracker blocking with a response policy zone (RPZ): names on the
     # blocklist answer NXDOMAIN. Source: HaGeZi DNS Blocklists (GPL-3.0),
     # https://github.com/hagezi/dns-blocklists -- published in RPZ format,
-    # loaded unchanged. Pro (~211k domains) needs ~176 MB in named, twice that
+    # loaded unchanged, and only if all it does is block: a list may also send
+    # names to other addresses. Pro (~211k domains) needs ~176 MB in named, twice that
     # while a reload holds old and new copy: the VM needs its 2 GB. On a
     # smaller VM use rpz/pro.mini.txt (~88k domains, ~90 MB) and lower
     # dns_adblock_min_entries to 50000.
@@ -94,36 +95,12 @@
     # the zone parses and is not truncated, and only then swaps it in and
     # reloads that one zone. Any failure leaves the loaded list in place.
     - name: Install the RPZ blocklist updater
-      ansible.builtin.copy:
+      ansible.builtin.template:
+        src: update-rpz-blocklist.sh.j2
         dest: /usr/local/sbin/update-rpz-blocklist
         owner: root
         group: root
         mode: '0755'
-        content: |
-          #!/bin/sh
-          # Managed by Ansible: playbooks/dns_servers/setup-services.yml
-          set -eu
-          url="{{ dns_adblock_list_url }}"
-          min_entries={{ dns_adblock_min_entries }}
-          dest=/var/lib/bind/db.rpz.block
-
-          tmp=$(mktemp "$dest.XXXXXX")
-          trap 'rm -f "$tmp"' EXIT
-
-          curl -fsSL --retry 3 --retry-delay 30 --max-time 300 -o "$tmp" "$url"
-          named-checkzone -q rpz.block "$tmp"
-          entries=$(grep -c ' CNAME \.$' "$tmp" || true)
-          if [ "$entries" -lt "$min_entries" ]; then
-            echo "only $entries records (< $min_entries), keeping the loaded list" >&2
-            exit 1
-          fi
-
-          chown root:bind "$tmp"
-          chmod 0644 "$tmp"
-          mv "$tmp" "$dest"
-          trap - EXIT
-          rndc reload rpz.block
-          echo "loaded $entries records from $url"
       notify: Update RPZ blocklist
 
     - name: Install the RPZ blocklist update service
