@@ -34,7 +34,7 @@ Everything else can be derived from these. Without them the backups are inert by
 
 ### 1. The Ansible vault passphrase
 
-Opens all 32 `vault.yml` files. Those hold every service credential *and* the WireGuard
+Opens all 22 `vault.yml` files. Those hold every service credential *and* the WireGuard
 keys (`wg_private_key`, `wg_preshared_key`, `wg_peer_public_key`, `wg_endpoint`) that
 [setup-network.yml](../playbooks/nfs_servers/setup-network.yml) renders into
 `/etc/wireguard/wg0.conf`. Lose the passphrase and you lose the tunnel to the offsite
@@ -51,7 +51,7 @@ They can be replaced — by re-running cloud-init with a new public key, or via 
 console — so this is the least fatal of the three. It still turns a one-hour restore into
 a day.
 
-### 3. The ZFS encryption key — the one nothing manages
+### 3. The ZFS encryption key
 
 `backup/zfs-autobackup` is encrypted: the local job receives with `--encrypt` and calls
 `load_backup_key` before it runs. The offsite job deliberately **does not** load it —
@@ -63,13 +63,11 @@ That is the right design, and it has a consequence worth stating plainly:
 > **The offsite backup cannot be read without the ZFS encryption key.** Not by an
 > attacker who steals the offsite host, and not by you.
 
-This key is set outside Ansible. Nothing in this repository creates the datasets, sets
-`keylocation`/`keyformat`, or records where the key material lives — `zfs load-key` just
-reads whatever was configured by hand when the pool was built. It is the single least
-documented and most load-bearing secret in the entire homelab.
-
-**Action:** find out what `zfs get keylocation,keyformat backup/zfs-autobackup` says on
-the NFS server, put the key in the emergency kit, and record the answer here.
+The key is `zfs_autobackup_key` in the nfs-server vault.
+[setup-storage.yml](../playbooks/nfs_servers/setup-storage.yml) writes it to
+`/root/zfs-autobackup.key`, where the dataset's `keylocation` points (`keyformat hex`).
+Nothing in this repository creates the encrypted dataset itself. The key is on the
+[recovery sheet](#the-emergency-kit) too, because the vault may be lost with the inventory.
 
 ### The circular dependency
 
@@ -82,22 +80,31 @@ Paperless documents, the password manager's own export.
 
 ### The emergency kit
 
-One sealed envelope or one encrypted USB stick, physically outside the homelab:
+One sealed envelope, physically outside the homelab. Whoever holds it can open everything.
 
-- [ ] Ansible vault passphrase
-- [ ] ZFS encryption key for `backup/zfs-autobackup` (and its `keylocation`)
-- [ ] **`/etc/wireguard/wg0.conf`** — private key, peer public key, PSK, endpoint.
-      Without it the offsite host cannot be reached at all; see the deadlock below
-- [ ] **An encrypted bundle of `inventories/` itself** (see below) — a few hundred KB
-- [ ] Control-node SSH private keys, or the plan to replace them
-- [ ] Offsite host: address, root credentials, pool name
-- [ ] Proxmox root password and the host's IP
+- [ ] **The recovery sheet**, on paper: the Ansible vault passphrase, the ZFS key, the logins
+      of the offsite and the Proxmox host, and `wg0.conf`. Without `wg0.conf` the offsite
+      host cannot be reached at all; see the deadlock below
+- [ ] **A USB stick** with an encrypted bundle of `inventories/`, the control-node SSH keys
+      and this document
+- [ ] This document, on paper
+- [ ] The recovery keys for Authentik and for `root@pam` on Proxmox
 
-The first four entries are what make a restore possible with no surviving
+The sheet and the inventory bundle are what make a restore possible with no surviving
 infrastructure. The kit is not a convenience copy — it is the authoritative one.
 
-Re-verify it whenever the vault passphrase or the offsite host changes. An emergency kit
-that was correct two years ago is a document, not a backup.
+Print the sheet with the script below. It asks for the vault passphrase, keeps the sheet in
+RAM and removes it after printing. The logins on it come from the vault of the group
+`recovery`.
+
+```fish
+./scripts/print-recovery-sheet.sh
+lp docs/disaster-recovery.md
+```
+
+Write the stick as described in [Refreshing copy 4](#refreshing-copy-4). Print the sheet again
+whenever something on it changes. An emergency kit that was correct two years ago is a
+document, not a backup.
 
 ## Where the configuration lives
 
@@ -166,13 +173,20 @@ of what a credential used to be.
 
 ### Refreshing copy 4
 
-```bash
-git -C inventories bundle create /tmp/inv.bundle --all
-age -p -o /media/usb/inv.bundle.age /tmp/inv.bundle && shred -u /tmp/inv.bundle
+The bundle holds only what is committed, so commit first. Use the vault passphrase for `age`,
+because it is on the recovery sheet.
+
+```fish
+set usb /run/media/$USER/<stick>
+git -C inventories bundle create /dev/shm/inv.bundle --all
+age -p -o $usb/inv.bundle.age /dev/shm/inv.bundle
+tar -C ~ -c .ssh | age -p -o $usb/ssh-keys.tar.age
+cp docs/disaster-recovery.md $usb/
+rm /dev/shm/inv.bundle
 ```
 
-Do this on the same occasions as a vault change. A kit holding last year's vault opens
-nothing.
+Do this on the same occasions as a vault change, then check it as in
+[Testing it](#testing-it). A kit holding last year's vault opens nothing.
 
 ## Full restore runbook
 
@@ -184,6 +198,9 @@ Before rebuilding anything, determine which tiers are actually gone. A lost podm
 is a different job from a lost NFS server, which is a different job again from a lost
 site. Restoring more than necessary is how a recoverable incident becomes an unrecoverable
 one.
+
+If the HDD bay survived, the VMs do not have to be rebuilt: three of the four have weekly
+dumps on it, see [VM dumps](#vm-dumps).
 
 ### Phase 1 — recover the secrets
 
@@ -198,17 +215,18 @@ the backup — at this point nothing that could serve it is running yet:
 ```bash
 git clone https://github.com/<user>/homelab-infra.git
 cd homelab-infra
-age -d /media/usb/inv.bundle.age > /tmp/inv.bundle
-git clone /tmp/inv.bundle inventories && shred -u /tmp/inv.bundle
+age -d -o /dev/shm/inv.bundle /media/usb/inv.bundle.age
+git clone /dev/shm/inv.bundle inventories && rm /dev/shm/inv.bundle
+age -d /media/usb/ssh-keys.tar.age | tar -x -C ~
 
-ansible-vault view inventories/production/group_vars/all/vault.yml   # proves the passphrase
+ansible-vault view inventories/production/group_vars/all/vault.yml > /dev/null && echo OK   # proves the passphrase
 ```
 
 If the kit is missing or stale, the fallback is the long way round: bring up WireGuard by
 hand from the `wg0.conf` in the kit, pull the raw stream off the offsite host (phase 5),
 load the ZFS key, and read the inventory out of the restored dataset. That path needs the
-ZFS key and `wg0.conf` regardless — which is why both are in the kit and why neither can
-be stored only in the vaults.
+ZFS key and `wg0.conf` regardless — which is why both are on the recovery sheet and not only
+in the vaults.
 
 ### Phase 3 — rebuild the hosts
 
@@ -314,12 +332,51 @@ start it. Do not run a full playbook to fix one service.
 and let the mirror re-establish. Watch for the "incompatible snapshot" failure mode the
 offsite script's comments describe.
 
+**One VM broken, its data intact** — put its last dump back, see [VM dumps](#vm-dumps).
+
 **NFS server lost, offsite intact** — the real test of this document. Phases 3 through 5.
 
 **identity-server lost** — nothing is reachable from the internet, and nobody can log in
 through Authentik. The data is safe on the NFS server. Rebuild the VM, see below.
 
 **Proxmox host lost, HDD bay intact** — restore the VMs from their dumps, see below.
+
+### VM dumps
+
+Every Sunday from 22:00, [vzdump-backup.yml](../playbooks/proxmox_servers/vzdump-backup.yml)'s
+jobs dump three VMs. There are no Proxmox snapshots (`qm listsnapshot` is empty); the
+snapshots elsewhere in this document are ZFS snapshots of the data.
+
+| VM | Dumps on the storage `nfs-server` | Dump on the Proxmox host (`local`) |
+| --- | --- | --- |
+| dns-server, podman-server | the last 3 | none |
+| nfs-server | the last 3 | the last one |
+| identity-server | none, on purpose, see [below](#identity-server-lost-rebuild-it) | none |
+
+`nfs-server` is `kubernetes/proxmox/dump` on the HDD bay, so it is part of the ZFS backups
+too. A dump holds the VM's own disk. The services' data is on the NFS server and stays as it
+is.
+
+To put one VM back while the Proxmox host still runs:
+
+```fish
+pvesm list nfs-server --content backup
+qm shutdown <vmid>
+qmrestore nfs-server:backup/vzdump-qemu-<vmid>-<date>.vma.zst <vmid> --storage local-lvm --force 1
+```
+
+`--force 1` replaces the VM's disk, so everything on it since the dump is gone. To look into a
+dump first, restore it to an unused ID with `--unique 1` and leave that VM off. Before starting
+the restored VM:
+
+- **podman-server** — do not start a dump from before a service moved to another server: it
+  would start that service again, with an empty database. For authentik, vaultwarden and
+  netcup that means any dump older than 2026-12-28. After the start, run the playbooks that
+  changed since the dump, and `vm-address-filter.yml`.
+- **nfs-server** — shut podman-server and identity-server down first, and restore from
+  `local:backup/…`, because the other storage is served by this VM. The `kubernetes-fast`
+  disk is not in the dump: Proxmox keeps it as `unused0`. Attach it again before the start
+  with `qm set <vmid> --scsi1 <volume of unused0>,backup=0,ssd=1,discard=on`.
 
 ### identity-server lost: rebuild it
 
@@ -410,10 +467,11 @@ the bay is gone too, use the full runbook above.
 8. Check `mountpoint` and `sharenfs` on the restored datasets, run `zfs mount -a`, and only
    then start podman-server.
 
-9. Add the NFS storage back, with no trailing slash on the path, and reapply the host setup:
+9. Add the NFS storage back, with no trailing slash on the path, and reapply the host setup.
+   nfs-server exports it to the host's address on `vmbr1` only:
 
    ```fish
-   pvesm add nfs nfs-server --server <nfs-server LAN address> --export /kubernetes/proxmox \
+   pvesm add nfs nfs-server --server <storage_nfs_server> --export /kubernetes/proxmox \
      --content backup,images,iso,snippets,vztmpl,rootdir,import --options rw,noatime,vers=4.2
    ```
 
@@ -441,19 +499,17 @@ Ranked by how likely each is to hurt.
    Postgres datadir are crash-consistent; Postgres usually replays its WAL and comes up
    clean. *Usually* is carrying real weight there, and the failure surfaces during a
    restore. A pre-snapshot dump per service into its own dataset is cheap insurance.
-2. **The emergency kit does not exist yet.** Every path above routes through it — it is
-   now the only copy of the inventory that a restore may depend on, and the only home of
-   `wg0.conf` and the ZFS key. Until it is assembled and verified, a workstation loss and
-   an NFS server loss on the same day is unrecoverable.
-3. **The ZFS encryption key is unmanaged and undocumented** (see above).
-4. **Proxmox host configuration is barely captured** — only the internal storage bridge
+2. **Nothing checks the emergency kit.** Every path above routes through it, and nothing
+   notices when it is missing or older than the vaults. With a stale kit, a workstation loss
+   and an NFS server loss on the same day is unrecoverable.
+3. **Proxmox host configuration is barely captured** — only the internal storage bridge
    (`playbooks/proxmox_servers/setup-network.yml`), nfs-server's shutdown hookscript, the
    nightly snippet sync and the dns-server → nfs-server → identity-server → podman-server startup order
    (`playbooks/proxmox_servers/nfs-server-hook.yml`) and the firewall
    (`playbooks/proxmox_servers/firewall.yml`, `vm-address-filter.yml`). `vmbr0`, the storage definitions, two-factor
    login and the rest of `/etc/pve` are not. The VMs are restored from weekly `vzdump`
    dumps or rebuilt from scripts; the hypervisor underneath them cannot be.
-5. **The restore has never been tested.** Everything above is reasoning about the system,
+4. **The restore has never been tested.** Everything above is reasoning about the system,
    not a transcript of a drill that worked.
 
 ## Testing it
@@ -469,8 +525,10 @@ Two cheaper checks worth running first, because they fail more often than the ZF
 
 ```bash
 # the kit really does reconstruct the inventory
-age -d /media/usb/inv.bundle.age | git clone /dev/stdin /tmp/inv-check
-ansible-vault view /tmp/inv-check/production/group_vars/all/vault.yml
+age -d -o /dev/shm/inv.bundle /media/usb/inv.bundle.age
+git clone /dev/shm/inv.bundle /dev/shm/inv-check
+uv run ansible-vault view /dev/shm/inv-check/production/group_vars/all/vault.yml > /dev/null && echo OK
+rm -rf /dev/shm/inv.bundle /dev/shm/inv-check
 
 # the dataset really is in the backup set
 ssh <nfs-server> zfs get -H -o value zfs_autobackup:backup-kubernetes kubernetes/inventory

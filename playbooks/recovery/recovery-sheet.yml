@@ -107,12 +107,12 @@
           Address: {{ hostvars[nfs_host].zfs_backup_offsite_address }}
           Username: {{ recovery.offsite_server_login.username }}
           Password: {{ recovery.offsite_server_login.password }}
+          ZFS target: {{ offsite_target }}
 
           Proxmox host
           Address: {{ hostvars[proxmox_host].ansible_host }}
           Username: {{ recovery.proxmox_server_login.username }}
           Password: {{ recovery.proxmox_server_login.password }}
-          ZFS target: {{ offsite_target }}
 
           /etc/wireguard/wg0.conf (root, mode 600). The only route to the
           offsite host.
