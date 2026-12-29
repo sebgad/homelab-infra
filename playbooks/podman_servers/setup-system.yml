@@ -88,12 +88,17 @@
         path: /usr/bin/sudo.ws
 
 
-    - name: Create podman socket activation service
+    # Root's podman API. Only Cockpit's container page uses it; the services run
+    # under users of their own. The package enables it everywhere.
+    - name: Run root's podman socket only where Cockpit uses it
       ansible.builtin.systemd:
         name: podman.socket
-        state: started
-        enabled: yes
+        state: "{{ 'started' if podman_socket_used else 'stopped' }}"
+        enabled: "{{ podman_socket_used }}"
         daemon_reload: yes
+      vars:
+        podman_socket_used: "{{ 'cockpit-podman' in podman_admin_packages }}"
+      tags: ['unused-daemons']
 
     - name: Enable and start QEMU guest agent
       ansible.builtin.systemd:

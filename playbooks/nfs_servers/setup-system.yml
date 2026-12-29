@@ -44,8 +44,15 @@
           - vsftpd
           - wireguard
           - sscg
-          - samba
         state: present
+
+    # Nothing is shared over SMB. samba-common-bin stays, zfsutils-linux brings it.
+    - name: Remove the Samba server
+      ansible.builtin.apt:
+        name: samba
+        state: absent
+        purge: true
+      tags: ['unused-daemons']
 
     # ============================================================================
     # System Configuration
