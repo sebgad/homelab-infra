@@ -99,7 +99,7 @@ RAM and removes it after printing. The logins on it come from the vault of the g
 
 ```fish
 ./scripts/print-recovery-sheet.sh
-lp docs/disaster-recovery.md
+./scripts/print-doc.sh docs/disaster-recovery.md
 ```
 
 Write the stick as described in [Refreshing copy 4](#refreshing-copy-4). Print the sheet again
