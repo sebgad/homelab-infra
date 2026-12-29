@@ -124,6 +124,7 @@
         app_name: "{{ monitoring_grafana_app_name }}"
         nginx_upstream_server: "{{ monitoring_upstream_server }}:{{ monitoring_grafana_upstream_port }}"
         nginx_domain: "{{ monitoring_grafana_url }}"
+        nginx_lan_only_locations: ['/metrics'] # Grafana asks for no login there
         extra_definitions: |
           # Grafana Live uses websockets for streaming dashboards
           map $http_upgrade $connection_upgrade {

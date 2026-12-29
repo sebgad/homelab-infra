@@ -361,6 +361,7 @@
         app_name: "homeassistant-grafana"
         nginx_upstream_server: "{{ homeassistant_upstream_server }}:{{ homeassistant_grafana_upstream_port }}"
         nginx_domain: "{{ homeassistant_grafana_url }}"
+        nginx_lan_only_locations: ['/metrics'] # Grafana asks for no login there
         extra_definitions: |
           # Needed to support websocket connections
           # See: https://nginx.org/en/docs/http/websocket.html
