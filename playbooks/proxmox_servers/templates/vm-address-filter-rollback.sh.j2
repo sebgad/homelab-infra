@@ -1,8 +1,8 @@
 #!/bin/sh
 # {{ ansible_managed }}
 # Armed by playbooks/proxmox_servers/vm-address-filter.yml before it changes
-# anything, disarmed once podman-server works behind the filter. If this runs, the
-# filter cut podman-server off: put the previous state back. No set -e, every step
+# anything, disarmed once {{ address_filter_vm.name }} works behind the filter. If this runs, the
+# filter cut {{ address_filter_vm.name }} off: put the previous state back. No set -e, every step
 # helps on its own.
 live={{ address_filter_live }}
 previous={{ address_filter_staging }}/{{ address_filter_vmid }}.fw.previous

@@ -2,7 +2,8 @@
 # Runs inside the test VM: builds a small copy of the homelab's network around
 # the real pve-firewall. Each "VM" is a network namespace on a tapXiY interface.
 #
-#   vmbr0 10.1.0.0/24  pve .1, client .50 (LAN), identity .145, podman .200, nfs .233
+#   vmbr0 10.1.0.0/24  pve .1, builder .27, client .50 (LAN), identity .145,
+#                      podman .200, nfs .233, dns .251
 #   vmbr1 10.2.0.0/24  pve .1, nfs .2, podman .3
 set -euo pipefail
 modprobe -a br_netfilter ebtables ebtable_filter ip_set
@@ -31,14 +32,17 @@ join client   eth0  lan0     vmbr0 02:00:00:00:00:50 10.1.0.50/24
 join identity eth0  tap112i0 vmbr0 bc:24:11:00:01:12 10.1.0.145/24
 join podman   eth0  tap109i0 vmbr0 bc:24:11:00:01:09 10.1.0.200/24
 join podman   ens19 tap109i1 vmbr1 bc:24:11:00:02:09 10.2.0.3/24
+join builder  eth0  tap111i0 vmbr0 bc:24:11:00:01:11 10.1.0.27/24
+join dns      eth0  tap110i0 vmbr0 bc:24:11:00:01:10 10.1.0.251/24
 join nfs      eth0  tap105i0 vmbr0 bc:24:11:00:01:05 10.1.0.233/24
 join nfs      ens19 tap105i1 vmbr1 bc:24:11:00:02:05 10.2.0.2/24
 
 serve() { # <namespace> <port>: answers with the namespace and the caller's address
   ip netns exec "$1" setsid socat "TCP-LISTEN:$2,fork,reuseaddr" "SYSTEM:echo $1 \$SOCAT_PEERADDR" >/dev/null 2>&1 </dev/null &
 }
-serve identity 443; serve podman 443; serve nfs 2049
+serve identity 443; serve podman 443; serve nfs 2049; serve dns 53; serve builder 443
 ip netns exec podman /usr/sbin/sshd -o ListenAddress=10.1.0.200 -o PidFile=/run/sshd-podman.pid
+ip netns exec builder /usr/sbin/sshd -o ListenAddress=10.1.0.27 -o PidFile=/run/sshd-builder.pid
 
 mkdir -p /etc/pve/firewall /etc/pve/nodes/pve/qemu-server
 cat >/etc/pve/firewall/cluster.fw <<'C'
@@ -52,13 +56,20 @@ name: podman-server
 net0: virtio=BC:24:11:00:01:09,bridge=vmbr0
 net1: virtio=BC:24:11:00:02:09,bridge=vmbr1
 C
+cat >/etc/pve/qemu-server/111.conf <<'C'
+memory: 512
+name: podman-image-builder
+net0: virtio=BC:24:11:00:01:11,bridge=vmbr0
+C
 
-# The VM does not run, so qm only writes the configuration. Replug the interface
+# The VMs do not run, so qm only writes the configuration. Replug the interface
 # the way Proxmox does for a running VM (PVE::QemuServer::vmconfig_update_net).
+# podman-server counts as running, the image builder once /run/builder-on exists.
 if [ ! -e /usr/sbin/qm.real ]; then
   mv /usr/sbin/qm /usr/sbin/qm.real
   cat >/usr/sbin/qm <<'Q'
 #!/bin/bash
+if [ "$1" = status ] && { [ "$2" = 109 ] || [ -e /run/builder-on ]; }; then echo "status: running"; exit; fi
 /usr/sbin/qm.real "$@" || exit
 [ "$1" = set ] || exit 0
 for ((i = 3; i < $#; i++)); do

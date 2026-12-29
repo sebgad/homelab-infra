@@ -7,7 +7,7 @@
 # Incoming traffic to the host is dropped unless a default rule or a rule
 # below lets it in. The default rules let the management IP set reach the
 # web UI (8006), SSH (22), VNC (5900-5999) and SPICE (3128). Guests are only
-# filtered where a NIC has firewall=1: podman-server's (vm-address-filter.yml).
+# filtered where a NIC has firewall=1, see vm-address-filter.yml.
 
 [OPTIONS]
 enable: {{ 1 if proxmox_firewall_enabled | bool else 0 }}

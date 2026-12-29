@@ -1,0 +1,211 @@
+---
+# The address filter of one VM, for vm-address-filter.yml: address_filter_vm is its
+# entry in address_filter_vms.
+
+# ==============================================================================
+# Check first: a wrong address here cuts the VM off
+# ==============================================================================
+- name: Read the NICs of the VM
+  ansible.builtin.shell: |
+    set -o pipefail
+    qm config {{ address_filter_vmid }} --current | grep -E '^net[0-9]+: '
+  args:
+    executable: /bin/bash
+  register: address_filter_config
+  changed_when: false
+
+- name: Sort the NICs by bridge
+  ansible.builtin.set_fact:
+    address_filter_nics: "{{ dict(bridges | zip(address_filter_config.stdout_lines)) }}"
+  vars:
+    bridges: >-
+      {{ address_filter_config.stdout_lines | map('regex_replace', '^.*bridge=([^,]+).*$', '\1') }}
+
+- name: Check there is one NIC for each network and no other
+  ansible.builtin.assert:
+    that:
+      - address_filter_nics.keys() | sort == address_filter_networks | map(attribute='bridge') | sort
+      - address_filter_nics | length == address_filter_config.stdout_lines | length
+      - lan_subnet is match('.*\.0/24$')
+    fail_msg: >-
+      Expected one NIC for each entry of address_filter_networks, found
+      {{ address_filter_config.stdout_lines }}
+    quiet: true
+
+- name: Read the addresses the VM uses
+  ansible.builtin.command: ip -j addr show
+  delegate_to: "{{ address_filter_guest }}"
+  register: address_filter_guest_links
+  changed_when: false
+
+- name: Check the VM uses exactly these addresses
+  ansible.builtin.assert:
+    that:
+      - link | length == 1
+      - link[0].addr_info | rejectattr('scope', 'equalto', 'link') | map(attribute='local') | list == [item.address]
+    fail_msg: >-
+      {{ address_filter_vm.name }} has {{ link | map(attribute='addr_info') | flatten | map(attribute='local') | list }}
+      on {{ item.bridge }}, the filter would allow only {{ item.address }}.
+    quiet: true
+  vars:
+    link: >-
+      {{ address_filter_guest_links.stdout | from_json
+         | selectattr('address', 'defined')
+         | selectattr('address', 'equalto', address_filter_nics[item.bridge]
+             | regex_search('([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}') | lower) }}
+  loop: "{{ address_filter_networks }}"
+  loop_control:
+    label: "{{ item.bridge }}"
+
+- name: Check the VM is reachable before the change
+  ansible.builtin.include_tasks:
+    file: vm-address-filter-checks.yml
+    apply:
+      tags: ['address-filter']
+
+# ==============================================================================
+# Change
+# ==============================================================================
+- name: Create the staging folder
+  ansible.builtin.file:
+    path: "{{ address_filter_staging }}"
+    state: directory
+    mode: '0700'
+
+# Rendered outside /etc/pve, see firewall.yml.
+- name: Render the filter
+  ansible.builtin.template:
+    src: vm-address-filter.fw.j2
+    dest: "{{ address_filter_staging }}/{{ address_filter_vmid }}.fw"
+    mode: '0600'
+
+- name: Compare with the live filter
+  ansible.builtin.command:
+    argv: [cmp, -s, "{{ address_filter_staging }}/{{ address_filter_vmid }}.fw", "{{ address_filter_live }}"]
+  register: address_filter_cmp
+  changed_when: false
+  failed_when: address_filter_cmp.rc > 2
+
+- name: Change the filter under the lock-out guard
+  vars:
+    address_filter_change: >-
+      {{ address_filter_cmp.rc != 0
+         or address_filter_nics.values() | reject('search', ',firewall=1(,|$)') | list | length > 0 }}
+  block:
+    - name: Install the rollback script
+      ansible.builtin.template:
+        src: vm-address-filter-rollback.sh.j2
+        dest: "{{ address_filter_staging }}/address-filter-rollback.sh"
+        mode: '0700'
+      when: address_filter_change
+
+    - name: Keep the live filter and arm the rollback timer
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          rm -f {{ address_filter_staging }}/{{ address_filter_vmid }}.fw.previous
+          if [ -f {{ address_filter_live }} ]; then
+            cat {{ address_filter_live }} > {{ address_filter_staging }}/{{ address_filter_vmid }}.fw.previous
+          fi
+          systemctl reset-failed {{ address_filter_rollback_unit }}.service 2>/dev/null || true
+          systemd-run --unit={{ address_filter_rollback_unit }} \
+            --on-active={{ proxmox_firewall_rollback_seconds }} \
+            --description="Undo an address filter that cut {{ address_filter_vm.name }} off" \
+            /bin/sh {{ address_filter_staging }}/address-filter-rollback.sh
+      when: address_filter_change
+      changed_when: true
+
+    - name: Write the live filter
+      ansible.builtin.shell:
+        cmd: cat {{ address_filter_staging }}/{{ address_filter_vmid }}.fw > {{ address_filter_live }}
+      when: address_filter_cmp.rc != 0
+      changed_when: true
+
+    - name: Put the NICs behind the firewall
+      ansible.builtin.command:
+        argv:
+          - qm
+          - set
+          - "{{ address_filter_vmid }}"
+          - "--{{ item.value.split(':')[0] }}"
+          - "{{ item.value | regex_replace('^net[0-9]+: ', '') | regex_replace(',firewall=[01]', '') }},firewall=1"
+      loop: "{{ address_filter_nics | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when: item.value is not search(',firewall=1(,|$)')
+      changed_when: true
+
+    # pve-firewall reads its configuration about every ten seconds.
+    - name: Wait until the filter is loaded
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          iptables-save | grep -xF -- '-A {{ tap }}-IN -d {{ item.address }}/32 -j ACCEPT'
+          ipset list PVEFW-{{ address_filter_vmid }}-ipfilter-{{ nic }}-v4 | grep -x '{{ item.address }}'
+          ebtables-save | grep -F -- '-A {{ tap }}-OUT-ARP -p ARP --arp-ip-src {{ item.address }} -j RETURN'
+        executable: /bin/bash
+      vars:
+        nic: "{{ address_filter_nics[item.bridge].split(':')[0] }}"
+        tap: "tap{{ address_filter_vmid }}i{{ nic | replace('net', '') }}"
+      loop: "{{ address_filter_networks }}"
+      loop_control:
+        label: "{{ item.bridge }}"
+      register: address_filter_loaded
+      until: address_filter_loaded.rc == 0
+      retries: 12
+      delay: 5
+      changed_when: false
+
+    - name: Check the VM is reachable behind the filter
+      ansible.builtin.include_tasks:
+        file: vm-address-filter-checks.yml
+        apply:
+          tags: ['address-filter']
+
+    # Asks with the VM's own address, which has to be answered, and with
+    # 0.0.0.0, as machines do before they take an address. Harmless: no
+    # neighbour table changes.
+    - name: Check that a foreign sender address no longer gets out
+      ansible.builtin.script:
+        cmd: "arp-probe.py {{ link.ifname }} {{ item.address }} {{ item.probe }}"
+        executable: python3
+      vars:
+        link: >-
+          {{ address_filter_guest_links.stdout | from_json | selectattr('address', 'defined')
+             | selectattr('address', 'equalto', address_filter_nics[item.bridge]
+                 | regex_search('([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}') | lower) | first }}
+      delegate_to: "{{ address_filter_guest }}"
+      become: true
+      loop: "{{ address_filter_networks }}"
+      loop_control:
+        label: "{{ item.bridge }}"
+      register: address_filter_probe
+      changed_when: false
+      failed_when: address_filter_probe.stdout | trim != 'own answered, foreign silent'
+
+    - name: Disarm the rollback timer
+      ansible.builtin.systemd:
+        name: "{{ address_filter_rollback_unit }}.timer"
+        state: stopped
+      when: address_filter_change
+
+    # The timer may have fired before it was disarmed, on a slow run.
+    - name: Check the filter was not undone meanwhile
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if systemctl is-active --quiet {{ address_filter_rollback_unit }}.service; then exit 1; fi
+        cmp {{ address_filter_staging }}/{{ address_filter_vmid }}.fw {{ address_filter_live }}
+        filtered=$(qm config {{ address_filter_vmid }} --current | grep -cE '^net[0-9]+: .*,firewall=1(,|$)')
+        [ "$filtered" = {{ address_filter_nics | length }} ]
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+  rescue:
+    - name: Leave the rollback to the timer
+      ansible.builtin.fail:
+        msg: >-
+          {{ address_filter_vm.name }}: {{ ansible_failed_task.name }} failed. If this
+          run changed the filter, it undoes itself within {{ proxmox_firewall_rollback_seconds }} seconds of the
+          change; wait for that before the next run. By hand, on the Proxmox host:
+          sh {{ address_filter_staging }}/address-filter-rollback.sh

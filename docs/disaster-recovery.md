@@ -421,7 +421,8 @@ the bay is gone too, use the full runbook above.
    put the hookscript, start order, nightly snippet sync and backup jobs back, and
    `firewall.yml`, which limits the web UI and SSH to `admin_hosts` and masks rpcbind.
    Once podman-server and identity-server (step 10) run again, `vm-address-filter.yml`
-   limits podman-server to its own addresses.
+   limits podman-server to its own addresses. It covers the image builder too, but only in
+   a run while that VM is up.
    Two-factor login for `root@pam` is not in the repository: set the WebAuthn settings
    (Datacenter → Options, ID `pve.int.sebastianyue.de`) and register the YubiKeys and new
    recovery keys again in the web UI.

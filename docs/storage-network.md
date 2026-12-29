@@ -83,17 +83,20 @@ On the LAN there is no bridge to separate the two servers: they share `vmbr0`. S
 Proxmox firewall limits podman-server's VM to its own addresses on both of its NICs, with
 [vm-address-filter.yml](../playbooks/proxmox_servers/vm-address-filter.yml). Without it,
 root there could take over identity-server's LAN address and get a certificate for the
-logins, or the Proxmox host's and mount its NFS storage.
+logins, or the Proxmox host's and mount its NFS storage. The
+[image builder](podman-image-builder.md) runs third-party code on the same bridge, so its VM
+gets the same filter.
 
 Proxmox's own address list (`ipfilter`) is not enough. It lets packets of an open
 connection pass before it checks their MAC address, and in the test a forged one still
 took the address over. The filter therefore also drops what is not addressed to
-podman-server. [tests/vm-address-filter/run.sh](../tests/vm-address-filter/run.sh) tries
+the VM. [tests/vm-address-filter/run.sh](../tests/vm-address-filter/run.sh) tries
 both attacks against the real `pve-firewall`, before and after.
 
-Run the playbook again after podman-server gets a new NIC or address. It refuses to run
-when the VM uses an address the inventory does not name, and undoes itself after 5
-minutes if podman-server cannot be reached or loses its storage.
+Run the playbook again after one of the two gets a new NIC or address. It refuses to run
+when a VM uses an address the inventory does not name, and undoes itself after 5
+minutes if the VM cannot be reached or no longer reaches what it needs. It leaves the image
+builder out while that is switched off, and says so; a filter set before stays in place.
 
 ## Building it
 

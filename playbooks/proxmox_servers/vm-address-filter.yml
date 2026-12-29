@@ -1,46 +1,71 @@
 ---
-# Limits podman-server's VM to its own addresses. Tag: address-filter.
+# Limits VMs to their own addresses: podman-server and the podman image builder.
+# Tag: address-filter.
 #
-# Without it, root on podman-server can take over any address on the LAN:
+# Without it, root on one of them can take over any address on the LAN:
 # identity-server's, and get a certificate for the logins, or this host's, and
-# mount its NFS storage with the VM dumps. The filter runs on the Proxmox host,
-# out of reach of the VM. It has two parts, see templates/vm-address-filter.fw.j2.
+# mount its NFS storage with the VM dumps. podman-server runs most containers, the
+# image builder runs third-party code in its builds. The filter runs on the Proxmox
+# host, out of reach of the VM. It has two parts, see
+# templates/vm-address-filter.fw.j2.
 #
 # It relies on the datacenter switch in cluster.fw (firewall.yml) and has to run
-# again after podman-server gets a new NIC or address. Tested against the real
+# again after one of the VMs gets a new NIC or address. Tested against the real
 # pve-firewall by tests/vm-address-filter/run.sh.
 #
-# Lock-out guard as in firewall.yml: a transient timer puts the previous state
-# back after proxmox_firewall_rollback_seconds, unless podman-server still
-# reaches its storage and is reachable itself. Setting firewall=1 replugs the
-# NIC on the host; the VM keeps running and its connections survive.
-- name: Limit podman-server to its own addresses
+# The image builder is off for most of the day. The checks need it running, so a run
+# leaves it out while it is off, and says so. A filter set before stays in place.
+#
+# One VM after the other, see vm-address-filter-vm.yml. Lock-out guard as in
+# firewall.yml: a transient timer puts the previous state of the VM back after
+# proxmox_firewall_rollback_seconds, unless it is still reachable and reaches what it
+# needs. Setting firewall=1 replugs the NIC on the host; the VM keeps running and its
+# connections survive.
+- name: Limit VMs to their own addresses
   hosts: proxmox_servers
   become: no
   gather_facts: no
   tags: ['address-filter']
 
   vars:
-    address_filter_vmid: "{{ proxmox_vmids.podman_server | int }}"
-    address_filter_guest: "{{ groups['podman_servers'][0] }}"
-    # probe: a machine on the same bridge that answers ARP. Not the Proxmox host:
-    # it also answers on the VM's own firewall bridge, in front of the filter.
-    address_filter_networks:
-      - bridge: vmbr0
-        address: "{{ podman_server_lan_address }}"
-        broadcast: "{{ lan_subnet | regex_replace('\\.0/24$', '.255') }}"
-        probe: "{{ identity_server_lan_address }}"
-      - bridge: "{{ storage_network.bridge }}"
-        address: "{{ storage_nfs_client }}"
-        probe: "{{ storage_nfs_server }}"
+    # networks: every NIC of the VM, by bridge. probe is a machine on the same bridge
+    #   that answers ARP. Not the Proxmox host: it also answers on the VM's own
+    #   firewall bridge, in front of the filter.
+    # ports: have to answer the control node. reaches: have to answer the VM.
+    address_filter_vms:
+      - name: podman-server
+        vmid: "{{ proxmox_vmids.podman_server | int }}"
+        guest: "{{ groups['podman_servers'][0] }}"
+        networks:
+          - bridge: vmbr0
+            address: "{{ podman_server_lan_address }}"
+            broadcast: "{{ address_filter_lan_broadcast }}"
+            probe: "{{ identity_server_lan_address }}"
+          - bridge: "{{ storage_network.bridge }}"
+            address: "{{ storage_nfs_client }}"
+            probe: "{{ storage_nfs_server }}"
+        ports: [22, 443]
+        reaches:
+          - { host: "{{ storage_nfs_server }}", port: 2049 }
+          - { host: "{{ identity_server_lan_address }}", port: 443 }
+      - name: podman-image-builder
+        vmid: "{{ proxmox_vmids.podman_image_builder | int }}"
+        guest: "{{ groups['podman_image_builder_servers'][0] }}"
+        may_be_off: true
+        networks:
+          - bridge: vmbr0
+            address: "{{ image_builder_lan_address }}"
+            broadcast: "{{ address_filter_lan_broadcast }}"
+            probe: "{{ identity_server_lan_address }}"
+        ports: [22]
+        reaches:
+          - { host: "{{ dns_server_lan_address }}", port: 53 }
+          - { host: "{{ podman_server_lan_address }}", port: 443 }   # InfluxDB, for the build report
+    address_filter_lan_broadcast: "{{ lan_subnet | regex_replace('\\.0/24$', '.255') }}"
     address_filter_staging: /root/pve-firewall
-    address_filter_live: "/etc/pve/firewall/{{ address_filter_vmid }}.fw"
     address_filter_rollback_unit: pve-address-filter-rollback
 
   tasks:
-    # ==========================================================================
-    # Check first: a wrong address here cuts the VM off
-    # ==========================================================================
     - name: Check the Proxmox firewall is on
       ansible.builtin.command: pve-firewall status
       register: address_filter_status
@@ -55,207 +80,40 @@
       changed_when: false
       failed_when: address_filter_pending.stdout == 'active'
 
-    - name: Read the NICs of the VM
-      ansible.builtin.shell: |
-        set -o pipefail
-        qm config {{ address_filter_vmid }} --current | grep -E '^net[0-9]+: '
-      args:
-        executable: /bin/bash
-      register: address_filter_config
-      changed_when: false
-
-    - name: Sort the NICs by bridge
-      ansible.builtin.set_fact:
-        address_filter_nics: "{{ dict(bridges | zip(address_filter_config.stdout_lines)) }}"
-      vars:
-        bridges: >-
-          {{ address_filter_config.stdout_lines | map('regex_replace', '^.*bridge=([^,]+).*$', '\1') }}
-
-    - name: Check there is one NIC for each network and no other
-      ansible.builtin.assert:
-        that:
-          - address_filter_nics.keys() | sort == address_filter_networks | map(attribute='bridge') | sort
-          - address_filter_nics | length == address_filter_config.stdout_lines | length
-          - lan_subnet is match('.*\.0/24$')
-        fail_msg: >-
-          Expected one NIC for each entry of address_filter_networks, found
-          {{ address_filter_config.stdout_lines }}
-        quiet: true
-
-    - name: Read the addresses podman-server uses
-      ansible.builtin.command: ip -j addr show
-      delegate_to: "{{ address_filter_guest }}"
-      register: address_filter_guest_links
-      changed_when: false
-
-    - name: Check podman-server uses exactly these addresses
-      ansible.builtin.assert:
-        that:
-          - link | length == 1
-          - link[0].addr_info | rejectattr('scope', 'equalto', 'link') | map(attribute='local') | list == [item.address]
-        fail_msg: >-
-          podman-server has {{ link | map(attribute='addr_info') | flatten | map(attribute='local') | list }}
-          on {{ item.bridge }}, the filter would allow only {{ item.address }}.
-        quiet: true
-      vars:
-        link: >-
-          {{ address_filter_guest_links.stdout | from_json
-             | selectattr('address', 'defined')
-             | selectattr('address', 'equalto', address_filter_nics[item.bridge]
-                 | regex_search('([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}') | lower) }}
-      loop: "{{ address_filter_networks }}"
+    - name: Read which VMs are running
+      ansible.builtin.command: "qm status {{ item.vmid }}"
+      loop: "{{ address_filter_vms }}"
       loop_control:
-        label: "{{ item.bridge }}"
+        label: "{{ item.name }}"
+      register: address_filter_power
+      changed_when: false
 
-    - name: Check podman-server is reachable before the change
+    - name: Name the VMs this run leaves out
+      ansible.builtin.debug:
+        msg: >-
+          {{ item.item.name }} is switched off, so its filter was neither checked nor
+          changed. Run this again while it is up.
+      loop: "{{ address_filter_power.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      when: item.item.may_be_off | default(false) and 'stopped' in item.stdout
+
+    # A VM that should be running and is not makes this fail.
+    - name: Limit each VM to its own addresses
       ansible.builtin.include_tasks:
-        file: vm-address-filter-checks.yml
+        file: vm-address-filter-vm.yml
         apply:
           tags: ['address-filter']
-
-    # ==========================================================================
-    # Change
-    # ==========================================================================
-    - name: Create the staging folder
-      ansible.builtin.file:
-        path: "{{ address_filter_staging }}"
-        state: directory
-        mode: '0700'
-
-    # Rendered outside /etc/pve, see firewall.yml.
-    - name: Render the filter
-      ansible.builtin.template:
-        src: vm-address-filter.fw.j2
-        dest: "{{ address_filter_staging }}/{{ address_filter_vmid }}.fw"
-        mode: '0600'
-
-    - name: Compare with the live filter
-      ansible.builtin.command:
-        argv: [cmp, -s, "{{ address_filter_staging }}/{{ address_filter_vmid }}.fw", "{{ address_filter_live }}"]
-      register: address_filter_cmp
-      changed_when: false
-      failed_when: address_filter_cmp.rc > 2
-
-    - name: Change the filter under the lock-out guard
+      loop: "{{ address_filter_power.results }}"
+      loop_control:
+        loop_var: address_filter_result
+        label: "{{ address_filter_result.item.name }}"
+      when: >-
+        not (address_filter_result.item.may_be_off | default(false)
+             and 'stopped' in address_filter_result.stdout)
       vars:
-        address_filter_change: >-
-          {{ address_filter_cmp.rc != 0
-             or address_filter_nics.values() | reject('search', ',firewall=1(,|$)') | list | length > 0 }}
-      block:
-        - name: Install the rollback script
-          ansible.builtin.template:
-            src: vm-address-filter-rollback.sh.j2
-            dest: "{{ address_filter_staging }}/address-filter-rollback.sh"
-            mode: '0700'
-          when: address_filter_change
-
-        - name: Keep the live filter and arm the rollback timer
-          ansible.builtin.shell:
-            cmd: |
-              set -eu
-              rm -f {{ address_filter_staging }}/{{ address_filter_vmid }}.fw.previous
-              if [ -f {{ address_filter_live }} ]; then
-                cat {{ address_filter_live }} > {{ address_filter_staging }}/{{ address_filter_vmid }}.fw.previous
-              fi
-              systemctl reset-failed {{ address_filter_rollback_unit }}.service 2>/dev/null || true
-              systemd-run --unit={{ address_filter_rollback_unit }} \
-                --on-active={{ proxmox_firewall_rollback_seconds }} \
-                --description="Undo an address filter that cut podman-server off" \
-                /bin/sh {{ address_filter_staging }}/address-filter-rollback.sh
-          when: address_filter_change
-          changed_when: true
-
-        - name: Write the live filter
-          ansible.builtin.shell:
-            cmd: cat {{ address_filter_staging }}/{{ address_filter_vmid }}.fw > {{ address_filter_live }}
-          when: address_filter_cmp.rc != 0
-          changed_when: true
-
-        - name: Put the NICs behind the firewall
-          ansible.builtin.command:
-            argv:
-              - qm
-              - set
-              - "{{ address_filter_vmid }}"
-              - "--{{ item.value.split(':')[0] }}"
-              - "{{ item.value | regex_replace('^net[0-9]+: ', '') | regex_replace(',firewall=[01]', '') }},firewall=1"
-          loop: "{{ address_filter_nics | dict2items }}"
-          loop_control:
-            label: "{{ item.key }}"
-          when: item.value is not search(',firewall=1(,|$)')
-          changed_when: true
-
-        # pve-firewall reads its configuration about every ten seconds.
-        - name: Wait until the filter is loaded
-          ansible.builtin.shell:
-            cmd: |
-              set -euo pipefail
-              iptables-save | grep -xF -- '-A {{ tap }}-IN -d {{ item.address }}/32 -j ACCEPT'
-              ipset list PVEFW-{{ address_filter_vmid }}-ipfilter-{{ nic }}-v4 | grep -x '{{ item.address }}'
-              ebtables-save | grep -F -- '-A {{ tap }}-OUT-ARP -p ARP --arp-ip-src {{ item.address }} -j RETURN'
-            executable: /bin/bash
-          vars:
-            nic: "{{ address_filter_nics[item.bridge].split(':')[0] }}"
-            tap: "tap{{ address_filter_vmid }}i{{ nic | replace('net', '') }}"
-          loop: "{{ address_filter_networks }}"
-          loop_control:
-            label: "{{ item.bridge }}"
-          register: address_filter_loaded
-          until: address_filter_loaded.rc == 0
-          retries: 12
-          delay: 5
-          changed_when: false
-
-        - name: Check podman-server is reachable behind the filter
-          ansible.builtin.include_tasks:
-            file: vm-address-filter-checks.yml
-            apply:
-              tags: ['address-filter']
-
-        # Asks with podman-server's address, which has to be answered, and with
-        # 0.0.0.0, as machines do before they take an address. Harmless: no
-        # neighbour table changes.
-        - name: Check that a foreign sender address no longer gets out
-          ansible.builtin.script:
-            cmd: "arp-probe.py {{ link.ifname }} {{ item.address }} {{ item.probe }}"
-            executable: python3
-          vars:
-            link: >-
-              {{ address_filter_guest_links.stdout | from_json | selectattr('address', 'defined')
-                 | selectattr('address', 'equalto', address_filter_nics[item.bridge]
-                     | regex_search('([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}') | lower) | first }}
-          delegate_to: "{{ address_filter_guest }}"
-          become: true
-          loop: "{{ address_filter_networks }}"
-          loop_control:
-            label: "{{ item.bridge }}"
-          register: address_filter_probe
-          changed_when: false
-          failed_when: address_filter_probe.stdout | trim != 'own answered, foreign silent'
-
-        - name: Disarm the rollback timer
-          ansible.builtin.systemd:
-            name: "{{ address_filter_rollback_unit }}.timer"
-            state: stopped
-          when: address_filter_change
-
-        # The timer may have fired before it was disarmed, on a slow run.
-        - name: Check the filter was not undone meanwhile
-          ansible.builtin.shell: |
-            set -euo pipefail
-            if systemctl is-active --quiet {{ address_filter_rollback_unit }}.service; then exit 1; fi
-            cmp {{ address_filter_staging }}/{{ address_filter_vmid }}.fw {{ address_filter_live }}
-            filtered=$(qm config {{ address_filter_vmid }} --current | grep -cE '^net[0-9]+: .*,firewall=1(,|$)')
-            [ "$filtered" = {{ address_filter_nics | length }} ]
-          args:
-            executable: /bin/bash
-          changed_when: false
-
-      rescue:
-        - name: Leave the rollback to the timer
-          ansible.builtin.fail:
-            msg: >-
-              {{ ansible_failed_task.name }} failed. If this run changed the filter, it
-              undoes itself within {{ proxmox_firewall_rollback_seconds }} seconds of the
-              change; wait for that before the next run. By hand, on the Proxmox host:
-              sh {{ address_filter_staging }}/address-filter-rollback.sh
+        address_filter_vm: "{{ address_filter_result.item }}"
+        address_filter_vmid: "{{ address_filter_vm.vmid }}"
+        address_filter_guest: "{{ address_filter_vm.guest }}"
+        address_filter_networks: "{{ address_filter_vm.networks }}"
+        address_filter_live: "/etc/pve/firewall/{{ address_filter_vmid }}.fw"

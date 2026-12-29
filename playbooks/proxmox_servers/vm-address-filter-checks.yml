@@ -1,24 +1,22 @@
 ---
-# New connections to and from podman-server, for vm-address-filter.yml. Existing
-# ones prove nothing: the firewall keeps them open whatever the rules say.
-- name: Reach podman-server from the control node
+# New connections to and from a VM, for vm-address-filter-vm.yml. Existing ones
+# prove nothing: the firewall keeps them open whatever the rules say.
+- name: Reach the VM from the control node
   ansible.builtin.wait_for:
-    host: "{{ podman_server_lan_address }}"
+    host: "{{ address_filter_networks[0].address }}"
     port: "{{ item }}"
     timeout: 20
   delegate_to: localhost
   become: false
-  loop: [22, 443]
+  loop: "{{ address_filter_vm.ports }}"
 
-- name: Reach the storage and identity-server from podman-server
+- name: Reach what the VM needs from there
   ansible.builtin.wait_for:
     host: "{{ item.host }}"
     port: "{{ item.port }}"
     timeout: 20
   delegate_to: "{{ address_filter_guest }}"
-  loop:
-    - { host: "{{ storage_nfs_server }}", port: 2049 }
-    - { host: "{{ identity_server_lan_address }}", port: 443 }
+  loop: "{{ address_filter_vm.reaches }}"
   loop_control:
     label: "{{ item.host }}:{{ item.port }}"
 

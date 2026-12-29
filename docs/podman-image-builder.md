@@ -32,6 +32,10 @@ from source and runs its tests, and sets the size of the VM: 4 GB of memory and 
 A build limited to 1.4 GB fails. With 3 GB and one Ryzen 3600 core it takes 10 minutes,
 plus the download of the base images.
 
+The Proxmox firewall limits the VM to its own address, see
+[the address filter](storage-network.md#the-address-filter). After giving it a new address
+or NIC, run `playbooks/proxmox_servers/vm-address-filter.yml` while the VM is up.
+
 To keep the VM up for maintenance, stop the poweroff timer first:
 
 ```bash

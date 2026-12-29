@@ -1,5 +1,5 @@
 # {{ ansible_managed }}
-# podman-server may only use its own addresses. Managed by
+# {{ address_filter_vm.name }} may only use its own addresses. Managed by
 # playbooks/proxmox_servers/vm-address-filter.yml; the next run overwrites changes
 # made in the web UI.
 #
@@ -7,7 +7,7 @@
 #    included.
 # 2. policy_in DROP and the rules below drop what is not addressed to it. Not
 #    redundant: packets of an open connection pass before their MAC address is
-#    checked, so root on podman-server can still attract another machine's traffic
+#    checked, so root on {{ address_filter_vm.name }} can still attract another machine's traffic
 #    with a forged one. It then never sees that traffic.
 #
 # Which ports are open stays UFW's business, inside the VM.

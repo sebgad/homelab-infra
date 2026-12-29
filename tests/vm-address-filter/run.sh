@@ -1,14 +1,14 @@
 #!/bin/bash
 # Checks playbooks/proxmox_servers/vm-address-filter.yml against the real
 # pve-firewall: a throwaway VM with Proxmox's packages and a small copy of the
-# homelab's network. Root on "podman-server" tries to take over identity-server's
-# address, before and after the playbook.
+# homelab's network. Root on podman-server and on the image builder tries to take
+# over identity-server's address, before and after the playbook.
 #
 # Needs podman and /dev/kvm. The first run downloads Debian and the Proxmox
 # packages (about 2.5 GB in ~/.cache/homelab-tests, takes some minutes); later
 # runs start from that disk. Delete the directory to update them.
 #
-#   bash tests/vm-address-filter/run.sh [filter|rollback]
+#   bash tests/vm-address-filter/run.sh [filter|rollback|builder|builder-rollback]...
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -24,11 +24,12 @@ FROM docker.io/library/debian:trixie-slim
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils curl ca-certificates >/dev/null
 F
 
+memory=2048
 vm() { ssh -q -i "$cache/key" -p "$port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
   -o ConnectTimeout=5 -o BatchMode=yes root@127.0.0.1 "$@"; }
 boot() { # <command before> <disk> [qemu arguments]
   podman run -d --name "$name" --device /dev/kvm -p 127.0.0.1::2299 -v "$cache:/lab" --security-opt label=disable $image \
-    bash -c "cd /lab; $1; exec qemu-system-x86_64 -enable-kvm -cpu host -m 2048 -smp 4 -nographic \
+    bash -c "cd /lab; $1; exec qemu-system-x86_64 -enable-kvm -cpu host -m $memory -smp 4 -nographic \
       -nic user,model=virtio,hostfwd=tcp:0.0.0.0:2299-:22 -drive file=$2,if=virtio ${*:3}" >/dev/null
   port=$(podman port "$name" 2299 | cut -d: -f2)
   for ((i = 0; i < 120; i++)); do vm true </dev/null && return; sleep 0.5; done
@@ -48,8 +49,10 @@ if [ ! -f "$cache/prepared.qcow2" ]; then
   mv "$cache/new.qcow2" "$cache/prepared.qcow2"
 fi
 
-# Two VMs side by side. Their changes go to a disk inside the container.
-part() { # <filter|rollback>
+# One VM per part, side by side, each with less memory than the preparation needs.
+# Their changes go to a disk inside the container.
+memory=1280
+part() { # <part>
   name=$name-$1
   trap 'podman rm -f -t 0 "$name" >/dev/null 2>&1 || true' EXIT
   boot "qemu-img create -q -f qcow2 -b /lab/prepared.qcow2 -F qcow2 /run.qcow2" /run.qcow2
@@ -64,7 +67,7 @@ part() { # <filter|rollback>
 }
 status=0
 jobs=()
-[ $# -gt 0 ] || set -- filter rollback
+[ $# -gt 0 ] || set -- filter rollback builder builder-rollback
 for part in "$@"; do
   (part "$part") & jobs+=($!)
 done
