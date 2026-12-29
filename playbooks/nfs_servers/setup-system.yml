@@ -50,14 +50,11 @@
     # ============================================================================
     # System Configuration
     # ============================================================================
+    # The hostname is not set here: it comes from the VM's name in Proxmox,
+    # through cloud-init, as on the other servers.
     - name: Set timezone
       community.general.timezone:
         name: "{{ nfs_timezone }}"
-
-    - name: Set hostname
-      ansible.builtin.hostname:
-        name: "{{ nfs_server_hostname }}"
-        use: systemd
 
     - name: Set sudo to sudo.ws
       community.general.alternatives:

@@ -43,7 +43,7 @@
         ssh_key_bits: 256
         ssh_key_file: /root/.ssh/id_ed25519
         ssh_key_passphrase: ""
-        ssh_key_comment: "root@{{ nfs_server_hostname }}"
+        ssh_key_comment: "root@{{ ansible_facts['hostname'] }}"
 
     - name: Ensure .ssh directory permissions
       ansible.builtin.file:
