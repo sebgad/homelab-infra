@@ -88,7 +88,8 @@ One sealed envelope, physically outside the homelab. Whoever holds it can open e
 - [ ] **A USB stick** with an encrypted bundle of `inventories/`, the control-node SSH keys
       and this document
 - [ ] This document, on paper
-- [ ] The recovery keys for Authentik and for `root@pam` on Proxmox
+- [ ] The recovery keys for `root@pam` on Proxmox, and the
+      [recovery codes](#authentik-recovery-codes) and password of Authentik's `admin`
 - [ ] The logins of the accounts outside the homelab, with their second factors: Netcup
       (domain and DNS), the email account that receives its password resets, GitHub, Docker
       Hub and the router. Vaultwarden is down when they are needed, and they are not on the
@@ -109,6 +110,22 @@ RAM and removes it after printing. The logins on it come from the vault of the g
 Write the stick as described in [Refreshing copy 4](#refreshing-copy-4). Print the sheet again
 whenever something on it changes. An emergency kit that was correct two years ago is a
 document, not a backup.
+
+### Authentik recovery codes
+
+A code replaces the YubiKey, not the password, and works once. Every account needs its own.
+`admin` matters most, because it is the only active administrator.
+
+1. Log in as the account and open Settings → MFA Devices.
+2. Enroll → Static tokens. Print the codes with the account's name, then continue, which
+   saves them.
+3. Test one in a private browser window: log in with the password and choose the codes
+   instead of the YubiKey. The passwordless login accepts YubiKeys only. Cross the used code
+   out.
+
+When only a few are left, enroll a new set and delete the old one. The codes are in
+Authentik's database, so a restore from a backup older than the codes does not know them.
+Then, or when the codes are lost, see [Locked out of Authentik](#locked-out-of-authentik).
 
 ## Where the configuration lives
 
@@ -343,7 +360,25 @@ offsite script's comments describe.
 **identity-server lost** — nothing is reachable from the internet, and nobody can log in
 through Authentik. The data is safe on the NFS server. Rebuild the VM, see below.
 
+**Nobody can log in to Authentik, but it runs** — create a login link on identity-server, see
+[Locked out of Authentik](#locked-out-of-authentik).
+
 **Proxmox host lost, HDD bay intact** — restore the VMs from their dumps, see below.
+
+### Locked out of Authentik
+
+With SSH access to identity-server, a login link needs neither password nor YubiKey. This one
+is for `admin` and valid for 10 minutes:
+
+```bash
+cd /
+sudo -u authentik env XDG_RUNTIME_DIR=/run/user/$(id -u authentik) \
+  podman exec authentik-server ak create_recovery_key 10 admin
+```
+
+It prints a path. Put Authentik's address in front of it and open it in the browser, then
+enroll a new YubiKey and new codes. Whoever has the link is logged in as `admin`. The command
+is taken from Authentik 2026.11 and has not been tried here.
 
 ### VM dumps
 
