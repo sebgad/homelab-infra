@@ -89,6 +89,10 @@ One sealed envelope, physically outside the homelab. Whoever holds it can open e
       and this document
 - [ ] This document, on paper
 - [ ] The recovery keys for Authentik and for `root@pam` on Proxmox
+- [ ] The logins of the accounts outside the homelab, with their second factors: Netcup
+      (domain and DNS), the email account that receives its password resets, GitHub, Docker
+      Hub and the router. Vaultwarden is down when they are needed, and they are not on the
+      recovery sheet
 
 The sheet and the inventory bundle are what make a restore possible with no surviving
 infrastructure. The kit is not a convenience copy — it is the authoritative one.
@@ -219,7 +223,7 @@ age -d -o /dev/shm/inv.bundle /media/usb/inv.bundle.age
 git clone /dev/shm/inv.bundle inventories && rm /dev/shm/inv.bundle
 age -d /media/usb/ssh-keys.tar.age | tar -x -C ~
 
-ansible-vault view inventories/production/group_vars/all/vault.yml > /dev/null && echo OK   # proves the passphrase
+ansible-vault view inventories/production/group_vars/nfs_servers/vault.yml > /dev/null && echo OK   # proves the passphrase
 ```
 
 If the kit is missing or stale, the fallback is the long way round: bring up WireGuard by
@@ -527,7 +531,7 @@ Two cheaper checks worth running first, because they fail more often than the ZF
 # the kit really does reconstruct the inventory
 age -d -o /dev/shm/inv.bundle /media/usb/inv.bundle.age
 git clone /dev/shm/inv.bundle /dev/shm/inv-check
-uv run ansible-vault view /dev/shm/inv-check/production/group_vars/all/vault.yml > /dev/null && echo OK
+uv run ansible-vault view /dev/shm/inv-check/production/group_vars/nfs_servers/vault.yml > /dev/null && echo OK
 rm -rf /dev/shm/inv.bundle /dev/shm/inv-check
 
 # the dataset really is in the backup set
