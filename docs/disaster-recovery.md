@@ -119,9 +119,17 @@ A code replaces the YubiKey, not the password, and works once. Every account nee
 1. Log in as the account and open Settings → MFA Devices.
 2. Enroll → Static tokens. Print the codes with the account's name, then continue, which
    saves them.
-3. Test one in a private browser window: log in with the password and choose the codes
-   instead of the YubiKey. The passwordless login accepts YubiKeys only. Cross the used code
-   out.
+3. Test one in a private browser window, and cross the used code out.
+
+The normal login page leads to the passwordless flow, which accepts YubiKeys only. To log in
+with a code, open this address, enter the password, cancel the YubiKey prompt and choose the
+codes from the list of methods:
+
+```
+https://<authentik address>/if/flow/default-authentication-flow/
+```
+
+Write the address on the paper with the codes.
 
 When only a few are left, enroll a new set and delete the old one. The codes are in
 Authentik's database, so a restore from a backup older than the codes does not know them.
