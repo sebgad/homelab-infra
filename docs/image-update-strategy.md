@@ -127,37 +127,15 @@ The payoff is that every image an app runs is named in one block, in one file,
 next to the app's other settings — which is what makes moving a line a short
 edit rather than a hunt through a 200-line manifest template.
 
-> **The trade: these pins are not in version control.** `inventories/` is
-> gitignored in its entirety — 0 files tracked — because it describes *this*
-> homelab (real domain, DNS zone, host IPs, SSH users) and carries the vaults,
-> and the repository is public. So `git log` is not the update history and
-> `git revert` is not the rollback; the inventory's own backup is. Whatever
-> backs up `inventories/` is now also what backs up the record of which image
-> lines this homelab runs — worth checking that it does, and that it keeps
-> more than one generation.
->
-> If that is not good enough later, the way out is not to move the pins into the
-> templates but to un-ignore a narrow, non-secret slice of the inventory.
-> Git cannot negate a path inside an excluded directory, so it needs the
-> directories re-included step by step:
->
-> ```gitignore
-> inventories/*
-> !inventories/production/
-> inventories/production/*
-> !inventories/production/group_vars/
-> inventories/production/group_vars/*
-> !inventories/production/group_vars/*/
-> inventories/production/group_vars/*/
-> !inventories/production/group_vars/*/images.yml
-> ```
->
-> with the pins split out into a dedicated `images.yml` per app that holds
-> nothing but versions. That keeps the ergonomics and gets the history back.
-
-Image versions are the one thing in the inventory that is neither a secret nor
-deployment-specific — the same version is correct whichever homelab the playbook
-points at — so they are the natural candidate if that slice is ever carved out.
+> **The trade: the pins have their own history, apart from this one.**
+> `inventories/` is gitignored here because it describes *this* homelab (real
+> domain, DNS zone, host IPs, SSH users) and carries the vaults, and this
+> repository is public. It is a separate private git repository instead, with
+> its remote on the NFS server. So the update history is
+> `git -C inventories log`, and a change that touches both a template and a pin
+> takes one commit in each repository. Commit and push the inventory after
+> moving a line; how it is backed up is in
+> [disaster-recovery.md](disaster-recovery.md#where-the-configuration-lives).
 
 ---
 
@@ -361,10 +339,9 @@ back: look at `journalctl --user -u podman-auto-update.service` as that user.
 Majors — and minors, for images pinned to a minor line — are a normal change:
 
 1. Read the release notes for the new line.
-2. Note the line you are moving *from* — it is about to be overwritten and
-   the inventory is not in git, so nothing else records it. For anything with a
-   database, take the ZFS snapshot now.
-3. Change the one variable in `group_vars`.
+2. For anything with a database, take the ZFS snapshot now.
+3. Change the one variable in `group_vars` and commit it in the inventory
+   repository, one app per commit, so that a rollback is a single revert.
 4. Deploy that app with its tags, scoped to what changed.
 5. Verify, then move on. One app at a time: a batch that breaks tells you
    nothing about which image did it.
@@ -407,9 +384,8 @@ version and redeploy; `podman auto-update` does not keep a history, so the
 last good version comes from the journal of `podman-auto-update.service`.
 
 For a line move, rollback is putting the previous line back in `group_vars` and
-redeploying. Because the inventory is not version-controlled, **the previous
-line is only whatever you wrote down in step 2** — there is no `git revert` to
-fall back on here.
+redeploying: `git -C inventories revert <commit>` if the move was committed on
+its own, otherwise take the old line from `git -C inventories log -p`.
 
 Either way it only covers the image. It does **not** cover anything the new
 version did to the data on the way past — schema migrations in particular are
