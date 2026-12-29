@@ -1,14 +1,15 @@
 # Storage Network
 
-NFS between the NFS server and the podman server runs over a network that exists only
-inside the Proxmox host: a bridge with no physical port. Nothing on the LAN can reach
-it or join it. The NFS server exports each podman share to the podman server's address
+NFS between the NFS server, the podman server and the Proxmox host runs over a network
+that exists only inside the Proxmox host: a bridge with no physical port. Nothing on the
+LAN can reach it or join it. The NFS server exports each podman share to the podman server's address
 on that bridge and to nothing else, and the podman server mounts every share by the
 NFS server's address there. Neither side uses DNS for this.
 
 - Network: [playbooks/proxmox_servers/setup-network.yml](../playbooks/proxmox_servers/setup-network.yml)
 - Exports: [roles/storage/zfs-nfs](../roles/storage/zfs-nfs), mounts: [roles/storage/nfs](../roles/storage/nfs)
 - Firewall rule: [playbooks/nfs_servers/setup-services.yml](../playbooks/nfs_servers/setup-services.yml) (tag `ufw`)
+- The Proxmox host's storage: [playbooks/proxmox_servers/nfs-storage.yml](../playbooks/proxmox_servers/nfs-storage.yml)
 - Addresses: `storage_network` in `inventories/<env>/group_vars/all/env.yml`
 
 ## Why
@@ -30,7 +31,7 @@ storage_network:
   cidr: <subnet>
   mtu: 1500
   addresses:
-    proxmox: <host>/24        # the Proxmox host itself; drop it to keep the host off
+    proxmox: <host>/24        # the Proxmox host itself, for its NFS storage
     nfs_server: <a>/24
     podman_server: <b>/24
   vms:                        # Proxmox VM IDs that get a NIC on the bridge
@@ -39,6 +40,7 @@ storage_network:
 
 storage_nfs_server: "{{ storage_network.addresses.nfs_server | split('/') | first }}"
 storage_nfs_client: "{{ storage_network.addresses.podman_server | split('/') | first }}"
+storage_nfs_proxmox: "{{ storage_network.addresses.proxmox | split('/') | first }}"
 ```
 
 `group_vars/podman_servers` passes the two plain addresses on to every dataset of the
@@ -52,8 +54,17 @@ service_nfs_client: "{{ storage_nfs_client }}"
 `group_vars/identity_servers` does the same with the addresses of the second bridge.
 
 The services on identity-server use a second bridge, see
-[The second bridge](#the-second-bridge). The only other NFS clients are the desktop (paperless's consume share) and the Proxmox
-host (the `kubernetes/proxmox` storage, which holds VM disks). Both stay on the LAN.
+[The second bridge](#the-second-bridge). The only NFS client on the LAN is the desktop
+(paperless's consume share).
+
+## The Proxmox host's storage
+
+The Proxmox host mounts `kubernetes/proxmox` as its storage `nfs-server`: the VM dumps and
+the image builder's disk. Whoever can write there controls the images the services pull,
+and the dumps contain podman-server's secrets, so it is exported to `storage_nfs_proxmox` only.
+`nfs-storage.yml` sets the export and moves the storage from another address, which `pvesm`
+cannot do. Switch the image builder off first, and run `nfs_servers/setup-services.yml` with
+the tag `ufw` before it.
 
 ## The second bridge
 
@@ -83,7 +94,7 @@ On the LAN there is no bridge to separate the two servers: they share `vmbr0`. S
 Proxmox firewall limits podman-server's VM to its own addresses on both of its NICs, with
 [vm-address-filter.yml](../playbooks/proxmox_servers/vm-address-filter.yml). Without it,
 root there could take over identity-server's LAN address and get a certificate for the
-logins, or the Proxmox host's and mount its NFS storage. The
+logins, or the Proxmox host's on the storage network and mount its NFS storage. The
 [image builder](podman-image-builder.md) runs third-party code on the same bridge, so its VM
 gets the same filter.
 
@@ -199,8 +210,8 @@ boot load, not NFS; a restart of their user units fixed it.
 
 - **Backup copies.** zfs-autobackup copies the `sharenfs` property to the copies under
   `backup/zfs-autobackup`, so they get exported too. Those naming the podman server are
-  now `off`. Four are still exported, to the desktop, the Proxmox host and two old LAN
-  clients. The backup job should drop the property on receive.
+  now `off`. The others still carry it, but are not mounted and so not exported. The backup
+  job should drop the property on receive.
 - **DNS fallback.** The NFS server still has a public DNS fallback configured.
 - **Old datasets.** `kubernetes-fast/roundcube/roundcube-temp` and
   `kubernetes-fast/stirling` are no longer shared or mounted, but still exist.

@@ -46,15 +46,6 @@
       loop: "{{ nfs_server_lan_clients }}"
       tags: ['ufw']
 
-    - name: Allow rpcbind from the clients that probe it
-      community.general.ufw:
-        rule: allow
-        from_ip: "{{ item }}"
-        to_port: "111"
-        proto: tcp
-      loop: "{{ nfs_server_rpcbind_clients }}"
-      tags: ['ufw']
-
     # NFS over the host-internal storage network (vmbr1): podman-server to
     # nfs-server's address there, and nothing else. NFSv4 needs no rpcbind.
     - name: Allow NFS from podman-server over the storage network
@@ -64,6 +55,19 @@
         to_ip: "{{ storage_nfs_server }}"
         to_port: "2049"
         proto: tcp
+      tags: ['ufw']
+
+    # The Proxmox host's storage, which holds VM disks and dumps
+    # (playbooks/proxmox_servers/nfs-storage.yml). Proxmox checks it with rpcinfo,
+    # which asks rpcbind (111).
+    - name: Allow NFS from the Proxmox host over the storage network
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ storage_nfs_proxmox }}"
+        to_ip: "{{ storage_nfs_server }}"
+        to_port: "{{ item }}"
+        proto: tcp
+      loop: ['2049', '111']
       tags: ['ufw']
 
     # The same for identity-server, on a network of its own (vmbr2).

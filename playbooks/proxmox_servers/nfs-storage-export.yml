@@ -1,0 +1,24 @@
+---
+# Exports the Proxmox storage to proxmox_export_clients and to nobody else.
+# Included by nfs-storage.yml.
+- name: Read the current export
+  ansible.builtin.command: "zfs get -H -o value sharenfs {{ proxmox_nfs_dataset }}"
+  register: proxmox_export
+  changed_when: false
+
+- name: Export the storage
+  ansible.builtin.command: "zfs set sharenfs={{ proxmox_export_wanted }} {{ proxmox_nfs_dataset }}"
+  vars:
+    proxmox_export_wanted: >-
+      sec=sys,{{ proxmox_export_clients | map('regex_replace', '^', 'rw=@') | join(',')
+      }},crossmnt,no_subtree_check,all_squash,anonuid=1000,anongid=1000,sync
+  when: proxmox_export.stdout != proxmox_export_wanted
+  changed_when: true
+
+- name: Check what the NFS server exports
+  ansible.builtin.command: exportfs -s
+  register: proxmox_exports
+  changed_when: false
+  failed_when: >-
+    proxmox_exports.stdout_lines | select('match', '/' ~ proxmox_nfs_dataset ~ ' ') | map('split')
+    | map('last') | map('regex_replace', '\(.*$', '') | sort != proxmox_export_clients | sort

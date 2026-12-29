@@ -1,0 +1,198 @@
+---
+# Moves the Proxmox host's NFS storage onto the internal storage network, and keeps
+# its export limited to the host's address there. See docs/storage-network.md.
+#
+# NFS trusts the client's address. On the LAN any device could claim the Proxmox
+# host's and then read the VM dumps or change the image builder's disk. On the
+# bridge nobody else can: podman-server's VM is held to its own address there by
+# vm-address-filter.yml.
+#
+# First open the firewall: playbooks/nfs_servers/setup-services.yml, tag ufw. Then
+# run this with the image builder switched off, because its disk is on the storage.
+# The storage is gone for a few seconds. If the move fails, the old address is put
+# back. A run after the move changes nothing.
+- name: Read where the storage is mounted from
+  hosts: proxmox_servers
+  become: no
+  gather_facts: no
+  tags: ['nfs-storage']
+
+  tasks:
+    - name: Read the storage definition
+      ansible.builtin.command: "pvesh get /storage/{{ proxmox_nfs_storage }} --output-format json"
+      register: proxmox_storage
+      changed_when: false
+
+    - name: Check that nfs-server answers on the storage network
+      ansible.builtin.command: "timeout 10 rpcinfo -T tcp {{ storage_nfs_server }} nfs 4"
+      register: proxmox_storage_probe
+      changed_when: false
+      failed_when: false
+
+    - name: Stop if it does not
+      ansible.builtin.assert:
+        that: proxmox_storage_probe.rc == 0
+        fail_msg: >-
+          {{ storage_nfs_server }} does not answer this host. Run
+          playbooks/nfs_servers/setup-services.yml with the tag ufw first.
+        quiet: true
+
+- name: Export the storage to the Proxmox host on the storage network
+  hosts: nfs_servers
+  become: yes
+  gather_facts: no
+  tags: ['nfs-storage']
+
+  vars:
+    proxmox_storage_moved: >-
+      {{ (hostvars[groups['proxmox_servers'][0]].proxmox_storage.stdout | from_json).server == storage_nfs_server }}
+    # The LAN address stays until the storage has moved.
+    proxmox_export_clients: >-
+      {{ [storage_nfs_proxmox] + ([] if proxmox_storage_moved | bool else [proxmox_lan_address]) }}
+
+  tasks:
+    - name: Set the export
+      ansible.builtin.include_tasks:
+        file: nfs-storage-export.yml
+        apply:
+          tags: ['nfs-storage']
+
+- name: Mount the storage over the storage network
+  hosts: proxmox_servers
+  become: no
+  gather_facts: no
+  tags: ['nfs-storage']
+
+  vars:
+    proxmox_storage_old_server: "{{ (proxmox_storage.stdout | from_json).server }}"
+    proxmox_storage_mount: "{{ (proxmox_storage.stdout | from_json).path }}"
+    # pvesm cannot change the server of a storage, so its line is rewritten.
+    # Written in place: /etc/pve does not take the modules' temporary files.
+    proxmox_storage_set_server: |
+      set -eu
+      new=$(awk -v storage="$STORAGE" -v server="$SERVER" '
+        /^[a-z]+: / { ours = ($1 == "nfs:" && $2 == storage) }
+        ours && $1 == "server" { print "\tserver " server; next }
+        { print }' "$CONFIG")
+      printf "%s\n" "$new" | grep -qxF "$(printf "\tserver %s" "$SERVER")"
+      printf "%s\n\n" "$new" > "$CONFIG"
+
+  tasks:
+    - name: Move the storage
+      when: proxmox_storage_old_server != storage_nfs_server
+      block:
+        # Disabled first, or pvestatd mounts it again at once.
+        - name: Disable the storage
+          ansible.builtin.command: "pvesm set {{ proxmox_nfs_storage }} --disable 1"
+          changed_when: true
+
+        # Fails while anything uses it, a running image builder or backup included.
+        - name: Unmount the storage
+          ansible.builtin.command: "umount {{ proxmox_storage_mount }}"
+          register: proxmox_storage_umount
+          until: proxmox_storage_umount.rc == 0 or 'not mounted' in proxmox_storage_umount.stderr
+          failed_when: proxmox_storage_umount.rc != 0 and 'not mounted' not in proxmox_storage_umount.stderr
+          retries: 5
+          delay: 3
+          changed_when: true
+
+        - name: Change the server address
+          ansible.builtin.command:
+            argv: [bash, -c, "{{ proxmox_storage_set_server }}"]
+          environment:
+            CONFIG: /etc/pve/storage.cfg
+            STORAGE: "{{ proxmox_nfs_storage }}"
+            SERVER: "{{ storage_nfs_server }}"
+          changed_when: true
+
+        - name: Enable the storage
+          ansible.builtin.command: "pvesm set {{ proxmox_nfs_storage }} --disable 0"
+          changed_when: true
+
+        - name: Wait for the storage
+          ansible.builtin.command: "pvesm status --storage {{ proxmox_nfs_storage }}"
+          register: proxmox_storage_status
+          changed_when: false
+          until: (proxmox_storage_status.stdout_lines | last).split()[2] == 'active'
+          retries: 12
+          delay: 5
+
+        - name: Check that it is mounted from there and can be written
+          ansible.builtin.shell:
+            cmd: |
+              set -eu
+              options=$(findmnt -n -o OPTIONS --mountpoint "$MOUNT")
+              case ",$options," in
+                *",addr=$SERVER,"*) ;;
+                *) echo "$MOUNT is not mounted from $SERVER: $options" >&2; exit 1 ;;
+              esac
+              rm "$(mktemp -p "$MOUNT")"
+          environment:
+            MOUNT: "{{ proxmox_storage_mount }}"
+            SERVER: "{{ storage_nfs_server }}"
+          changed_when: false
+
+      rescue:
+        - name: Unmount the new address, if it got that far
+          ansible.builtin.shell:
+            cmd: |
+              pvesm set {{ proxmox_nfs_storage }} --disable 1
+              case "$(findmnt -n -o SOURCE --mountpoint {{ proxmox_storage_mount }})" in
+                "{{ storage_nfs_server }}:"*) umount {{ proxmox_storage_mount }} ;;
+              esac
+          changed_when: true
+          failed_when: false
+
+        - name: Put the old address back
+          ansible.builtin.command:
+            argv: [bash, -c, "{{ proxmox_storage_set_server }}"]
+          environment:
+            CONFIG: /etc/pve/storage.cfg
+            STORAGE: "{{ proxmox_nfs_storage }}"
+            SERVER: "{{ proxmox_storage_old_server }}"
+          changed_when: true
+
+        - name: Enable the storage again
+          ansible.builtin.command: "pvesm set {{ proxmox_nfs_storage }} --disable 0"
+          changed_when: true
+
+        - name: Fail the run
+          ansible.builtin.fail:
+            msg: >-
+              The storage is back on {{ proxmox_storage_old_server }}, which nfs-server still
+              allows. {{ ansible_failed_task.name }}:
+              {{ ansible_failed_result.stderr | default(ansible_failed_result.msg | default('n/a'), true) }}
+
+    - name: Remember that the storage has moved
+      ansible.builtin.set_fact:
+        proxmox_storage_on_bridge: true
+
+- name: Close the way over the LAN
+  hosts: nfs_servers
+  become: yes
+  gather_facts: no
+  tags: ['nfs-storage']
+
+  vars:
+    proxmox_export_clients: ["{{ storage_nfs_proxmox }}"]
+
+  tasks:
+    - name: Check that the storage has moved
+      ansible.builtin.assert:
+        that: hostvars[groups['proxmox_servers'][0]].proxmox_storage_on_bridge | default(false)
+        quiet: true
+
+    - name: Set the export
+      ansible.builtin.include_tasks:
+        file: nfs-storage-export.yml
+        apply:
+          tags: ['nfs-storage']
+
+    - name: Remove the firewall rules for the Proxmox host's LAN address
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ proxmox_lan_address }}"
+        to_port: "{{ item }}"
+        proto: tcp
+        delete: true
+      loop: ['2049', '111']
