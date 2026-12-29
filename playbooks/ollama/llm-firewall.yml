@@ -1,0 +1,51 @@
+---
+# Limits llama.cpp's API on the desktop to podman-server and the desktop itself: it
+# answers without a key. Run it on the desktop, with --ask-become-pass.
+#
+# To switch it off: systemctl disable --now llm-firewall
+- name: Limit the LLM API to podman-server
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: false
+  tags: ['llm-firewall']
+
+  vars:
+    llm_podman_server: "{{ groups['podman_servers'][0] }}"
+    llm_port: "{{ hostvars[llm_podman_server].ollama_api_upstream_port }}"
+    llm_firewall_ruleset: /etc/llm-firewall.nft
+
+  tasks:
+    - name: Write the ruleset
+      ansible.builtin.template:
+        src: llm-firewall.nft.j2
+        dest: "{{ llm_firewall_ruleset }}"
+        owner: root
+        group: root
+        mode: '0644'
+        validate: /usr/bin/nft -c -f %s
+
+    - name: Write the systemd unit
+      ansible.builtin.template:
+        src: llm-firewall.service.j2
+        dest: /etc/systemd/system/llm-firewall.service
+        owner: root
+        group: root
+        mode: '0644'
+
+    # Reloaded, not restarted: a reload swaps the table in one step. It starts the
+    # unit if it is not running.
+    - name: Load the rules now and at every boot
+      ansible.builtin.systemd:
+        name: llm-firewall.service
+        state: reloaded
+        enabled: true
+        daemon_reload: true
+
+    - name: Check that podman-server still reaches the API
+      ansible.builtin.wait_for:
+        host: "{{ hostvars[llm_podman_server].ollama_api_upstream_url }}"
+        port: "{{ llm_port }}"
+        timeout: 10
+      delegate_to: "{{ llm_podman_server }}"
+      become: false

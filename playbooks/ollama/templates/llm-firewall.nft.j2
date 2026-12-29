@@ -1,0 +1,17 @@
+#!/usr/bin/nft -f
+# {{ ansible_managed }}
+# Who may reach llama.cpp's API, which asks for no key.
+
+# Created first so that the delete works on the first load too.
+table inet llm_firewall
+delete table inet llm_firewall
+
+table inet llm_firewall {
+    chain input {
+        type filter hook input priority filter; policy accept;
+
+        iifname "lo" accept
+        ip saddr {{ podman_server_lan_address }} tcp dport {{ llm_port }} accept
+        tcp dport {{ llm_port }} reject with tcp reset
+    }
+}

@@ -15,6 +15,9 @@
         app_name: "llm-api"
         nginx_upstream_server: "{{ ollama_api_upstream_url }}:{{ ollama_api_upstream_port }}"
         nginx_domain: "{{ ollama_api_url }}"
+        # The API asks for no key. Only the pods on this server use it, and their
+        # connections arrive from its own address. See also llm-firewall.yml.
+        nginx_lan_allowed_sources: ["{{ podman_server_lan_address }}", "127.0.0.1", "::1"]
         # A reply arrives only once it is fully generated, and requests queue
         # behind each other: the server works on one at a time.
         extra_params:
