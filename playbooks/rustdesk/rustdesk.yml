@@ -19,7 +19,7 @@
     - name: Check RustDesk binds to the LAN, not the storage network
       ansible.builtin.assert:
         that:
-          - ansible_default_ipv4.address is defined
+          - ansible_facts['default_ipv4'].address is defined
           - rustdesk_bind_address != storage_nfs_client
         fail_msg: >-
           The default route is on {{ rustdesk_lan_interface | default('nothing') }}

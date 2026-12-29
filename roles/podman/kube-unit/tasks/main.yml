@@ -10,7 +10,7 @@
   ansible.builtin.file:
     path: "~/.config/systemd/user"
     state: directory
-    mode: '0744'
+    mode: '0755' # as in podman/telegraf, which uses the same folder
 
 - name: Generate systemd kube unit file for application
   ansible.builtin.template:
