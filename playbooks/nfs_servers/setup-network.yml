@@ -25,14 +25,13 @@
         group: root
         mode: '0700'
 
+    # No DNS line: wg-quick would send every lookup through the tunnel.
     - name: Create WireGuard configuration file
       ansible.builtin.copy:
         content: |
           [Interface]
           PrivateKey = {{ wg_private_key }}
-          Address = {{ nfs_server_wireguard_config.wg_address_ipv4 }},{{ nfs_server_wireguard_config.wg_address_ipv6 }}
-          DNS = {{ nfs_server_wireguard_config.wg_dns_server[0] }},{{ nfs_server_wireguard_config.wg_dns_server[1] }}
-          DNS = {{ nfs_server_wireguard_config.wg_dns }}
+          Address = {{ nfs_server_wireguard_config.wg_address_ipv4 }}
 
           [Peer]
           PublicKey = {{ wg_peer_public_key }}

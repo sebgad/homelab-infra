@@ -119,9 +119,7 @@
 
           [Interface]
           PrivateKey = {{ hostvars[nfs_host].wg_private_key }}
-          Address = {{ wg.wg_address_ipv4 }},{{ wg.wg_address_ipv6 }}
-          DNS = {{ wg.wg_dns_server[0] }},{{ wg.wg_dns_server[1] }}
-          DNS = {{ wg.wg_dns }}
+          Address = {{ wg.wg_address_ipv4 }}
 
           [Peer]
           PublicKey = {{ hostvars[nfs_host].wg_peer_public_key }}
