@@ -1,0 +1,147 @@
+---
+# Restarts the server VMs together when one of them needs a reboot, under the tag
+# reboot-vms. A timer on the Proxmox host runs templates/reboot-vms.sh.j2 daily.
+#
+# The VMs used to reboot themselves after an unattended upgrade, each at its own
+# time. On 2026-12-31 nfs-server went away under the running podman-server: its
+# NFS locks were lost, SQLite databases reported I/O errors and InfluxDB crashed.
+# Now unattended-upgrades only leaves /run/reboot-required behind
+# (unattended_upgrades_automatic_reboot in the setup-system playbooks), and this
+# script stops the VMs in the reverse of their start order.
+#
+# The time: the upgrades start between 06:00 and 07:00 and are done within
+# minutes, so 07:15 reboots on the same day. A run still in progress is waited for.
+# Keep it away from the ZFS backups (01:00 and 20:00) and the image builder (22:00).
+#
+# To see what it would do: reboot-vms --dry-run
+# To switch it off: systemctl disable --now reboot-vms.timer
+#
+# The Proxmox host itself is not rebooted.
+
+- name: Reboot the VMs together when one needs it
+  hosts: proxmox_servers
+  become: no
+  gather_facts: no
+  tags: ['reboot-vms']
+
+  vars:
+    reboot_vms_time: "07:15"
+    reboot_vms_script: /usr/local/sbin/reboot-vms
+    # In start order, the same as guest_startup in nfs-server-hook.yml. `ready` runs
+    # as root inside the VM; the next VM starts once it succeeds. If a `required`
+    # one does not get there, the VMs after it stay off.
+    reboot_vms_guests:
+      - name: dns-server
+        vmid: "{{ proxmox_vmids.dns_server }}"
+        ready: "dig +time=2 +tries=1 +short @127.0.0.1 nfs-server.{{ internal_root_domain }} | grep -q ."
+      # Required: a service started without its storage could create an empty
+      # database. The pools on the USB bay appear about a minute after the boot.
+      # zfs-import-pools stops its own timer once all are imported and exported.
+      - name: nfs-server
+        vmid: "{{ proxmox_vmids.nfs_server }}"
+        required: true
+        ready: |
+          for pool in {{ reboot_vms_pools | join(' ') }}; do
+            zpool list -H -o health "$pool" | grep -qxE "ONLINE|DEGRADED" || exit 1
+          done
+          systemctl show -p ActiveState --value zfs-import-pools.timer zfs-import-pools.service |
+            grep -qxE "active|activating|deactivating" && exit 1
+          systemctl is-active --quiet nfs-server || exit 1
+          exports=$(exportfs -s) || exit 1
+          {% for export in reboot_vms_exports %}
+          echo "$exports" | grep -qE "^/{{ export.pool }}/.*[[:space:]]{{ export.client | regex_escape }}\(" || exit 1
+          {% endfor %}
+      - name: identity-server
+        vmid: "{{ proxmox_vmids.identity_server }}"
+        ready: "bash -c ': </dev/tcp/127.0.0.1/443'"
+      - name: podman-server
+        vmid: "{{ proxmox_vmids.podman_server }}"
+        ready: "bash -c ': </dev/tcp/127.0.0.1/443'"
+    reboot_vms_pools: [backup, kubernetes, kubernetes-fast]
+    reboot_vms_exports:
+      - { pool: kubernetes, client: "{{ storage_nfs_client }}" }
+      - { pool: kubernetes-fast, client: "{{ storage_nfs_client }}" }
+      - { pool: kubernetes-fast, client: "{{ identity_nfs_client }}" }
+    # Its disk is on nfs-server's storage. It runs for up to 90 minutes from 22:00.
+    reboot_vms_must_be_off:
+      - "{{ proxmox_vmids.podman_image_builder }}"
+    # Never interrupted. A unit a VM does not have counts as not running.
+    reboot_vms_busy_units:
+      - apt-daily.service
+      - apt-daily-upgrade.service
+      - zfs-autobackup.service
+      - zfs-offsite-autobackup.service
+    # In seconds.
+    reboot_vms_busy_timeout: 1800
+    reboot_vms_shutdown_timeout: 600
+    reboot_vms_ready_timeout: 600
+    reboot_vms_poll: 5
+
+  tasks:
+    - name: Check this is a Proxmox host
+      ansible.builtin.command: dpkg-query -W -f=${Status} pve-manager
+      register: proxmox_package
+      changed_when: false
+      failed_when: "'install ok installed' not in proxmox_package.stdout"
+
+    - name: Install the script
+      ansible.builtin.template:
+        src: reboot-vms.sh.j2
+        dest: "{{ reboot_vms_script }}"
+        owner: root
+        group: root
+        mode: '0755'
+        validate: bash -n %s
+
+    # Runs every check against the live VMs. One that is wrong would otherwise
+    # show up as services that stay off after a reboot.
+    - name: Try the checks without rebooting anything
+      ansible.builtin.command: "{{ reboot_vms_script }} --dry-run"
+      register: reboot_vms_dry_run
+      changed_when: false
+
+    - name: Show what the script would do now
+      ansible.builtin.debug:
+        var: reboot_vms_dry_run.stdout_lines
+
+    # Not Persistent: a host that was off at that time has just started the VMs.
+    - name: Install the systemd units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        owner: root
+        group: root
+        mode: '0644'
+        content: "{{ item.content }}"
+      loop:
+        - name: reboot-vms.service
+          content: |
+            # From playbooks/proxmox_servers/reboot-vms.yml
+            [Unit]
+            Description=Reboot the server VMs together if one needs it
+
+            [Service]
+            Type=oneshot
+            ExecStart={{ reboot_vms_script }}
+        - name: reboot-vms.timer
+          content: |
+            # From playbooks/proxmox_servers/reboot-vms.yml
+            [Unit]
+            Description=Daily check whether the server VMs need a reboot
+
+            [Timer]
+            OnCalendar=*-*-* {{ reboot_vms_time }}:00
+            AccuracySec=1s
+
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+      register: reboot_vms_units
+
+    # Restarted after a change, or the timer keeps the old time.
+    - name: Enable the timer
+      ansible.builtin.systemd:
+        name: reboot-vms.timer
+        enabled: true
+        state: "{{ 'restarted' if reboot_vms_units is changed else 'started' }}"
+        daemon_reload: true

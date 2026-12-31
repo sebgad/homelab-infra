@@ -1,0 +1,172 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# From playbooks/proxmox_servers/reboot-vms.yml. Tested by tests/reboot-vms.sh.
+#
+# Restarts all server VMs when at least one of them needs a reboot. They stop in
+# the reverse of the start order, so nothing uses nfs-server while it is away,
+# and each one starts only when the one before it is ready.
+#
+#   reboot-vms            reboot if one needs it
+#   reboot-vms --dry-run  run all the checks and say what would happen
+#   reboot-vms --force    reboot even if none needs it
+#
+# Exits 1 and mails root when something is wrong. No VM is ever forced off.
+# No `set -e`: a VM that fails must not keep the others from being started.
+set -uo pipefail
+
+# In start order.
+names=({{ reboot_vms_guests | map(attribute='name') | map('quote') | join(' ') }})
+vmids=({{ reboot_vms_guests | map(attribute='vmid') | join(' ') }})
+# 1: the VMs after this one stay off when it does not become ready.
+required=({% for g in reboot_vms_guests %}{{ 1 if g.required | default(false) else 0 }} {% endfor %})
+# Run as root inside the VM. Exit code 0 means ready.
+ready=(
+{% for g in reboot_vms_guests %}
+  {{ g.ready | trim | quote }}
+{% endfor %}
+)
+must_be_off=({{ reboot_vms_must_be_off | join(' ') }})
+shutdown_timeout={{ reboot_vms_shutdown_timeout }}
+ready_timeout={{ reboot_vms_ready_timeout }}
+busy_timeout={{ reboot_vms_busy_timeout }}
+poll={{ reboot_vms_poll }}
+
+busy_check='systemctl show -p ActiveState --value {{ reboot_vms_busy_units | join(' ') }} | grep -qxE "active|activating|deactivating|reloading"'
+
+mode="${1:-}"
+case "$mode" in
+  '' | --dry-run | --force) ;;
+  *) echo "usage: reboot-vms [--dry-run | --force]" >&2; exit 2 ;;
+esac
+
+report=""
+failed=0
+say() { echo "$*"; report+="$*"$'\n'; }
+problem() { say "PROBLEM: $*"; failed=1; }
+
+finish() {
+  if [ "$failed" = 1 ] && [ "$mode" != --dry-run ]; then
+    printf 'To: root\nSubject: reboot-vms on %s: problem\n\n%s' "$(hostname)" "$report" | sendmail -t \
+      || echo "could not send the mail" >&2
+  fi
+  exit "$failed"
+}
+
+is_running() { [ "$(qm status "$1" 2>/dev/null)" = "status: running" ]; }
+
+# Runs a shell command inside a VM through the guest agent and returns its exit
+# code. 255 means there was no answer, so callers must not read it as a no.
+guest() {
+  local out code
+  out=$(qm guest exec "$1" --timeout 30 -- /bin/sh -c "$2" 2>/dev/null)
+  code=$(sed -nE 's/^[[:space:]]*"exitcode"[[:space:]]*:[[:space:]]*([0-9]+).*/\1/p' <<<"$out" | head -n 1)
+  return "${code:-255}"
+}
+
+# 0 when no upgrade or backup runs in any VM any more.
+wait_until_idle() {
+  local deadline=$((SECONDS + busy_timeout)) i rc busy
+  while :; do
+    busy=""
+    for i in "${!vmids[@]}"; do
+      guest "${vmids[i]}" "$busy_check"; rc=$?
+      # grep: 0 found one, 1 found none. Anything else is no answer.
+      [ "$rc" = 1 ] || busy+=" ${names[i]}"
+    done
+    [ -n "$busy" ] || return 0
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      problem "an upgrade or a backup still runs on:$busy"
+      return 1
+    fi
+    sleep "$poll"
+  done
+}
+
+wait_until_ready() { # <index>
+  local deadline=$((SECONDS + ready_timeout))
+  until guest "${vmids[$1]}" "${ready[$1]}"; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep "$poll"
+  done
+}
+
+# Starts whatever is off, in order.
+start_all() {
+  local i
+  for i in "${!vmids[@]}"; do
+    if ! is_running "${vmids[i]}"; then
+      say "starting ${names[i]}"
+      qm start "${vmids[i]}" || problem "${names[i]} did not start"
+    fi
+    if wait_until_ready "$i"; then
+      say "${names[i]} is ready"
+    else
+      problem "${names[i]} is not ready after ${ready_timeout}s"
+      if [ "${required[i]}" = 1 ]; then
+        problem "not starting the VMs after ${names[i]}, they need it. When it works again: qm start <vmid>"
+        return
+      fi
+    fi
+  done
+}
+
+exec 9>"${REBOOT_VMS_LOCK:-/run/lock/reboot-vms.lock}"
+if ! flock -n 9; then
+  echo "reboot-vms is already running" >&2
+  exit 1
+fi
+
+# Everything has to be fine before anything is stopped. A VM that is off on
+# purpose must not be started, and one that already fails its check would fail
+# it afterwards too.
+for i in "${!vmids[@]}"; do
+  if ! is_running "${vmids[i]}"; then
+    problem "${names[i]} is not running"
+  elif grep -q '^lock:' <<<"$(qm config "${vmids[i]}")"; then
+    problem "${names[i]} is locked, by a backup for example"
+  elif ! guest "${vmids[i]}" "${ready[i]}"; then
+    problem "${names[i]} fails its check, or its guest agent does not answer"
+  fi
+done
+for vmid in "${must_be_off[@]}"; do
+  if [ "$(qm status "$vmid" 2>/dev/null)" != "status: stopped" ]; then
+    problem "VM $vmid is not off, and it uses nfs-server's storage"
+  fi
+done
+if [ "$failed" = 1 ]; then say "nothing was rebooted"; finish; fi
+
+if ! wait_until_idle; then say "nothing was rebooted"; finish; fi
+
+needed=""
+for i in "${!vmids[@]}"; do
+  guest "${vmids[i]}" 'test -e /run/reboot-required'; rc=$?
+  case "$rc" in
+    0) needed+=" ${names[i]}" ;;
+    1) ;;
+    *) problem "could not ask ${names[i]} whether it needs a reboot" ;;
+  esac
+done
+if [ "$failed" = 1 ]; then say "nothing was rebooted"; finish; fi
+
+if [ -n "$needed" ]; then
+  say "needs a reboot:$needed"
+else
+  say "no VM needs a reboot"
+  [ "$mode" = --force ] || finish
+fi
+if [ "$mode" = --dry-run ]; then
+  say "dry run: would restart ${names[*]}"
+  finish
+fi
+
+for i in $(printf '%s\n' "${!vmids[@]}" | tac); do
+  say "shutting down ${names[i]}"
+  if ! qm shutdown "${vmids[i]}" --timeout "$shutdown_timeout"; then
+    problem "${names[i]} did not shut down within ${shutdown_timeout}s. The VMs before it stay up, the ones after it are started again"
+    break
+  fi
+done
+
+start_all
+[ "$failed" = 1 ] || say "all VMs are back"
+finish

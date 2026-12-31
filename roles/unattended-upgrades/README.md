@@ -11,6 +11,9 @@ guests use:
 - Automatic reboots when needed
 - Removes unused dependencies
 
+The server VMs set `unattended_upgrades_automatic_reboot: false`: the Proxmox host
+reboots them together, see `playbooks/proxmox_servers/reboot-vms.yml`.
+
 A host that needs less overrides them. The Proxmox host
 (`playbooks/proxmox_servers/unattended-upgrades.yml`) takes Debian-Security only,
 never reboots, keeps old kernels and mails root on errors.

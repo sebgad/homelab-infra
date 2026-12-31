@@ -6,6 +6,8 @@
 
   vars:
     nfs_timezone: Europe/Berlin
+    # The Proxmox host reboots the VMs together, playbooks/proxmox_servers/reboot-vms.yml.
+    unattended_upgrades_automatic_reboot: false
 
   roles:
     - ../../roles/unattended-upgrades
