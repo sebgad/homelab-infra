@@ -1,0 +1,3 @@
+{% for key in admin_ssh_keys %}
+{{ 'verify-required ' if key.startswith('sk-') else '' }}{{ key }}
+{% endfor %}

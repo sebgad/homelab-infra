@@ -1,0 +1,15 @@
+---
+# The SSH keys that open the servers: one for Ansible, kept in the vault, and one
+# on the YubiKey for logins by hand. Changes only ~/.ssh/authorized_keys of the
+# user Ansible logs in as, and leaves keys it does not know alone.
+#
+# The public keys are admin_ssh_keys in group_vars/all/env.yml. To remove old ones,
+# list them in admin_retired_keys. Keep a second login open when doing that.
+- name: Set up the admin keys
+  hosts: podman_servers:identity_servers:nfs_servers:dns_servers:proxmox_servers:podman_image_builder_servers:spotify
+  become: no
+  gather_facts: no
+
+  roles:
+    - role: admin-keys
+      tags: ['admin-keys']

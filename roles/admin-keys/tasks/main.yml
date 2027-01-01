@@ -1,0 +1,71 @@
+---
+# ============================================================================
+# Ansible role: admin-keys
+# Description: The SSH keys that may log in as the user Ansible logs in as
+# ============================================================================
+# Required variables:
+#   admin_ssh_keys      - public keys; those of a YubiKey (sk-…) also need its PIN
+# Optional variables:
+#   admin_retired_keys  - old public keys to remove
+#
+# Other keys in the file stay: Proxmox keeps its own there. Tested by
+# tests/admin-keys.sh.
+
+- name: Check the keys
+  ansible.builtin.assert:
+    that:
+      - admin_ssh_keys | length > 0
+      - >-
+        admin_ssh_keys | reject('match',
+        '(sk-ssh-ed25519@openssh\.com|ssh-ed25519) [A-Za-z0-9+/=]+( [A-Za-z0-9@._-]+)?$') | length == 0
+      - admin_ssh_keys | select('search', '\n') | length == 0
+    fail_msg: admin_ssh_keys needs at least one entry, each of them one ed25519 public key.
+
+- name: Check that no key is both wanted and retired
+  ansible.builtin.assert:
+    that: >-
+      admin_ssh_keys | map('split') | map(attribute=1)
+      | intersect(admin_retired_keys | map('split') | map(attribute=1)) | length == 0
+    fail_msg: A key is in both admin_ssh_keys and admin_retired_keys.
+
+# If it is set, Ansible uses it and no key file (tested with ansible-core 2.22).
+# So this run proves that the new key works before an old one goes.
+- name: Check that this run does not depend on a key it removes
+  ansible.builtin.assert:
+    that: ansible_ssh_private_key is defined
+    fail_msg: >-
+      Old keys can only be removed by a run that logs in with the key from the
+      vault. Set ansible_ssh_private_key first.
+  when: admin_retired_keys | length > 0
+
+- name: Create the SSH directory
+  ansible.builtin.file:
+    path: ~/.ssh
+    state: directory
+    mode: '0700'
+
+- name: Look at the file with the keys
+  ansible.builtin.stat:
+    path: ~/.ssh/authorized_keys
+  register: admin_keys_file
+
+# On Proxmox the file is a link into /etc/pve, which is no ordinary file system:
+# files there cannot be replaced, only written to (unsafe_writes).
+- name: Allow the admin keys
+  ansible.builtin.blockinfile:
+    path: "{{ admin_keys_file.stat.lnk_source | default('~/.ssh/authorized_keys') }}"
+    marker: "# {mark} Managed by Ansible (roles/admin-keys)"
+    block: "{{ lookup('ansible.builtin.template', 'admin-keys.j2') }}"
+    create: true
+    mode: '0600'
+    unsafe_writes: true
+
+- name: Remove the retired keys
+  ansible.builtin.lineinfile:
+    path: "{{ admin_keys_file.stat.lnk_source | default('~/.ssh/authorized_keys') }}"
+    regexp: "(^|\\s){{ item.split()[1] | regex_escape }}(\\s|$)"
+    state: absent
+    unsafe_writes: true
+  loop: "{{ admin_retired_keys }}"
+  loop_control:
+    label: "{{ item.split()[2:] | join(' ') | default(item, true) }}"

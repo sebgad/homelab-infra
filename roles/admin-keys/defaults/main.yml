@@ -1,0 +1,3 @@
+---
+# Public keys that are no longer allowed to log in. Removed wherever they are found.
+admin_retired_keys: []
