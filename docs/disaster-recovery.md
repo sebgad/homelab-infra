@@ -282,6 +282,8 @@ Run the infrastructure playbooks from the Playbook Runner dashboard, in dependen
 5. `podman_servers` → `setup-system.yml`, `certificate-drop.yml`
 6. `identity_servers` → `certificates.yml`, which sends podman-server its certificates
 7. `podman_servers` → `reverse-proxy.yml`
+8. Optional: `diagnostics` → `diag-account.yml`, with a new key
+   ([diagnostics-account.md](diagnostics-account.md))
 
 identity-server is rebuilt, never restored: it holds nothing that is not in this
 repository, the vaults or on the NFS server. See

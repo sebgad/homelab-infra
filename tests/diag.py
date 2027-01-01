@@ -160,6 +160,26 @@ class Diag(unittest.TestCase):
                     self.assertEqual(got.stdout, f"1|{request or ''}|")
                     self.assertFalse(owned.exists())
 
+    def test_9_wrapper(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = pathlib.Path(tmp, "ssh")
+            stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 7\n')
+            stub.chmod(0o755)
+
+            def wrapper(*args):
+                return subprocess.run([REPO / "scripts/diag.sh", *args], capture_output=True, text=True,
+                                      env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"})
+
+            options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+            got = wrapper("podman", "pods", "immich")
+            self.assertEqual(got.stdout.splitlines(), [*options, "diag-podman", "pods immich"])
+            self.assertEqual(got.returncode, 7)  # that of ssh
+            self.assertEqual(wrapper("dns").stdout.splitlines(), [*options, "diag-dns", "help"])
+            for args in [("pve", "help"), (), ("podman", "-oProxyCommand=id"), ("-oProxyCommand=id", "help")]:
+                with self.subTest(args):
+                    got = wrapper(*args)
+                    self.assertEqual((got.returncode, got.stdout), (2, ""))
+
 
 if __name__ == "__main__":
     unittest.main()
