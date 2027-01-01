@@ -168,21 +168,21 @@ uv run ansible-vault view --ask-vault-password $vaults[1] >/dev/null; and echo t
 git -C inventories add -A; git -C inventories commit -m "Change the vault password"
 ```
 
-- [ ] **Step 5: Tell the Playbook Runner**, in `.vscode/settings.json` (not in the user settings: `remote-pcs` has an environment called `production` too), then run one harmless playbook from it. It has to ask for a touch in its terminal, and for the PIN if the YubiKey was unplugged since.
+- [x] **Step 5: Tell the Playbook Runner**, in `.vscode/settings.json` (not in the user settings: `remote-pcs` has an environment called `production` too), then run one harmless playbook from it. It has to ask for a touch in its terminal, and for the PIN if the YubiKey was unplugged since.
 
 ```json
 "playbookRunner.vaultPasswordFiles": { "production": "${workspaceFolder}/scripts/vault-password.sh" }
 ```
 
-- [ ] **Step 6: Renew the emergency kit.** Print the sheet with `scripts/print-recovery-sheet.sh`, and check it by typing the password **from the paper** into the second command of step 4. Refresh the stick as described in `docs/disaster-recovery.md`. Only then destroy the old sheet and overwrite the old stick, and run `rm -r /dev/shm/vault-password /dev/shm/ansible-tmp`.
+- [x] **Step 6: Renew the emergency kit.** Print the sheet with `scripts/print-recovery-sheet.sh`, and check it by typing the password **from the paper** into the second command of step 4. The stick follows in Task 6, step 8, because Task 4 adds a vault: until then, keep the old sheet and the old stick together. Run `rm -r /dev/shm/vault-password /dev/shm/ansible-tmp`.
 
-- [ ] **Step 7: Remove the old password from the PC.** `~/.ansible-vault/prod.pass` (45 bytes, January 2026) probably holds a vault password in plain text. Look at it yourself, check that nothing else needs it, and delete it. Its content may also be in backups or file system snapshots of the PC. The two vaults in the repository `remote-pcs` are separate: if they have the same old password, change them the same way.
+- [x] **Step 7: Remove the old password from the PC.** `~/.ansible-vault/prod.pass` (45 bytes, January 2026) probably holds a vault password in plain text. Look at it yourself, check that nothing else needs it, and delete it. Its content may also be in backups or file system snapshots of the PC. The two vaults in the repository `remote-pcs` are separate: if they have the same old password, change them the same way.
 
 ## Part 2: The admin keys
 
 ### Task 4: Create the keys (Operator)
 
-- [ ] **Step 1: Check the YubiKey.** `ykman fido info` has to show that a PIN is set. If not: `ykman fido access change-pin`. After 8 wrong PINs the FIDO part locks, and resetting it deletes every login stored there, GitHub, Proxmox and authentik included.
+- [x] **Step 1: Check the YubiKey.** `ykman fido info` has to show that a PIN is set. If not: `ykman fido access change-pin`. After 8 wrong PINs the FIDO part locks, and resetting it deletes every login stored there, GitHub, Proxmox and authentik included.
 
 - [ ] **Step 2: Create the key on the YubiKey.** `resident` lets a new PC fetch it with `ssh-keygen -K`. With a second YubiKey, repeat this with the file name ending in `_2`; whoever holds it is an admin of everything.
 
@@ -287,6 +287,8 @@ Host podman-server identity-server nfs-server dns-server pve image-builder audio
     IdentityFile ~/.ssh/id_ed25519_sk_homelab
     IdentitiesOnly yes
 ```
+
+- [ ] **Step 8 (Operator): refresh the stick** as described in `docs/disaster-recovery.md`, with the password from the new sheet, and check it. Only then destroy the old sheet.
 
 ### Task 7: Documentation
 
