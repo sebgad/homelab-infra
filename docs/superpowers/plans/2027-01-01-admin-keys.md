@@ -32,7 +32,7 @@ verify-required sk-ssh-ed25519@openssh.com AAAA… homelab-admin
 
 | Finding | Consequence |
 | --- | --- |
-| A password script passed with `--vault-password-file` runs once per run and has a terminal, so it can ask for the PIN | one PIN and one touch per playbook |
+| A password script passed with `--vault-password-file` runs once per run and has a terminal, so it can ask for the PIN | one touch per playbook, and the PIN once after plugging in |
 | `ansible-vault rekey --vault-id old@prompt --new-vault-password-file <script>` changes several vaults at once; the old password is refused afterwards | no vault has to be opened by hand |
 | A key from a vault works with `ssh_agent = auto`, and no agent is left afterwards | the design holds |
 | If `ansible_ssh_private_key` is set, Ansible no longer tries `ansible_ssh_private_key_file` | the key is stored under another name first and switched on only when all machines know it |
@@ -42,7 +42,7 @@ verify-required sk-ssh-ed25519@openssh.com AAAA… homelab-admin
 **What this protects against, and what not:**
 
 - Copied files, backups and a stolen PC give no admin access without the YubiKey and its PIN, or the recovery sheet. The password is too long to guess.
-- No playbook can start unnoticed, because each start needs the PIN and a touch.
+- No playbook can start unnoticed, because each start needs a touch. The PIN is asked for once after the YubiKey is plugged in; until it is unplugged, a touch alone is enough.
 - While a playbook runs, its secrets are in the memory of the PC. Until about a minute afterwards, programs under your account could use its open connections.
 - The Git history of `inventories/`, its copies and the old emergency stick hold vaults under the **old** password. Whoever has that one can still read the secrets of that time. This plan does not change those secrets.
 - Machine keys stay as they are: `cert-push` on identity-server, root on nfs-server, and `id_ed25519_diag`.
@@ -79,23 +79,23 @@ verify-required sk-ssh-ed25519@openssh.com AAAA… homelab-admin
 
 ### Task 1: Set up the YubiKey for age (Operator)
 
-- [ ] **Step 1: Install the plugin and start the smart card service.**
+- [x] **Step 1: Install the plugin and start the smart card service.**
 
 ```fish
 sudo pacman -S age-plugin-yubikey
 sudo systemctl enable --now pcscd.socket
 ```
 
-- [ ] **Step 2: Create the key** by running `age-plugin-yubikey` and following its questions: a free slot, name `homelab-vault`, **PIN always, touch always**. It uses the PIV part of the YubiKey, which has a PIN of its own. If that is still the factory PIN, the plugin asks for a new one and uses it as PUK too. After 3 wrong PINs the PIV part locks; SSH and website logins are not affected.
+- [x] **Step 2: Create the key** by running `age-plugin-yubikey` and following its questions: a free slot, name `homelab-vault`, type `tag`, **PIN once, touch always**. It uses the PIV part of the YubiKey, which has a PIN of its own. If that is still the factory PIN, the plugin asks for a new one (6 to 8 characters) and uses it as PUK too. Give the PUK, which unlocks a blocked PIN, a value of its own with `ykman piv access change-puk`, and keep it with the recovery sheet. After 3 wrong PINs the PIV part locks; SSH and website logins are not affected.
 
-- [ ] **Step 3: Save the two public files.** Neither is secret: one names the slot, the other is the public key. `<slot>` is the one from step 2. With a second YubiKey, repeat step 2 with it, and append its lines to both files.
+- [x] **Step 3: Save the two public files.** Neither is secret: one names the slot, the other is the public key. `<slot>` is the one from step 2. With a second YubiKey, repeat step 2 with it, and append its lines to both files.
 
 ```fish
 age-plugin-yubikey --identity --slot <slot> > inventories/vault-identity.txt
 age-plugin-yubikey --list > inventories/vault-recipients.txt
 ```
 
-- [ ] **Step 4: Test with something harmless.** Expected: PIN, touch, then `hello`. Run the second command twice: it has to ask for both each time. **If this fails, stop here.** Nothing has changed yet.
+- [x] **Step 4: Test with something harmless.** Expected: PIN, touch, then `hello`. Run the second command twice: the second time it has to ask for the touch only. **If this fails, stop here.** Nothing has changed yet.
 
 ```fish
 echo hello | age -R inventories/vault-recipients.txt -o /dev/shm/hello.age
@@ -133,7 +133,7 @@ rm /dev/shm/hello.age
 
 Keep the old recovery sheet and the old stick until step 6 is done.
 
-- [ ] **Step 1: Create the password** and encrypt it. Expected: PIN, touch, `identical`. `umask` keeps the file from other accounts on the PC; use the same terminal for all steps.
+- [ ] **Step 1: Create the password** and encrypt it. Expected: PIN (if not given since plugging in), touch, `identical`. `umask` keeps the file from other accounts on the PC; use the same terminal for all steps.
 
 ```fish
 umask 077
@@ -150,7 +150,7 @@ ANSIBLE_LOCAL_TEMP=/dev/shm/ansible-tmp uv run ansible-vault edit --ask-vault-pa
 git -C inventories add -A; git -C inventories commit -m "Prepare the new vault password"
 ```
 
-- [ ] **Step 3: Change all vaults.** `count` has to print 22. The command asks for the old password, then for PIN and touch.
+- [ ] **Step 3: Change all vaults.** `count` has to print 22. The command asks for the old password, then for a touch.
 
 ```fish
 set vaults (grep -rl --include=vault.yml '^\$ANSIBLE_VAULT' inventories/production)
@@ -168,7 +168,7 @@ uv run ansible-vault view --ask-vault-password $vaults[1] >/dev/null; and echo t
 git -C inventories add -A; git -C inventories commit -m "Change the vault password"
 ```
 
-- [ ] **Step 5: Tell the Playbook Runner**, in the VS Code user settings, then run one harmless playbook from it. It has to ask for PIN and touch in its terminal.
+- [ ] **Step 5: Tell the Playbook Runner**, in the VS Code user settings, then run one harmless playbook from it. It has to ask for a touch in its terminal, and for the PIN if the YubiKey was unplugged since.
 
 ```json
 "playbookRunner.vaultPasswordFiles": { "production": "${workspaceFolder}/scripts/vault-password.sh" }
