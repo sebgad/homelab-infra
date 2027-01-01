@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints the vault password for Ansible. A YubiKey decrypts it, after its PIN and a
-# touch. It has to be plugged in already; with several, the first one listed in
-# vault-identity.txt is used. Not for calling by hand, but as a password file:
+# touch. If none is plugged in, it waits for one. With several, the first one listed
+# in vault-identity.txt is used. Not for calling by hand, but as a password file:
 #
 #   ansible-playbook … --vault-password-file scripts/vault-password.sh
 #
@@ -30,10 +30,17 @@ done
 
 # Given all identities, age would ask for each missing YubiKey in turn. So it gets
 # only those that are plugged in. Listing them needs no PIN.
-plugged_in=$(age-plugin-yubikey --identity 2>/dev/null) ||
-  fail "cannot look for YubiKeys. Is pcscd.socket running?"
-usable=$(grep '^AGE-PLUGIN-YUBIKEY-' <<<"$plugged_in" | grep -Fx -f - "$identity") ||
-  fail "no YubiKey from vault-identity.txt is plugged in. Plug one in and start again."
+find_usable() {
+  local plugged_in
+  plugged_in=$(age-plugin-yubikey --identity 2>/dev/null) ||
+    fail "cannot look for YubiKeys. Is pcscd.socket running?"
+  usable=$(grep '^AGE-PLUGIN-YUBIKEY-' <<<"$plugged_in" | grep -Fx -f - "$identity")
+}
+until find_usable; do
+  { : >/dev/tty; } 2>/dev/null || fail "no YubiKey from vault-identity.txt is plugged in"
+  printf 'No registered YubiKey is plugged in. Plug one in and press Enter (Ctrl+C cancels): ' >/dev/tty
+  read -r _ </dev/tty || fail "no YubiKey from vault-identity.txt is plugged in"
+done
 
 # age asks for PIN and touch on the terminal itself.
 password=$(age -d -i <(printf '%s\n' "$usable") "$encrypted") ||

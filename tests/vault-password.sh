@@ -97,10 +97,28 @@ encrypt() { # <content>: to both registered YubiKeys
   printf "$1" | age -e -i "$t/inventories/vault-identity.txt" -o "$t/inventories/vault-password.age" \
     2> >(grep -v pq-warning >&2)
 }
-run() { # <command...>
+run() { # <command...>: without a terminal, also when this test is started from one
   status=0
-  "$@" >"$t/out" 2>"$t/err" </dev/null || status=$?
+  setsid -w "$@" >"$t/out" 2>"$t/err" </dev/null || status=$?
 }
+# Runs the script on a terminal of its own. The functions act as the person there:
+# each waits for the next prompt, then does something and types.
+on_terminal() { # <function...>
+  local count=0 step
+  status=0
+  : >"$t/screen"
+  for step in "$@"; do
+    count=$((count + 1))
+    for _ in {1..50}; do
+      [ "$(grep -o 'press Enter' "$t/screen" | wc -l)" -ge "$count" ] && break
+      sleep 0.1
+    done
+    "$step"
+  done | timeout 20 script -qefc "'$t/scripts/vault-password.sh' >'$t/out'" /dev/null >"$t/screen" 2>&1 || status=$?
+}
+plug_in_second() { echo "$second" >"$PLUGGED"; echo; }
+only_enter() { echo; }
+cancel() { printf '\003'; sleep 0.5; }
 refused() {
   ok "fails" test "$status" -ne 0
   ok "prints nothing" test ! -s "$t/out"
@@ -157,6 +175,31 @@ run "$t/scripts/vault-password.sh"
 refused
 ok "says so" grep -q 'plugged in' "$t/err"
 ok "asks none" test ! -e "$ASKED"
+
+setup "2 plugged in when asked"
+: >"$PLUGGED"
+on_terminal plug_in_second
+ok "exit status 0" test "$status" = 0
+ok "exactly the password" test "$(cat "$t/out")" = "$password"
+ok "does not show it" no grep -q "$password" "$t/screen"
+
+setup "2 Enter without a YubiKey asks again"
+: >"$PLUGGED"
+on_terminal only_enter plug_in_second
+ok "asked twice" test "$(grep -o 'press Enter' "$t/screen" | wc -l)" = 2
+ok "exactly the password" test "$(cat "$t/out")" = "$password"
+
+setup "2 cancelled with Ctrl+C"
+: >"$PLUGGED"
+on_terminal cancel
+ok "fails" test "$status" -ne 0
+ok "did not time out" test "$status" -ne 124
+ok "prints nothing" test ! -s "$t/out"
+
+setup "2 plugged in before the start, on a terminal"
+on_terminal
+ok "exactly the password" test "$(cat "$t/out")" = "$password"
+ok "does not ask for it" no grep -q 'press Enter' "$t/screen"
 
 setup "2 only a YubiKey that is not registered"
 echo "$stranger" >"$PLUGGED"

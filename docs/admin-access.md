@@ -35,8 +35,8 @@ uv run ansible-playbook -i inventories/production/hosts.ini <playbook> --vault-p
 uv run ansible-vault edit --vault-password-file scripts/vault-password.sh <vault.yml>
 ```
 
-Plug the YubiKey in first. Each run needs one touch. The PIN is asked for once after the
-YubiKey is plugged in. Without the YubiKey, use `--ask-vault-password` and type the password from the recovery sheet.
+Each run needs one touch. The PIN is asked for once after the YubiKey is plugged in. If none
+is plugged in, the script waits: plug one in and press Enter. Without the YubiKey, use `--ask-vault-password` and type the password from the recovery sheet.
 
 For logins by hand, `~/.ssh/config` has one block per machine with `HostName` and `User`, and
 this one for all of them:
