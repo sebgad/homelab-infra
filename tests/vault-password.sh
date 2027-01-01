@@ -70,6 +70,14 @@ cp "$work/other-key" "$t/inventories/vault-identity.txt"
 run "$t/scripts/vault-password.sh"
 refused
 
+# What `vault-password.sh | age -o …` leaves behind when the script fails.
+for content in '' '\n'; do
+  setup "2 file without a password ($content)"
+  printf "$content" | age -r "$(age-keygen -y "$work/key")" -o "$t/inventories/vault-password.age"
+  run "$t/scripts/vault-password.sh"
+  refused
+done
+
 setup "3 age not installed"
 mkdir "$t/bin"
 for program in bash env dirname readlink; do ln -s "$(command -v $program)" "$t/bin/"; done

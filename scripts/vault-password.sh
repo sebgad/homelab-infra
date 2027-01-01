@@ -28,4 +28,5 @@ done
 # age asks for PIN and touch on the terminal itself.
 password=$(age -d -i "$identity" "$encrypted") ||
   fail "could not decrypt the password. Is the YubiKey plugged in and pcscd.socket running?"
+[[ -n $password ]] || fail "$encrypted holds no password. Restore it: git -C inventories checkout vault-password.age"
 printf '%s\n' "$password"

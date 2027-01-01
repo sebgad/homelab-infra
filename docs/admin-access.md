@@ -160,11 +160,11 @@ Whoever holds it and knows its PINs is an admin of everything.
    A factory-new YubiKey gets its PIV PIN here, 6 to 8 characters, and the same value as PUK.
    Change the PUK with `ykman piv access change-puk` and keep it with the recovery sheet.
 
-2. Plug in the first one and encrypt the vault password to both:
+2. Plug in the first one, because only it opens the vault password so far, and encrypt the
+   password to both. This replaces the file only if the first part worked:
 
    ```fish
-   scripts/vault-password.sh | age -R inventories/vault-recipients.txt -o /dev/shm/vault-password.age
-   mv /dev/shm/vault-password.age inventories/vault-password.age
+   scripts/vault-password.sh | age -R inventories/vault-recipients.txt -o /dev/shm/vault-password.age; and test $pipestatus[1] -eq 0; and mv /dev/shm/vault-password.age inventories/vault-password.age; and echo replaced
    ```
 
 3. Test with each of them alone. With only the second, skip the first when asked for it. If one
