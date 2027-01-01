@@ -5,6 +5,11 @@
   // so leave that one at its default "ansible-lint": the extension puts this
   // interpreter's bin/ on PATH and finds the venv's ansible-lint there.
   "ansible.python.interpreterPath": "${workspaceFolder}/.venv/bin/python",
+  // The YubiKey decrypts the vault password; here and not in the user settings,
+  // because remote-pcs has an environment called production too.
+  "playbookRunner.vaultPasswordFiles": {
+    "production": "${workspaceFolder}/scripts/vault-password.sh"
+  },
   "files.associations": {
     "**/playbooks/**/*.yml": "ansible",
     "**/roles/**/*.yml": "ansible",

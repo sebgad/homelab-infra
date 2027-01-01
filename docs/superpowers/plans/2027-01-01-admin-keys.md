@@ -133,7 +133,7 @@ rm /dev/shm/hello.age
 
 Keep the old recovery sheet and the old stick until step 6 is done.
 
-- [ ] **Step 1: Create the password** and encrypt it. Expected: PIN (if not given since plugging in), touch, `identical`. `umask` keeps the file from other accounts on the PC; use the same terminal for all steps.
+- [x] **Step 1: Create the password** and encrypt it. Expected: PIN (if not given since plugging in), touch, `identical`. `umask` keeps the file from other accounts on the PC; use the same terminal for all steps.
 
 ```fish
 umask 077
@@ -142,7 +142,7 @@ age -R inventories/vault-recipients.txt -o inventories/vault-password.age /dev/s
 scripts/vault-password.sh | cmp - /dev/shm/vault-password; and echo identical
 ```
 
-- [ ] **Step 2: Put it into the vault for the recovery sheet**, still with the old password. Replace the value of `ansible_vault_passphrase`; in nano, `Ctrl+R` inserts `/dev/shm/vault-password`. The temporary directory in memory matters: `edit` writes the decrypted text into one.
+- [x] **Step 2: Put it into the vault for the recovery sheet**, still with the old password. Replace the value of `ansible_vault_passphrase`; in nano, `Ctrl+R` inserts `/dev/shm/vault-password`. The temporary directory in memory matters: `edit` writes the decrypted text into one.
 
 ```fish
 mkdir -p /dev/shm/ansible-tmp
@@ -150,7 +150,7 @@ ANSIBLE_LOCAL_TEMP=/dev/shm/ansible-tmp uv run ansible-vault edit --ask-vault-pa
 git -C inventories add -A; git -C inventories commit -m "Prepare the new vault password"
 ```
 
-- [ ] **Step 3: Change all vaults.** `count` has to print 22. The command asks for the old password, then for a touch.
+- [x] **Step 3: Change all vaults.** `count` has to print 22. The command asks for the old password, then for a touch.
 
 ```fish
 set vaults (grep -rl --include=vault.yml '^\$ANSIBLE_VAULT' inventories/production)
@@ -160,7 +160,7 @@ uv run ansible-vault rekey --vault-id old@prompt --new-vault-password-file scrip
 
   If it stops with an error, `git -C inventories checkout production` restores all of them. Then find the vault with a different password.
 
-- [ ] **Step 4: Check both ways in.** The first command opens all vaults with the YubiKey. For the second, type the password by hand.
+- [x] **Step 4: Check both ways in.** The first command opens all vaults with the YubiKey. For the second, type the password by hand.
 
 ```fish
 uv run ansible-vault view --vault-password-file scripts/vault-password.sh $vaults >/dev/null; and echo all open
@@ -168,7 +168,7 @@ uv run ansible-vault view --ask-vault-password $vaults[1] >/dev/null; and echo t
 git -C inventories add -A; git -C inventories commit -m "Change the vault password"
 ```
 
-- [ ] **Step 5: Tell the Playbook Runner**, in the VS Code user settings, then run one harmless playbook from it. It has to ask for a touch in its terminal, and for the PIN if the YubiKey was unplugged since.
+- [ ] **Step 5: Tell the Playbook Runner**, in `.vscode/settings.json` (not in the user settings: `remote-pcs` has an environment called `production` too), then run one harmless playbook from it. It has to ask for a touch in its terminal, and for the PIN if the YubiKey was unplugged since.
 
 ```json
 "playbookRunner.vaultPasswordFiles": { "production": "${workspaceFolder}/scripts/vault-password.sh" }
