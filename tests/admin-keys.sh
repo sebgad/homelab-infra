@@ -9,7 +9,7 @@ set -uo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 ansible=$repo/.venv/bin
 work=$(mktemp -d) || exit 1
-trap '[ ! -f "$work/sshd.pid" ] || kill "$(cat "$work/sshd.pid")"; rm -rf "$work"' EXIT
+trap 'cat "$work"/sshd*.pid 2>/dev/null | xargs -r kill 2>/dev/null; rm -rf "$work"' EXIT
 passed=0
 failed=0
 
@@ -111,6 +111,14 @@ refused "admin_ssh_keys"
 setup "6 key both wanted and retired"
 role "$both" "[\"$(cut -d' ' -f1,2 <<<"$new") other-comment\"]" "${with_vault_key[@]}"
 refused "both"
+# Lines copied from authorized_keys: the word after the options is the type, and
+# removing that would remove every key of this type.
+setup "6 retired key with options"
+role "$both" "[\"restrict $old\"]" "${with_vault_key[@]}"
+refused "admin_retired_keys"
+setup "6 retired key without the key itself"
+role "$both" '["ssh-ed25519 old"]' "${with_vault_key[@]}"
+refused "admin_retired_keys"
 
 setup "7 no file yet"
 rm -r "${t:?}/.ssh"
@@ -143,6 +151,41 @@ ping() {
 ok "refused while the key is only stored" no ping
 echo 'ansible_ssh_private_key: "{{ admin_ansible_private_key }}"' >"$t/inventory/group_vars/all/env.yml"
 ok "works once it is switched on" ping
+
+# Ansible keeps a connection open for a minute. A run that retires keys must not
+# reuse one that was opened with the key it removes. The role writes to ~, so the
+# sshd gives this login a temporary home, and that is checked first.
+setup "9 retiring over a connection of the old key"
+kill "$(cat "$work/sshd.pid")"
+printf '#!/bin/sh\nHOME=%s exec sh -c "$SSH_ORIGINAL_COMMAND"\n' "$t" >"$t/shell"
+chmod +x "$t/shell"
+port=$((port + 1))
+sed "s|^Port .*|Port $port|; s|^AuthorizedKeysFile .*|AuthorizedKeysFile $file|; s|^PidFile .*|PidFile $work/sshd2.pid|" \
+  "$work/sshd.conf" >"$work/sshd2.conf"
+echo "ForceCommand $t/shell" >>"$work/sshd2.conf"
+"$(command -v sshd || echo /usr/sbin/sshd)" -f "$work/sshd2.conf" -E "$t/sshd.log"
+options="-F none -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o BatchMode=yes"
+printf '%s\n' "[all]" "test ansible_host=127.0.0.1 ansible_port=$port" "[all:vars]" \
+  "ansible_python_interpreter=/usr/bin/python3" "ansible_ssh_common_args='$options'" >"$t/hosts.ini"
+printf -- '- hosts: test\n  gather_facts: no\n  roles: [%s]\n' "$repo/roles/admin-keys" >"$t/play.yml"
+ssh-keygen -q -t ed25519 -N "" -C stranger -f "$work/stranger"
+python3 -c 'import json, sys; json.dump({"admin_ssh_keys": json.loads(sys.argv[1]),
+  "admin_retired_keys": [sys.argv[2]], "ansible_ssh_private_key": open(sys.argv[3]).read()}, sys.stdout)' \
+  "$both" "$old" "$work/stranger" >"$t/stranger.json"
+run() {
+  (cd "$repo" && ANSIBLE_SSH_CONTROL_PATH_DIR=$t/cp ANSIBLE_SSH_TRANSFER_METHOD=piped timeout 40 "$ansible/$@")
+}
+# shellcheck disable=SC2086
+if [ "$(ssh $options -o ControlPath=none -i "$work/old" -p "$port" 127.0.0.1 'echo ~' 2>/dev/null)" = "$t" ]; then
+  ok "the old key opens a connection" run ansible -i "$t/hosts.ini" test -m ping --private-key "$work/old"
+  ok "it stays open" test -n "$(ls "$t/cp")"
+  ok "a key the server does not know cannot use it" \
+    no run ansible-playbook -i "$t/hosts.ini" "$t/play.yml" -e "@$t/stranger.json"
+  ok "file unchanged" cmp "$file" "$t/before"
+else
+  failed=$((failed + 1))
+  echo "FAIL $case_name: the login does not use the temporary home"
+fi
 
 echo "$passed passed, $failed failed"
 [ "$failed" = 0 ]
