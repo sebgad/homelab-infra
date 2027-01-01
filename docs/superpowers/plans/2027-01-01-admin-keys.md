@@ -304,9 +304,9 @@ Host podman-server identity-server nfs-server dns-server pve image-builder audio
 
 ### Task 8: Remove the old keys
 
-After a week of normal use, and only if Task 6, step 3 worked on all seven machines.
+Planned after a week of normal use; the operator brought it forward to 2027-01-01, after the vault key and both YubiKeys had worked on all seven machines. Not tested before: a playbook that reboots its server.
 
-- [ ] **Step 0 (Operator): free `inventories/` from an old key.** Its `git push` uses `id_ed25519_nfs-server`. Use the short name from `~/.ssh/config` instead, which needs the YubiKey:
+- [x] **Step 0 (Operator): free `inventories/` from an old key.** Its `git push` uses `id_ed25519_nfs-server`. Use the short name from `~/.ssh/config` instead, which needs the YubiKey:
 
 ```fish
 git -C inventories config --unset core.sshCommand
@@ -314,7 +314,7 @@ git -C inventories remote set-url origin ssh://nfs-server/kubernetes/inventory/i
 git -C inventories push
 ```
 
-- [ ] **Step 1:** Add the seven old public keys to `admin_retired_keys` in `group_vars/all/env.yml`. Their files are those named in `hosts.ini` before the switch. Commit in `inventories/`.
+- [x] **Step 1:** Add the seven old public keys to `admin_retired_keys` in `group_vars/all/env.yml`. Their files are those named in `hosts.ini` before the switch. Commit in `inventories/`.
 - [ ] **Step 2 (Operator):** Stay logged in to dns-server in a second terminal while it runs there. The run for all needs every machine switched on.
 
 ```fish
