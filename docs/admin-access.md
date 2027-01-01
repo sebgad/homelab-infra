@@ -8,9 +8,6 @@ ansible-playbook ── touch ──> vault password ──> key from the vault 
 ssh podman-server ── PIN + touch ──> key on the YubiKey ──> one machine
 ```
 
-Until the seven old key files in `~/.ssh` are retired (planned for 2027-01-08 or later),
-they still open the machines without the YubiKey.
-
 The machines are podman-server, identity-server, nfs-server, dns-server, pve (as root),
 podman-image-builder and audio-zhu.
 
