@@ -26,13 +26,13 @@
 # can be re-run; a flashing script runs exactly once.
 #
 # Needs root (it writes to a block device and mounts partitions), so run it
-# with sudo. The download cache and the default SSH key are resolved against
-# the invoking user's home, not root's.
+# with sudo. The download cache is resolved against the invoking user's home,
+# not root's.
 #
 # Usage: see --help. The short version:
 #
 #   sudo ./scripts/rpi-install-lite.sh --device /dev/sdX --hostname spotify \
-#        --user pi --ssh-key ~/.ssh/id_ed25519.pub
+#        --user pi --ssh-key keys.pub
 
 set -uo pipefail
 
@@ -58,7 +58,8 @@ DEVICE=""
 IMAGE_FILE=""           # --image, skips the download
 NEW_HOSTNAME=""
 NEW_USER="pi"
-SSH_KEY_FILE=""         # default: the first ~/.ssh/*.pub found
+SSH_KEY_FILE=""
+SSH_KEYS=()
 PASSWORD=""             # plaintext, only ever leaves here as a SHA-512 hash
 NO_PASSWORD=0           # 1: account has no usable password, key login only
 
@@ -110,7 +111,8 @@ Image:
 Identity:
   --hostname NAME      hostname, and the name it answers to as NAME.local
   --user NAME          first user (default pi)
-  --ssh-key FILE       public key to authorise (default: first ~/.ssh/*.pub).
+  --ssh-key FILE       public keys to authorise, one per line; for this homelab
+                       both admin keys, see docs/admin-access.md.
                        Installing a key turns password authentication off.
   --password PASS      set a login password for the console. Without it the
                        account gets no usable password and only the key works.
@@ -217,21 +219,24 @@ fi
 # The SSH key and the password hash
 # ============================================================================
 
-if [[ -z "${SSH_KEY_FILE}" ]]; then
-  for candidate in "${REAL_HOME}"/.ssh/id_*.pub; do
-    [[ -f "${candidate}" ]] && { SSH_KEY_FILE="${candidate}"; break; }
-  done
-fi
+read_ssh_keys() { # <file>: adds its keys to SSH_KEYS, and refuses anything else
+  local line
+  [[ -f "$1" ]] || die "no such public key file: $1"
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ "${line}" =~ ^[[:space:]]*(#|$) ]] && continue
+    ssh-keygen -lf - <<<"${line}" >/dev/null 2>&1 \
+      || die "$1 holds a line that is not an OpenSSH public key"
+    SSH_KEYS+=("${line}")
+  done <"$1"
+  [[ ${#SSH_KEYS[@]} -gt 0 ]] || die "$1 holds no public key"
+  log INFO "authorising ${#SSH_KEYS[@]} key(s) from $1"
+}
 
-SSH_KEY_LINE=""
 if [[ -n "${SSH_KEY_FILE}" ]]; then
-  [[ -f "${SSH_KEY_FILE}" ]] || die "no such public key: ${SSH_KEY_FILE}"
-  SSH_KEY_LINE="$(head -1 "${SSH_KEY_FILE}")"
-  [[ "${SSH_KEY_LINE}" =~ ^(ssh|ecdsa|sk-) ]] \
-    || die "${SSH_KEY_FILE} does not look like an OpenSSH public key"
-  log INFO "authorising key: ${SSH_KEY_FILE}"
+  read_ssh_keys "${SSH_KEY_FILE}"
 else
-  log WARN "no SSH public key found in ${REAL_HOME}/.ssh - pass --ssh-key"
+  log WARN "no SSH key given - pass --ssh-key"
 fi
 
 # A password is optional, but an account with neither a password nor a key is
@@ -246,7 +251,7 @@ if [[ -z "${PASSWORD}" && "${NO_PASSWORD}" -ne 1 && -t 0 ]]; then
   fi
 fi
 
-if [[ -z "${SSH_KEY_LINE}" && -z "${PASSWORD}" ]]; then
+if [[ ${#SSH_KEYS[@]} -eq 0 && -z "${PASSWORD}" ]]; then
   die "no SSH key and no password - the machine would be unreachable"
 fi
 
@@ -315,7 +320,7 @@ echo "  to        ${DEVICE}"
 lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT "${DEVICE}" | sed 's/^/            /'
 echo "  hostname  ${NEW_HOSTNAME}"
 echo "  user      ${NEW_USER}"
-echo "  ssh key   ${SSH_KEY_FILE:-none}"
+echo "  ssh keys  ${#SSH_KEYS[@]} ${SSH_KEY_FILE:+from ${SSH_KEY_FILE}}"
 echo "  password  $([[ "${PASS_HASH}" == '*' ]] && echo 'none (key-only login)' || echo 'set')"
 echo "  wlan      ${WIFI_SSID:-none (wired)}"
 echo "  timezone  ${TIMEZONE}"
@@ -391,7 +396,7 @@ mount "${BOOT_PART}" "${MOUNT_DIR}" || die "could not mount ${BOOT_PART}"
 [[ -f "${MOUNT_DIR}/cmdline.txt" ]] \
   || die "${BOOT_PART} has no cmdline.txt - is this a Raspberry Pi OS image?"
 
-# Values are written as bash assignments with printf %q, so a passphrase
+# Values are written as bash assignments (printf %q, declare -p), so a passphrase
 # containing quotes or spaces cannot break out into the script's logic.
 {
   printf '#!/bin/bash\n'
@@ -401,7 +406,7 @@ mount "${BOOT_PART}" "${MOUNT_DIR}" || die "could not mount ${BOOT_PART}"
   printf 'NEW_HOSTNAME=%q\n' "${NEW_HOSTNAME}"
   printf 'NEW_USER=%q\n'     "${NEW_USER}"
   printf 'PASS_HASH=%q\n'    "${PASS_HASH}"
-  printf 'SSH_KEY=%q\n'      "${SSH_KEY_LINE}"
+  declare -p SSH_KEYS
   printf 'WIFI_SSID=%q\n'    "${WIFI_SSID}"
   printf 'WIFI_PSK=%q\n'     "${WIFI_PSK}"
   printf 'WIFI_COUNTRY=%q\n' "${WIFI_COUNTRY}"
@@ -463,13 +468,13 @@ fi
 # ---- ssh ----
 # Runs after the user exists: imager_custom resolves uid 1000 at startup, so
 # the order matters.
-if [ -n "${SSH_KEY}" ]; then
+if [ "${#SSH_KEYS[@]}" -gt 0 ]; then
   if [ -x "${IMAGER_CUSTOM}" ]; then
-    "${IMAGER_CUSTOM}" enable_ssh -k "${SSH_KEY}"
+    "${IMAGER_CUSTOM}" enable_ssh -k "${SSH_KEYS[@]}"
   else
     USER_HOME=$(getent passwd "${NEW_USER}" | cut -d: -f6)
     install -o "${NEW_USER}" -g "${NEW_USER}" -m 700 -d "${USER_HOME}/.ssh"
-    echo "${SSH_KEY}" >> "${USER_HOME}/.ssh/authorized_keys"
+    printf '%s\n' "${SSH_KEYS[@]}" >> "${USER_HOME}/.ssh/authorized_keys"
     chmod 600 "${USER_HOME}/.ssh/authorized_keys"
     chown "${NEW_USER}:${NEW_USER}" "${USER_HOME}/.ssh/authorized_keys"
     sed -i 's/^[#[:space:]]*PasswordAuthentication.*/PasswordAuthentication no/' \
