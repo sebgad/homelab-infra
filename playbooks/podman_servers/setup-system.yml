@@ -18,6 +18,11 @@
   roles:
     - ../../roles/unattended-upgrades
 
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: yes
+
   tasks:
     # ============================================================================
     # System Updates
@@ -101,6 +106,32 @@
       vars:
         podman_socket_used: "{{ 'cockpit-podman' in podman_admin_packages }}"
       tags: ['unused-daemons']
+
+    # Ubuntu's user@.service.d/timeout.conf kills everything a user runs 5 seconds
+    # after a shutdown begins, meant for desktops. The services run under such
+    # users: Home Assistant's database was left unclosed at every reboot. 120s is
+    # systemd's own default. The file name has to sort after timeout.conf.
+    - name: Create the directory for the user managers' settings
+      ansible.builtin.file:
+        path: /etc/systemd/system/user@.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      tags: ['user-stop-timeout']
+
+    - name: Give the services 120 seconds to stop at a shutdown
+      ansible.builtin.copy:
+        content: |
+          # Managed by Ansible (playbooks/podman_servers/setup-system.yml).
+          [Service]
+          TimeoutStopSec=120
+        dest: /etc/systemd/system/user@.service.d/zz-stop-timeout.conf
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload systemd
+      tags: ['user-stop-timeout']
 
     - name: Enable and start QEMU guest agent
       ansible.builtin.systemd:
