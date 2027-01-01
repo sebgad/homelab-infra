@@ -12,7 +12,7 @@ be possible at all.
 
 The backup side of this is in good shape: snapshots are taken, thinned, mirrored offsite
 over WireGuard and monitored end to end. The restore side has never been exercised, and
-depends on three secrets that live nowhere in this repository. That asymmetry is what
+depends on secrets that live nowhere in this repository. That asymmetry is what
 this document exists to close.
 
 ## The four tiers
@@ -22,36 +22,29 @@ A restore is not one problem. These fail independently and are protected differe
 | Tier | What | Where it lives | Replaceable? |
 | --- | --- | --- | --- |
 | **Code** | `playbooks/`, `roles/`, `docs/`, the VS Code extension | public GitHub | yes — could be rewritten |
-| **Configuration** | `inventories/` — `hosts.ini`, `env.yml`, 22 encrypted `vault.yml` | git-ignored; backup chain + emergency kit | **no** |
+| **Configuration** | `inventories/` — `hosts.ini`, `env.yml`, 23 encrypted `vault.yml` | git-ignored; backup chain + emergency kit | **no** |
 | **Data** | ZFS datasets under `kubernetes` / `kubernetes-fast` | live → `backup/zfs-autobackup` → offsite mirror | no |
-| **Keys** | vault passphrase, ZFS encryption key, `wg0.conf`, control-node SSH keys | **outside every backup** | **no** |
+| **Keys** | vault passphrase, ZFS encryption key, `wg0.conf` | **outside every backup** | **no** |
 
 Tiers 1 and 3 are handled. Tiers 2 and 4 are where a real restore fails.
 
-## The three secrets that are not in this repository
+## The secrets that are not in this repository
 
 Everything else can be derived from these. Without them the backups are inert bytes.
 
 ### 1. The Ansible vault passphrase
 
-Opens all 22 `vault.yml` files. Those hold every service credential *and* the WireGuard
-keys (`wg_private_key`, `wg_preshared_key`, `wg_peer_public_key`, `wg_endpoint`) that
+Opens all 23 `vault.yml` files. Those hold every service credential, the SSH key Ansible
+logs in with ([admin-access.md](admin-access.md)) *and* the WireGuard keys
+(`wg_private_key`, `wg_preshared_key`, `wg_peer_public_key`, `wg_endpoint`) that
 [setup-network.yml](../playbooks/nfs_servers/setup-network.yml) renders into
 `/etc/wireguard/wg0.conf`. Lose the passphrase and you lose the tunnel to the offsite
 host along with everything else.
 
-### 2. The control-node SSH private keys
+It is on the recovery sheet. `inventories/vault-password.age` holds it too, but only the
+YubiKey opens that file: with a lost YubiKey, the paper is the only way in.
 
-`~/.ssh/id_ed25519_*`, one per host, named in `inventories/*/hosts.ini`. These exist only
-on the workstation. Ansible generates the *server-side* root key
-([setup-users.yml](../playbooks/nfs_servers/setup-users.yml)), but nothing regenerates the
-key that lets you reach the servers in the first place.
-
-They can be replaced — by re-running cloud-init with a new public key, or via the Proxmox
-console — so this is the least fatal of the three. It still turns a one-hour restore into
-a day.
-
-### 3. The ZFS encryption key
+### 2. The ZFS encryption key
 
 `backup/zfs-autobackup` is encrypted: the local job receives with `--encrypt` and calls
 `load_backup_key` before it runs. The offsite job deliberately **does not** load it —
@@ -85,8 +78,9 @@ One sealed envelope, physically outside the homelab. Whoever holds it can open e
 - [ ] **The recovery sheet**, on paper: the Ansible vault passphrase, the ZFS key, the logins
       of the offsite and the Proxmox host, and `wg0.conf`. Without `wg0.conf` the offsite
       host cannot be reached at all; see the deadlock below
-- [ ] **A USB stick** with an encrypted bundle of `inventories/`, the control-node SSH keys
-      and this document
+- [ ] **A USB stick** with an encrypted bundle of `inventories/`, a copy of `~/.ssh` and this
+      document. The servers do not need that copy, their key is in the vault; it is for
+      GitHub and other machines
 - [ ] This document, on paper
 - [ ] The recovery keys for `root@pam` on Proxmox, and the
       [recovery codes](#authentik-recovery-codes) and password of Authentik's `admin`
@@ -98,9 +92,9 @@ One sealed envelope, physically outside the homelab. Whoever holds it can open e
 The sheet and the inventory bundle are what make a restore possible with no surviving
 infrastructure. The kit is not a convenience copy — it is the authoritative one.
 
-Print the sheet with the script below. It asks for the vault passphrase, keeps the sheet in
-RAM and removes it after printing. The logins on it come from the vault of the group
-`recovery`.
+Print the sheet with the script below. It takes the vault passphrase from the YubiKey, or asks
+for it with `--ask`. It keeps the sheet in RAM and removes it after printing. The logins on it
+come from the vault of the group `recovery`.
 
 ```fish
 ./scripts/print-recovery-sheet.sh
@@ -246,10 +240,15 @@ git clone https://github.com/<user>/homelab-infra.git
 cd homelab-infra
 age -d -o /dev/shm/inv.bundle /media/usb/inv.bundle.age
 git clone /dev/shm/inv.bundle inventories && rm /dev/shm/inv.bundle
-age -d /media/usb/ssh-keys.tar.age | tar -x -C ~
+age -d /media/usb/ssh-keys.tar.age | tar -x -C ~   # optional, for GitHub and other machines
 
 ansible-vault view inventories/production/group_vars/nfs_servers/vault.yml > /dev/null && echo OK   # proves the passphrase
 ```
+
+Ansible needs no key file, it logs in with the key from the vault. Run the playbooks with
+`--ask-vault-password`, or with the YubiKey as in [admin-access.md](admin-access.md#everyday-use).
+For logins by hand, run `ssh-keygen -K` in `~/.ssh` to get the file for the YubiKey key. The
+servers accept SSH only from `admin_hosts`, so give this machine the address of the old one.
 
 If the kit is missing or stale, the fallback is the long way round: bring up WireGuard by
 hand from the `wg0.conf` in the kit, pull the raw stream off the offsite host (phase 5),
@@ -437,12 +436,14 @@ DNS credentials on the NFS server, outside the separation this VM exists for.
 
    ```fish
    qm clone <template> <vmid> --name identity-server --full --storage local-lvm
-   qm set <vmid> --cores 2 --memory 3072 --onboot 1 --ciuser identity-server --sshkeys <public key file>
+   qm set <vmid> --cores 2 --memory 3072 --onboot 1 --ciuser identity-server --sshkeys <file with both admin keys>
    qm set <vmid> --ipconfig0 ip=<address>/24,gw=<router> --nameserver <dns-server>
    qm set <vmid> --scsi0 "$(qm config <vmid> | sed -n 's/^scsi0: //p'),discard=on"
    qm disk resize <vmid> scsi0 16G
    qm start <vmid>
    ```
+
+   The file with both keys: [A new machine](admin-access.md#a-new-machine).
 
 2. Remove its old host key on the control node (`ssh-keygen -R`), then run
    `proxmox_servers/setup-network.yml` for its NIC on the storage bridge,
@@ -468,8 +469,8 @@ restored at all. Only `kubernetes-fast` is, because it is a virtual disk on the 
 Restoring a real dump to a spare VM ID has been tested. The path as a whole has not. If
 the bay is gone too, use the full runbook above.
 
-1. Install Proxmox on the old address, with `vmbr0` and `local-lvm`, and add the
-   control node's SSH key for root.
+1. Install Proxmox on the old address, with `vmbr0` and `local-lvm`, and add
+   Ansible's public key, the first of `admin_ssh_keys`, for root.
 
 2. Attach the bay and copy the newest dump of each VM and the cloud-init snippets to local
    storage. Read-only, and released again, because nfs-server has to import this pool:

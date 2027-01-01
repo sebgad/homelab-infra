@@ -5,7 +5,7 @@
 #   ansible-playbook … --vault-password-file scripts/vault-password.sh
 #
 # Without the YubiKey, use --ask-vault-password and type the password from the
-# recovery sheet. See docs/superpowers/plans/2027-01-01-admin-keys.md.
+# recovery sheet. See docs/admin-access.md.
 # Tested by tests/vault-password.sh.
 set -euo pipefail
 

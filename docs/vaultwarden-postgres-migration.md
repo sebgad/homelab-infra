@@ -85,7 +85,7 @@ same three images, with a seeded database rather than on the real one.
    ansible-playbook -i inventories/production/hosts.ini \
      playbooks/vaultwarden/vaultwarden.yml \
      --tags podman-user-setup,create-zfs-datasets,create-nfs-mounts,deploy-app,podman-kube-start \
-     --ask-vault-password
+     --vault-password-file scripts/vault-password.sh
    ```
 
    `podman-user-setup` has to be in that list even though the user has existed
@@ -244,7 +244,7 @@ carries the new URL into the container:
 ```bash
 ansible-playbook -i inventories/production/hosts.ini \
   playbooks/vaultwarden/vaultwarden.yml \
-  --tags deploy-app,podman-kube-start --ask-vault-password
+  --tags deploy-app,podman-kube-start --vault-password-file scripts/vault-password.sh
 ```
 
 Check the log for `Rocket has launched` with no migration output — the schema

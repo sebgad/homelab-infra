@@ -120,7 +120,7 @@ pod, so the backend gets a chance to migrate. Stop it before restoring:
 ```bash
 ansible-playbook -i inventories/production/hosts.ini \
   playbooks/paperless_ngx/paperless_ngx.yml \
-  --tags podman-user-setup,deploy-app,podman-kube-start --ask-vault-password
+  --tags podman-user-setup,deploy-app,podman-kube-start --vault-password-file scripts/vault-password.sh
 
 podman stop paperless-backend
 ```
@@ -271,7 +271,7 @@ podman exec homeassistant-database pg_dump -U homeassistant-emqx -Fc homeassista
 # deploy postgres:18 with the parent mount
 ansible-playbook -i inventories/production/hosts.ini \
   playbooks/homeassistant/homeassistant.yml \
-  --tags podman-user-setup,deploy-app,podman-kube-start --ask-vault-password
+  --tags podman-user-setup,deploy-app,podman-kube-start --vault-password-file scripts/vault-password.sh
 
 # restore and check
 podman exec -i homeassistant-database pg_restore -U homeassistant-emqx \

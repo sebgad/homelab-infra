@@ -113,7 +113,7 @@ rm /dev/shm/hello.age
 **Interfaces:**
 - Produces: `scripts/vault-password.sh`, no arguments. Prints the vault password to a pipe, exit status not 0 on any failure. It reads `vault-identity.txt` and `vault-password.age` from `inventories/` beside its own directory.
 
-- [ ] **Step 1: Write the test** in the style of `tests/cert-install.sh`. It copies the script into a temporary `scripts/` with an `inventories/` beside it, and uses a software key from `age-keygen` instead of the YubiKey:
+- [x] **Step 1: Write the test** in the style of `tests/cert-install.sh`. It copies the script into a temporary `scripts/` with an `inventories/` beside it, and uses a software key from `age-keygen` instead of the YubiKey:
 
 | # | Situation | Expected |
 | --- | --- | --- |
@@ -123,11 +123,11 @@ rm /dev/shm/hello.age
 | 4 | standard output is a terminal (`script -qec`) | refuses, so the password does not end up on the screen |
 | 5 | `ansible-vault encrypt` and `view` of a temporary file with it | works |
 
-- [ ] **Step 2:** Run `bash tests/vault-password.sh`. Expected: fails, the script is missing.
-- [ ] **Step 3:** Write the script: the checks, then `age -d -i <identity> <password file>`. Messages go to standard error.
-- [ ] **Step 4:** `print-recovery-sheet.sh` uses the script if `inventories/vault-password.age` exists, and asks for the password otherwise or with the option `--ask`.
-- [ ] **Step 5:** In `.claude/settings.json`, add `"deny": ["Bash(scripts/vault-password.sh *)", "Bash(scripts/vault-password.sh)"]`. The touch is the real barrier; this keeps Claude from asking for it by mistake.
-- [ ] **Step 6:** The test passes. Commit: `Read the vault password with the YubiKey`.
+- [x] **Step 2:** Run `bash tests/vault-password.sh`. Expected: fails, the script is missing.
+- [x] **Step 3:** Write the script: the checks, then `age -d -i <identity> <password file>`. Messages go to standard error.
+- [x] **Step 4:** `print-recovery-sheet.sh` uses the script if `inventories/vault-password.age` exists, and asks for the password otherwise or with the option `--ask`.
+- [x] **Step 5:** In `.claude/settings.json`, add `"deny": ["Bash(scripts/vault-password.sh *)", "Bash(scripts/vault-password.sh)"]`. The touch is the real barrier; this keeps Claude from asking for it by mistake.
+- [x] **Step 6:** The test passes. Commit: `Read the vault password with the YubiKey`.
 
 ### Task 3: Change the vault password (Operator)
 
@@ -216,7 +216,7 @@ rm /dev/shm/homelab-ansible
 - Consumes `admin_ssh_keys` (list of public keys, at least one) and `admin_retired_keys` (list, default empty).
 - Produces a block in `~/.ssh/authorized_keys` of the user Ansible logs in as. Keys whose type starts with `sk-` get the option `verify-required`.
 
-- [ ] **Step 1: Write the test** in the style of `tests/cert-install.sh`. It applies the role to localhost with a temporary home:
+- [x] **Step 1: Write the test** in the style of `tests/cert-install.sh`. It applies the role to localhost with a temporary home:
 
 | # | Situation | Expected |
 | --- | --- | --- |
@@ -230,21 +230,21 @@ rm /dev/shm/homelab-ansible
 
   A last case starts `sshd` on 127.0.0.1 with the resulting file. It encrypts a software key like Task 4 does, and checks a run with `ansible_ssh_private_key: "{{ admin_ansible_private_key }}"`.
 
-- [ ] **Step 2:** Run `bash tests/admin-keys.sh`. Expected: fails, the role is missing.
-- [ ] **Step 3: Write the role**, in this order:
+- [x] **Step 2:** Run `bash tests/admin-keys.sh`. Expected: fails, the role is missing.
+- [x] **Step 3: Write the role**, in this order:
   1. The checks of cases 5 and 6, with `no_log: true` on the one that touches `ansible_ssh_private_key`.
   2. Create `~/.ssh`, then `stat` `authorized_keys` without following it. Use `lnk_source` as the path if it is a link.
   3. `blockinfile` with the template and the marker `# {mark} Managed by Ansible (roles/admin-keys)`. `unsafe_writes: true`, because `/etc/pve` does not support replacing files.
   4. `lineinfile` with `state: absent` for each retired key, matched by its base64 part with `regex_escape`.
-- [ ] **Step 4: Write the playbook:** all seven machines, `become: no` (the keys belong to the login user), `gather_facts: no`, tag `admin-keys`.
-- [ ] **Step 5: Let Ansible start its agent.** Add to `ansible.cfg`, with a comment that the key comes from the vault:
+- [x] **Step 4: Write the playbook:** all seven machines, `become: no` (the keys belong to the login user), `gather_facts: no`, tag `admin-keys`.
+- [x] **Step 5: Let Ansible start its agent.** Add to `ansible.cfg`, with a comment that the key comes from the vault:
 
 ```ini
 [connection]
 ssh_agent = auto
 ```
 
-- [ ] **Step 6:** Test, lint and `--syntax-check` pass. Commit: `Add a role for the admin keys of the servers`.
+- [x] **Step 6:** Test, lint and `--syntax-check` pass. Commit: `Add a role for the admin keys of the servers`.
 
 ### Task 6: Rollout and switch
 
@@ -274,13 +274,13 @@ ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_sk_homelab <user>@<host> true; an
 
 - [x] **Step 5: Adapt `playbooks/proxmox_servers/firewall.yml`.** In "Open a new SSH connection from the control node", remove `-i` and the key file, and say in the comment that the key comes from Ansible's agent. Lint, syntax check, commit: `Test the Proxmox firewall with the key from the vault`.
 
-- [ ] **Step 6 (Operator): check.**
+- [x] **Step 6 (Operator): check.**
   - `uv run ansible -i inventories/production/hosts.ini all -m ping --vault-password-file scripts/vault-password.sh` succeeds seven times.
   - A playbook started from the Playbook Runner works.
   - The connection test of `playbooks/proxmox_servers/firewall.yml` works with the key from the vault. The playbook itself skips that test while its rules are unchanged, so it is run on its own once.
   - At the next planned update, a `setup-system.yml` that reboots its server continues afterwards.
 
-- [ ] **Step 7 (Operator): `~/.ssh/config`** for logins by hand: one block per machine with `HostName` and `User`, and a shared one. Use short names, not the `ansible_host` values, so these settings do not apply to Ansible.
+- [x] **Step 7 (Operator): `~/.ssh/config`** for logins by hand: one block per machine with `HostName` and `User`, and a shared one. Use short names, not the `ansible_host` values, so these settings do not apply to Ansible.
 
 ```
 Host podman-server identity-server nfs-server dns-server pve image-builder audio-zhu
@@ -296,11 +296,11 @@ Host podman-server identity-server nfs-server dns-server pve image-builder audio
 - Create: `docs/admin-access.md`
 - Modify: `README.md`, `CLAUDE.md`, `docs/disaster-recovery.md`, `docs/diagnostics-account.md`, `docs/spotify-relay.md`, `scripts/rpi-install-lite.sh`
 
-- [ ] **Step 1:** `docs/admin-access.md`: the Design above, and how to replace the Ansible key (add the new public key, deploy, exchange the vault entry, retire the old one), a lost YubiKey (retire its SSH key, remove it from both `vault-*.txt` files and encrypt the password again; change the vault password if its PIN may be known), and a changed vault password (Task 3). For a new machine, pass a file with both public keys as `--sshkeys` or `--ssh-key`; Ansible can then log in at once.
-- [ ] **Step 2:** `docs/disaster-recovery.md`: rewrite "The control-node SSH private keys". The key is in the vault now, so the inventory and the vault password are enough. The password comes from the recovery sheet or, with the YubiKey, from `vault-password.age`, and `ssh-keygen -K` fetches the YubiKey key. Correct the number of vaults, the emergency kit and `--sshkeys` for identity-server.
-- [ ] **Step 3:** `scripts/rpi-install-lite.sh` uses only the first line of its key file. Let it take all lines, check each one, and no longer pick the first `~/.ssh/id_*.pub` by itself: without `--ssh-key` it warns, as it does today when there is none. Adjust its help text and `docs/spotify-relay.md`, where `hosts.ini` also loses its key file.
-- [ ] **Step 4:** `docs/diagnostics-account.md`: replace the limit about admin keys without a passphrase: Claude cannot get the vault password without a touch on the YubiKey. `CLAUDE.md` keeps its rule and adds that Claude does not run `scripts/vault-password.sh` and does not use connections or agents of a running playbook. Replace `--ask-vault-password` with `--vault-password-file scripts/vault-password.sh` in the examples of `CLAUDE.md`, `README.md` and `docs/`, but not in old plans.
-- [ ] **Step 5:** Add the document to `README.md`. Commit: `Document the admin keys`.
+- [x] **Step 1:** `docs/admin-access.md`: the Design above, and how to replace the Ansible key (add the new public key, deploy, exchange the vault entry, retire the old one), a lost YubiKey (retire its SSH key, remove it from both `vault-*.txt` files and encrypt the password again; change the vault password if its PIN may be known), and a changed vault password (Task 3). For a new machine, pass a file with both public keys as `--sshkeys` or `--ssh-key`; Ansible can then log in at once.
+- [x] **Step 2:** `docs/disaster-recovery.md`: rewrite "The control-node SSH private keys". The key is in the vault now, so the inventory and the vault password are enough. The password comes from the recovery sheet or, with the YubiKey, from `vault-password.age`, and `ssh-keygen -K` fetches the YubiKey key. Correct the number of vaults, the emergency kit and `--sshkeys` for identity-server.
+- [x] **Step 3:** `scripts/rpi-install-lite.sh` uses only the first line of its key file. Let it take all lines, check each one, and no longer pick the first `~/.ssh/id_*.pub` by itself: without `--ssh-key` it warns, as it does today when there is none. Adjust its help text and `docs/spotify-relay.md`, where `hosts.ini` also loses its key file.
+- [x] **Step 4:** `docs/diagnostics-account.md`: replace the limit about admin keys without a passphrase: Claude cannot get the vault password without a touch on the YubiKey. `CLAUDE.md` keeps its rule and adds that Claude does not run `scripts/vault-password.sh` and does not use connections or agents of a running playbook. Replace `--ask-vault-password` with `--vault-password-file scripts/vault-password.sh` in the examples of `CLAUDE.md`, `README.md` and `docs/`, but not in old plans.
+- [x] **Step 5:** Add the document to `README.md`. Commit: `Document the admin keys`.
 
 ### Task 8: Remove the old keys
 
@@ -316,7 +316,7 @@ ansible-playbook -i inventories/production/hosts.ini playbooks/admin_access/admi
 
 - [ ] **Step 3 (Operator): look for forgotten keys** on each machine with `ssh <name> 'ssh-keygen -lf .ssh/authorized_keys'`. Every line has to be known; retire the others the same way. `id_ed25519_sk_pve_sebastian` may be one of them.
 - [ ] **Step 4 (Operator):** `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_dns-server dns-server@<host>` is refused. Then delete the seven old key pairs, and refresh the emergency stick: its old copy of `~/.ssh` still contains them. Other keys in `~/.ssh` belong to other machines and are not part of this.
-- [ ] **Step 5:** Update the memory: SSH keys without a passphrase are no longer a deferred item.
+- [ ] **Step 5:** Remove the sentence about the old key files from `docs/admin-access.md`, and update the memory: SSH keys without a passphrase are no longer a deferred item.
 
 ## If you lock yourself out
 

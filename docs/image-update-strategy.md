@@ -349,7 +349,7 @@ Majors — and minors, for images pinned to a minor line — are a normal change
 ```bash
 ansible-playbook -i inventories/production/hosts.ini \
   playbooks/paperless_ngx/paperless-ngx.yml \
-  --tags deploy-app --ask-vault-password
+  --tags deploy-app --vault-password-file scripts/vault-password.sh
 ```
 
 `deploy-app` restarts the pod at its end. It runs the shared

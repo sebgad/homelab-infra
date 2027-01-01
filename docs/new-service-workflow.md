@@ -320,8 +320,8 @@ Run the service's playbook against `production` from the **Playbook Runner** das
 playbook card, which asks for confirmation because production runs are guarded
 (`playbookRunner.confirmProduction`).
 
-The vault password is asked for interactively unless a password file is configured via
-`playbookRunner.vaultPasswordFiles` / `playbookRunner.vaultPasswordFilePattern`.
+The vault password comes from the YubiKey: touch it when it blinks
+([admin-access.md](admin-access.md)).
 
 Iterate on a subset with ⚙ (*Playbook Runner: Run Playbook with Options…*), which prompts for
 tags, `--limit`, verbosity, `--check` and `--diff` — e.g. the tag

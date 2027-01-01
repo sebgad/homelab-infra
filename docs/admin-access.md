@@ -1,0 +1,217 @@
+# Admin access
+
+Nobody gets onto the servers as an admin without the YubiKey: not with a playbook, and not by
+hand. The way around it is the recovery sheet on paper.
+
+```
+ansible-playbook ── touch ──> vault password ──> key from the vault ──> agent for this run ──> all seven machines
+ssh podman-server ── PIN + touch ──> key on the YubiKey ──> one machine
+```
+
+Until the seven old key files in `~/.ssh` are retired (planned for 2027-01-08 or later),
+they still open the machines without the YubiKey.
+
+The machines are podman-server, identity-server, nfs-server, dns-server, pve (as root),
+podman-image-builder and audio-zhu.
+
+| What | Where |
+| --- | --- |
+| Vault password, encrypted to the YubiKey | `inventories/vault-password.age` |
+| Vault password, in print | the recovery sheet |
+| Public data of the YubiKey for `age` | `inventories/vault-identity.txt`, `vault-recipients.txt` |
+| Script that gives Ansible the password | [scripts/vault-password.sh](../scripts/vault-password.sh) |
+| Ansible's SSH key | `admin_ansible_private_key` in `group_vars/all/vault.yml` |
+| SSH key for logins by hand | on the YubiKey; `~/.ssh/id_ed25519_sk_homelab` only points to it |
+| Both public keys | `admin_ssh_keys` in `group_vars/all/env.yml` |
+| Installed by | [admin-keys.yml](../playbooks/admin_access/admin-keys.yml), role [admin-keys](../roles/admin-keys/) |
+
+## Everyday use
+
+Run playbooks from the Playbook Runner ([.vscode/settings.json](../.vscode/settings.json)
+names the script), or in a terminal from the root of the repository:
+
+```fish
+uv run ansible-playbook -i inventories/production/hosts.ini <playbook> --vault-password-file scripts/vault-password.sh
+uv run ansible-vault edit --vault-password-file scripts/vault-password.sh <vault.yml>
+```
+
+Each run needs one touch. The PIN is asked for once after the YubiKey is plugged in. Without
+the YubiKey, use `--ask-vault-password` and type the password from the recovery sheet.
+
+For logins by hand, `~/.ssh/config` has one block per machine with `HostName` and `User`, and
+this one for all of them:
+
+```
+Host nfs-server dns-server podman-server identity-server audio-zhu pve image-builder
+    IdentityFile ~/.ssh/id_ed25519_sk_homelab
+    IdentitiesOnly yes
+```
+
+Use short names there, not the `ansible_host` values, so that Ansible does not pick these
+settings up.
+
+**The YubiKey has two PINs here.** The PIV PIN protects the vault password, the FIDO PIN the
+SSH key and the website logins. PIV locks after 3 wrong PINs, and the PUK unlocks it. FIDO
+locks after 8, and only a reset helps, which deletes every login stored there.
+
+## How it works
+
+- The password script runs once per playbook. It prints the password only into a pipe, never
+  on the screen. Do not set it as `vault_password_file` in `ansible.cfg`: every command would
+  ask for the YubiKey then, `--syntax-check` and the lint included.
+- `ansible_ssh_private_key` in `group_vars/all/env.yml` names the key from the vault. With
+  `ssh_agent = auto` in [ansible.cfg](../ansible.cfg), Ansible loads it into an agent of its
+  own that ends with the run. The key is never written to the disk.
+- On the servers, the line of the YubiKey key starts with `verify-required`, so they refuse a
+  login without the PIN. Other lines in `authorized_keys` stay: Proxmox keeps its own there.
+
+## What it does not protect against
+
+- While a playbook runs, its secrets are in the memory of the PC. Until about a minute
+  afterwards, programs under your account could use its open connections.
+- While the YubiKey is plugged in and the PIN was entered, a touch alone gives out the vault
+  password. Touch it only when you started something yourself.
+- Older copies of the vaults (the Git history of `inventories/`, backups, old sticks) still
+  open with the password of their time. Changing it does not change the secrets in them.
+- These keys work without the YubiKey, because machines use them: `cert-push` on
+  identity-server, root on nfs-server for the offsite backup, and the read-only key of the
+  [diagnostics account](diagnostics-account.md).
+
+## Procedures
+
+The commands are for fish, from the root of the repository. Commit and push `inventories/`
+after each of them, and [refresh the emergency kit](disaster-recovery.md#refreshing-copy-4).
+
+### A new machine
+
+Put both public keys into one file and give it to the installer: `--sshkeys` of
+`qm set`, or `--ssh-key` of `scripts/rpi-install-lite.sh`. Ansible can then log in at once.
+
+```fish
+cat ~/.ssh/homelab-ansible.pub ~/.ssh/id_ed25519_sk_homelab.pub > /tmp/admin-keys.pub
+```
+
+If the files are gone, copy the two lines from `admin_ssh_keys`. Then add the machine to
+`hosts.ini` and run `admin-keys.yml` with `--limit <machine>`, which adds `verify-required`.
+A new inventory group also has to be added to `hosts` in that playbook.
+
+### A new PC
+
+Install `age`, `age-plugin-yubikey` and `uv`, and start `pcscd.socket`. Clone both
+repositories. `ssh-keygen -K`, run in `~/.ssh`, writes the file for the YubiKey key again;
+rename it to `id_ed25519_sk_homelab`. The servers accept SSH only from `admin_hosts` in
+`group_vars/all/env.yml`, so the PC needs the address of the old one.
+
+### Replace Ansible's key
+
+1. Create the new key, in memory only:
+
+   ```fish
+   ssh-keygen -q -t ed25519 -N "" -C homelab-ansible -f /dev/shm/homelab-ansible
+   ```
+
+2. Add `/dev/shm/homelab-ansible.pub` to `admin_ssh_keys`, keep the old one, and run
+   `admin-keys.yml` on all machines.
+3. Exchange the key in the vault. This overwrites the whole file, which holds only this key.
+   Go on only if the last command prints `identical`.
+
+   ```fish
+   begin; echo 'admin_ansible_private_key: |'; sed 's/^/  /' /dev/shm/homelab-ansible; end | uv run ansible-vault encrypt --vault-password-file scripts/vault-password.sh --output inventories/production/group_vars/all/vault.yml
+   uv run ansible-vault view --vault-password-file scripts/vault-password.sh inventories/production/group_vars/all/vault.yml | sed '1d; s/^  //' | cmp - /dev/shm/homelab-ansible; and echo identical
+   ```
+
+4. Check that all seven machines answer:
+
+   ```fish
+   uv run ansible -i inventories/production/hosts.ini all -m ping --vault-password-file scripts/vault-password.sh
+   ```
+
+5. Move the old public key from `admin_ssh_keys` to `admin_retired_keys`, and run
+   `admin-keys.yml` again. Then clean up:
+
+   ```fish
+   mv /dev/shm/homelab-ansible.pub ~/.ssh/; rm /dev/shm/homelab-ansible
+   ```
+
+### The YubiKey is lost
+
+1. Move its public key from `admin_ssh_keys` to `admin_retired_keys`, and run
+   `admin-keys.yml` with `--ask-vault-password` and the password from the recovery sheet.
+   From then on the lost key opens no server.
+2. Remove it from authentik, Proxmox, GitHub and every other account.
+3. Set up the new one:
+
+   ```fish
+   age-plugin-yubikey    # a free slot, type tag, PIN once, touch always
+   age-plugin-yubikey --identity --slot <slot> > inventories/vault-identity.txt
+   age-plugin-yubikey --list > inventories/vault-recipients.txt
+   ssh-keygen -t ed25519-sk -O resident -O verify-required -O application=ssh:homelab -C homelab-admin -f ~/.ssh/id_ed25519_sk_homelab
+   ```
+
+   A factory-new YubiKey gets its PIV PIN here, 6 to 8 characters, and the same value as PUK.
+   Change the PUK with `ykman piv access change-puk` and keep it with the recovery sheet.
+
+4. Encrypt the vault password to it, typed from the sheet, and check it:
+
+   ```fish
+   read -s -P 'Vault password: ' | age -R inventories/vault-recipients.txt -o inventories/vault-password.age
+   uv run ansible-vault view --vault-password-file scripts/vault-password.sh inventories/production/group_vars/all/vault.yml >/dev/null; and echo OK
+   ```
+
+5. Add the new public key to `admin_ssh_keys` and run `admin-keys.yml`.
+6. If someone may know the PIV PIN, and may have a copy of `vault-password.age`, change the
+   vault password too.
+
+### Change the vault password
+
+Keep the old recovery sheet and stick until the last step. Use one terminal for all of it.
+
+1. Create the password and encrypt it. The last command has to print `identical`.
+
+   ```fish
+   umask 077
+   head -c 20 /dev/urandom | base32 | string lower | fold -w4 | string join -- - > /dev/shm/vault-password
+   age -R inventories/vault-recipients.txt -o inventories/vault-password.age /dev/shm/vault-password
+   scripts/vault-password.sh | cmp - /dev/shm/vault-password; and echo identical
+   ```
+
+2. Put it into the vault for the recovery sheet, as `ansible_vault_passphrase`, still with the
+   **old** password, and commit:
+
+   ```fish
+   mkdir -p /dev/shm/ansible-tmp
+   EDITOR=nano ANSIBLE_LOCAL_TEMP=/dev/shm/ansible-tmp uv run ansible-vault edit --ask-vault-password inventories/production/group_vars/recovery/vault.yml
+   git -C inventories add -A; git -C inventories commit -m "Prepare the new vault password"
+   ```
+
+3. Change all vaults. It asks for the old password, then for a touch. If it stops,
+   `git -C inventories checkout production` restores all of them.
+
+   ```fish
+   set vaults (grep -rl --include=vault.yml '^\$ANSIBLE_VAULT' inventories/production)
+   uv run ansible-vault rekey --vault-id old@prompt --new-vault-password-file scripts/vault-password.sh $vaults
+   uv run ansible-vault view --vault-password-file scripts/vault-password.sh $vaults >/dev/null; and echo all open
+   ```
+
+4. Commit, and print the new sheet with `scripts/print-recovery-sheet.sh`. Check it by typing
+   the password from the paper:
+
+   ```fish
+   uv run ansible-vault view --ask-vault-password $vaults[1] >/dev/null; and echo the paper is right
+   ```
+
+5. Refresh the stick, destroy the old sheet, and run `rm -r /dev/shm/vault-password /dev/shm/ansible-tmp`.
+
+### Locked out
+
+The VMs have a console in the Proxmox web UI, which needs the root password and a YubiKey or a
+Proxmox recovery key. The Proxmox host has its local console, and the Pi its SD card. None of
+them depends on SSH.
+
+## Tests
+
+```bash
+bash tests/vault-password.sh   # the password script, with a software key
+bash tests/admin-keys.sh       # the role, against a local sshd
+bash tests/rpi-ssh-keys.sh     # the keys for a new Raspberry Pi
+```

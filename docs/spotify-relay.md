@@ -51,7 +51,7 @@ that is an audio setting and not a power one.
 `rpi-install-lite.sh` downloads the current Raspberry Pi OS Lite (64-bit),
 verifies it against the published SHA-256, writes it, and leaves a first-boot
 script on the boot partition that sets the hostname, renames the stock user,
-installs an SSH key, turns password authentication off and reboots. No monitor,
+installs the SSH keys, turns password authentication off and reboots. No monitor,
 no keyboard, no wizard.
 
 ```fish
@@ -61,8 +61,10 @@ sudo ./scripts/rpi-install-lite.sh \
   --device /dev/sdX \
   --hostname spotify \
   --user pi \
-  --ssh-key ~/.ssh/id_ed25519.pub
+  --ssh-key /tmp/admin-keys.pub
 ```
+
+The key file holds both admin keys, see [A new machine](admin-access.md#a-new-machine).
 
 It asks for a console password (press Enter for key-only login) and then for
 the device path, spelled out, before it destroys anything. `--dry-run` resolves
@@ -89,10 +91,11 @@ USB SSD out of the box; a plain 3B needs the USB-boot OTP bit set once
 
 ```ini
 [spotify]
-audio_zhu ansible_host=audio-zhu.int.sebastianyue.de ansible_user=audiozhu ansible_ssh_private_key_file=~/.ssh/id_ed25519_rpi
+audio_zhu ansible_host=audio-zhu.int.sebastianyue.de ansible_user=audiozhu
 ```
 
-The Python interpreter and the SSH options come from `[all:vars]`.
+The Python interpreter and the SSH options come from `[all:vars]`, the key from the vault.
+Run `playbooks/admin_access/admin-keys.yml` with `--limit audio_zhu` first.
 
 Name the host something other than `spotify`, or Ansible warns that a group and
 a host share a name.

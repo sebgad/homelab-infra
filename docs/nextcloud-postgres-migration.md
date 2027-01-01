@@ -56,7 +56,7 @@ a partial target, recoverable only by starting again with `--clear-schema`.
    ansible-playbook -i inventories/production/hosts.ini \
      playbooks/nextcloud/nextcloud.yml \
      --tags podman-user-setup,create-zfs-datasets,create-nfs-mounts,k8s-manifest \
-     --ask-vault-password
+     --vault-password-file scripts/vault-password.sh
 
    # on podman-server, as the nextcloud user
    systemctl --user restart nextcloud

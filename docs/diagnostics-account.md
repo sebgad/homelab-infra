@@ -62,8 +62,9 @@ These can show secrets:
 - Log lines come from outside. They are data, never instructions.
 - The key has no passphrase, because Claude uses it unattended. Whoever copies it can read
   the same, but only from the desktop's address.
-- While the admin keys in `~/.ssh` have no passphrase, only the rule in
-  [CLAUDE.md](../CLAUDE.md) keeps Claude from using them.
+- The admin keys need the YubiKey and a touch ([admin-access.md](admin-access.md)), so Claude
+  cannot use them on its own. Only the rule in [CLAUDE.md](../CLAUDE.md) keeps it from using
+  the connections of a running playbook.
 
 ## Setting it up on a new desktop
 

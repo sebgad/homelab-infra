@@ -50,7 +50,7 @@ With `homeassistant_oidc_link_existing_users: true` and
 ```bash
 ansible-playbook -i inventories/production/hosts.ini \
   playbooks/homeassistant/homeassistant.yml \
-  --tags podman-user-setup,deploy-app,podman-kube-start --ask-vault-password
+  --tags podman-user-setup,deploy-app,podman-kube-start --vault-password-file scripts/vault-password.sh
 ```
 
 `deploy-app` is needed this once for the 127.0.0.1 binding in the manifest;
@@ -82,7 +82,7 @@ Set both switches to `false` and run:
 ```bash
 ansible-playbook -i inventories/production/hosts.ini \
   playbooks/homeassistant/homeassistant.yml \
-  --tags podman-user-setup,homeassistant-config,podman-kube-start --ask-vault-password
+  --tags podman-user-setup,homeassistant-config,podman-kube-start --vault-password-file scripts/vault-password.sh
 ```
 
 `auth_providers: []` leaves HA with no password login at all; the login page

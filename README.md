@@ -92,8 +92,11 @@ Either from the command line:
 
 ```bash
 ansible-playbook -i inventories/production/hosts.ini \
-  playbooks/nextcloud/nextcloud.yml --ask-vault-password
+  playbooks/nextcloud/nextcloud.yml --vault-password-file scripts/vault-password.sh
 ```
+
+The script gets the vault password from a YubiKey; `--ask-vault-password` works without one
+([docs/admin-access.md](docs/admin-access.md)).
 
 …or from the **Playbook Runner** VS Code extension
 ([sebgad/vscode-playbook-runner](https://github.com/sebgad/vscode-playbook-runner)),
@@ -121,7 +124,8 @@ To use these playbooks you supply your own, shaped like this:
 inventories/production/
 ├── hosts.ini
 └── group_vars/
-    ├── all/env.yml              root_domain, dns_zone, lan_subnet, shared_cert_directory
+    ├── all/env.yml              root_domain, dns_zone, lan_subnet, shared_cert_directory, admin_ssh_keys
+    ├── all/vault.yml            admin_ansible_private_key
     └── <service>/
         ├── env.yml              <service>_domain, _user, _datasets, _upstream_port, …
         └── vault.yml            ansible-vault encrypted
@@ -145,6 +149,7 @@ it is stored only inside the homelab it describes — is
 | [zfs-snapshot-monitoring.md](docs/zfs-snapshot-monitoring.md) | snapshot age as a metric |
 | [zfs-backup-job-monitoring.md](docs/zfs-backup-job-monitoring.md) | whether the backup jobs actually ran |
 | [podman-pod-network-monitoring.md](docs/podman-pod-network-monitoring.md) | per-pod network counters |
+| [admin-access.md](docs/admin-access.md) | the YubiKey for the vault password and the admin logins, and how to replace each key |
 | [diagnostics-account.md](docs/diagnostics-account.md) | the read-only account Claude looks into the servers with |
 | [spotify-relay.md](docs/spotify-relay.md) | the Spotify Connect endpoint on a Raspberry Pi, from flashing the card |
 | [nextcloud-secrets.md](docs/nextcloud-secrets.md) | which Nextcloud password lives where, and which ones can be rotated |

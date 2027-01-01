@@ -55,7 +55,7 @@ podman exec -it nextcloud-postgres psql -U nextadmin -d nextcloud \
 ansible-vault edit inventories/production/group_vars/nextcloud/vault.yml
 ansible-playbook -i inventories/production/hosts.ini \
   playbooks/nextcloud/nextcloud.yml \
-  --tags podman-user-setup,podman-secrets --ask-vault-password
+  --tags podman-user-setup,podman-secrets --vault-password-file scripts/vault-password.sh
 
 # 3. restart the pod so both containers pick the new secret up
 systemctl --user restart nextcloud
