@@ -57,17 +57,20 @@ FAILED = ["list-units", "--failed", "--no-pager", "--plain"]
 UNITS = ["list-units", "--all", "--type=service,timer", "--no-pager", "--plain"]
 
 
-# What comes before the path of a URL in a log: a request method, a JSON key or a
-# host. The first segment of the path stays, the rest is replaced. The possessive
+# What comes before the path of a URL in a log: a request method, a JSON key (any,
+# authentik uses "event") or a host. The first segment of the path stays, the rest is replaced. The possessive
 # quantifiers (?+, *+) keep the first segment from being given up again.
 LOGIN_IN_URL = re.compile(r"""://[^\s/@"']+@""")
 URL_REST = re.compile(r"""
     ( (?: \b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|COPY|MOVE|MKCOL|LOCK|UNLOCK
              |PROPFIND|PROPPATCH|REPORT|SEARCH)[ ]
-        | "(?:url|uri|path|request|request_uri|referer|referrer|location)"[ ]?:[ ]?"
+        | "[ ]?:[ ]?"
         | ://[^\s/"'<>?\#\\]*+ )
       (?: \\?/[^\s/?\#"'<>\\]*+ )?+ )
     \\?[/?\#][^\s"'<>]*""", re.VERBOSE)
+
+# For every other format: at least nothing that looks like a query string.
+QUERY = re.compile(r"""\?[\w.%\[\]-]{1,64}=[^\s"'<>]*""")
 
 
 class Refused(Exception):
@@ -264,7 +267,7 @@ def clean(text: str) -> str:
 
 def hide(text: str) -> str:
     """Shortens URLs: they can carry share links, login codes and passwords."""
-    return URL_REST.sub(r"\1…", LOGIN_IN_URL.sub("://…@", text))
+    return QUERY.sub("?…", URL_REST.sub(r"\1…", LOGIN_IN_URL.sub("://…@", text)))
 
 
 def run(argv: list[str], timeout: float = 30) -> int:

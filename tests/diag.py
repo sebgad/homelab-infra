@@ -150,6 +150,9 @@ class Diag(unittest.TestCase):
             ('{"method": "GET", "path": "/if/flow/x/?code=AbC123", "status": 200}',
              '{"method": "GET", "path": "/if…", "status": 200}'),
             (r'{"url":"\/s\/AbC123"}', r'{"url":"\/s…"}'),
+            # authentik, and a format nobody thought of
+            ('{"event": "/api/v3/x/?state=AbC123", "method": "GET"}', '{"event": "/api…", "method": "GET"}'),
+            ("request=</x?state=AbC123&a=b> done", "request=</x?…> done"),
             ("postgres://app:AbC123@db:5432/app", "postgres://…@db:5432/app"),
         ]:
             with self.subTest(line):
