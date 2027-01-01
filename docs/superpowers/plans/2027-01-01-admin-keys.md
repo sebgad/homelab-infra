@@ -184,13 +184,13 @@ git -C inventories add -A; git -C inventories commit -m "Change the vault passwo
 
 - [x] **Step 1: Check the YubiKey.** `ykman fido info` has to show that a PIN is set. If not: `ykman fido access change-pin`. After 8 wrong PINs the FIDO part locks, and resetting it deletes every login stored there, GitHub, Proxmox and authentik included.
 
-- [ ] **Step 2: Create the key on the YubiKey.** `resident` lets a new PC fetch it with `ssh-keygen -K`. With a second YubiKey, repeat this with the file name ending in `_2`; whoever holds it is an admin of everything.
+- [x] **Step 2: Create the key on the YubiKey.** `resident` lets a new PC fetch it with `ssh-keygen -K`. With a second YubiKey, repeat this with the file name ending in `_2`; whoever holds it is an admin of everything.
 
 ```fish
 ssh-keygen -t ed25519-sk -O resident -O verify-required -O application=ssh:homelab -C homelab-admin -f ~/.ssh/id_ed25519_sk_homelab
 ```
 
-- [ ] **Step 3: Create the key for Ansible**, in memory only, and encrypt it with the vault password.
+- [x] **Step 3: Create the key for Ansible**, in memory only, and encrypt it with the vault password.
 
 ```fish
 ssh-keygen -q -t ed25519 -N "" -C homelab-ansible -f /dev/shm/homelab-ansible
@@ -198,7 +198,7 @@ begin; echo 'admin_ansible_private_key: |'; sed 's/^/  /' /dev/shm/homelab-ansib
 mv /dev/shm/homelab-ansible.pub ~/.ssh/
 ```
 
-- [ ] **Step 4: Check, then delete the plain key.** Delete it only if this prints `identical`.
+- [x] **Step 4: Check, then delete the plain key.** Delete it only if this prints `identical`.
 
 ```fish
 uv run ansible-vault view --vault-password-file scripts/vault-password.sh inventories/production/group_vars/all/vault.yml | sed '1d; s/^  //' | cmp - /dev/shm/homelab-ansible; and echo identical
@@ -248,16 +248,16 @@ ssh_agent = auto
 
 ### Task 6: Rollout and switch
 
-- [ ] **Step 1:** Add `admin_ssh_keys` to `group_vars/all/env.yml`, below `diag_public_key`, with the contents of `~/.ssh/homelab-ansible.pub` and `~/.ssh/id_ed25519_sk_homelab.pub`. The operator commits this together with the new vault in `inventories/`.
+- [x] **Step 1:** Add `admin_ssh_keys` to `group_vars/all/env.yml`, below `diag_public_key`, with the contents of `~/.ssh/homelab-ansible.pub` and `~/.ssh/id_ed25519_sk_homelab.pub`. The operator commits this together with the new vault in `inventories/`.
 
-- [ ] **Step 2 (Operator): deploy, still with the old keys.** Switch the image builder on first. All seven machines have to end without an error.
+- [x] **Step 2 (Operator): deploy, still with the old keys.** Switch the image builder on first. All seven machines have to end without an error.
 
 ```fish
 ansible-playbook -i inventories/production/hosts.ini playbooks/admin_access/admin-keys.yml --limit dns_server --vault-password-file scripts/vault-password.sh
 ansible-playbook -i inventories/production/hosts.ini playbooks/admin_access/admin-keys.yml --vault-password-file scripts/vault-password.sh
 ```
 
-- [ ] **Step 3 (Operator): try both new keys on all seven machines** before switching.
+- [x] **Step 3 (Operator): try both new keys on all seven machines** before switching.
 
 ```fish
 uv run ansible -i inventories/production/hosts.ini all -m ping --vault-password-file scripts/vault-password.sh -e '{"ansible_ssh_private_key": "{{ admin_ansible_private_key }}"}'
@@ -266,18 +266,18 @@ ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_sk_homelab <user>@<host> true; an
 
   Expected: seven times `SUCCESS`. The second command, with `<user>` and `<host>` from `hosts.ini`, asks for PIN and touch on each machine.
 
-- [ ] **Step 4: Switch.** In `inventories/`, in one commit:
+- [x] **Step 4: Switch.** In `inventories/`, in one commit:
   - `group_vars/all/env.yml`: `ansible_ssh_private_key: "{{ admin_ansible_private_key }}"`, with a comment that says where the key is.
   - `hosts.ini`: remove `ansible_ssh_private_key_file` from all seven machines, and add `-o IdentitiesOnly=yes -o BatchMode=yes` to `ansible_ssh_common_args`. Otherwise `ssh` would fall back to `~/.ssh/id_ecdsa_sk` and wait for a touch.
 
   The way back is to revert this commit as a whole: `hosts.ini` names the old key files.
 
-- [ ] **Step 5: Adapt `playbooks/proxmox_servers/firewall.yml`.** In "Open a new SSH connection from the control node", remove `-i` and the key file, and say in the comment that the key comes from Ansible's agent. Lint, syntax check, commit: `Test the Proxmox firewall with the key from the vault`.
+- [x] **Step 5: Adapt `playbooks/proxmox_servers/firewall.yml`.** In "Open a new SSH connection from the control node", remove `-i` and the key file, and say in the comment that the key comes from Ansible's agent. Lint, syntax check, commit: `Test the Proxmox firewall with the key from the vault`.
 
 - [ ] **Step 6 (Operator): check.**
   - `uv run ansible -i inventories/production/hosts.ini all -m ping --vault-password-file scripts/vault-password.sh` succeeds seven times.
   - A playbook started from the Playbook Runner works.
-  - `playbooks/proxmox_servers/firewall.yml` runs through. If its connection test fails, it puts the previous firewall back by itself after 5 minutes.
+  - The connection test of `playbooks/proxmox_servers/firewall.yml` works with the key from the vault. The playbook itself skips that test while its rules are unchanged, so it is run on its own once.
   - At the next planned update, a `setup-system.yml` that reboots its server continues afterwards.
 
 - [ ] **Step 7 (Operator): `~/.ssh/config`** for logins by hand: one block per machine with `HostName` and `User`, and a shared one. Use short names, not the `ansible_host` values, so these settings do not apply to Ansible.
