@@ -1,0 +1,15 @@
+---
+# The account Claude looks into the servers with: status and logs, nothing that
+# changes a server, no shell and no secrets. docs/diagnostics-account.md has the
+# commands. Upgrades nothing and restarts nothing.
+#
+# To revoke access, set diag_public_key to "" in group_vars/all/env.yml and run
+# this again. Tested by tests/diag.py.
+- name: Set up the diagnostics account
+  hosts: podman_servers:identity_servers:nfs_servers:dns_servers
+  become: yes
+  gather_facts: no
+
+  roles:
+    - role: diag-account
+      tags: ['diag-account']

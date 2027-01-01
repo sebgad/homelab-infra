@@ -1,0 +1,4 @@
+# Managed by Ansible (roles/diag-account).
+{% if diag_public_key %}
+restrict,from="{{ desktop_lan_address }}",command="/usr/bin/sudo -n /usr/local/sbin/homelab-diag \"$SSH_ORIGINAL_COMMAND\"" {{ diag_public_key }}
+{% endif %}

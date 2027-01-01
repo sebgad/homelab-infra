@@ -8,7 +8,11 @@ import contextlib
 import getpass
 import importlib.util
 import io
+import os
 import pathlib
+import re
+import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -131,6 +135,30 @@ class Diag(unittest.TestCase):
         self.assertIn("help", err)
         status, _, _ = captured(diag.main, ["homelab-diag", "pods", "immich"])
         self.assertEqual(status, 2)
+
+    def test_8_forced_command(self):
+        """sshd hands the command to the login shell; the request must survive it as one argument."""
+        template = (REPO / "roles/diag-account/templates/authorized_keys.j2").read_text()
+        line = next(x for x in template.splitlines() if "command=" in x)
+        self.assertTrue(line.startswith('restrict,from="{{ desktop_lan_address }}",command="'))
+        forced = re.search(r'command="((?:[^"\\]|\\.)*)"', line)[1].replace('\\"', '"')
+        program = "/usr/bin/sudo -n /usr/local/sbin/homelab-diag"
+        self.assertTrue(forced.startswith(program + " "))
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = pathlib.Path(tmp, "stub")
+            stub.write_text('#!/bin/sh\nprintf "%s|" "$#" "$@"\n')
+            stub.chmod(0o755)
+            owned = pathlib.Path(tmp, "owned")
+            for request in [f"pods immich; touch {owned}", f"$(touch {owned})", f"`touch {owned}`",
+                            f'" ; touch {owned} ; "', "a \"b\" 'c' *", "-u root id", None]:
+                with self.subTest(request):
+                    environment = {k: v for k, v in os.environ.items() if k != "SSH_ORIGINAL_COMMAND"}
+                    if request is not None:
+                        environment["SSH_ORIGINAL_COMMAND"] = request
+                    got = subprocess.run(["/bin/sh", "-c", forced.replace(program, shlex.quote(str(stub)))],
+                                         env=environment, capture_output=True, text=True, check=True)
+                    self.assertEqual(got.stdout, f"1|{request or ''}|")
+                    self.assertFalse(owned.exists())
 
 
 if __name__ == "__main__":
