@@ -421,7 +421,8 @@ is.
 Dumps from before 2027-01-01 do not know the admin keys of today: such a VM opens only with the
 old key files, as long as they exist, or through `qm guest exec`. After any restore, run
 `playbooks/admin_access/admin-keys.yml` with `--limit <machine>`, because a dump also brings
-retired keys back.
+retired keys back, and [store the keys in
+Proxmox](admin-access.md#store-the-keys-in-proxmox) again.
 
 To put one VM back while the Proxmox host still runs:
 
@@ -536,7 +537,8 @@ the bay is gone too, use the full runbook above.
 
 8. Check `mountpoint` and `sharenfs` on the restored datasets, run `zfs mount -a`, and only
    then start podman-server. Run `playbooks/admin_access/admin-keys.yml` on the three restored
-   VMs: their dumps bring retired keys back.
+   VMs, and [store the keys in Proxmox](admin-access.md#store-the-keys-in-proxmox): the dumps
+   bring retired keys back.
 
 9. Add the NFS storage back, with no trailing slash on the path, and reapply the host setup.
    nfs-server exports it to the host's address on `vmbr1` only:

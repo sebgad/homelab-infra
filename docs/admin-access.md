@@ -64,6 +64,8 @@ locks after 8, and only a reset helps, which deletes every login stored there.
   login without the PIN. Other lines in `authorized_keys` stay: Proxmox keeps its own there.
 - Keys in `admin_retired_keys` are removed for every account below `/root` and `/home`, not only
   for the one Ansible uses: cloud-init puts the key of a new VM into root's file too.
+- Proxmox keeps a copy of the public keys for each VM and hands it to cloud-init, see
+  [Store the keys in Proxmox](#store-the-keys-in-proxmox).
 
 ## What it does not protect against
 
@@ -102,7 +104,30 @@ delete the installer's line for the YubiKey by hand.
 ### After a restore
 
 A restored dump has the `authorized_keys` of its day: retired keys open the machine again, a
-lost YubiKey included. Run `admin-keys.yml` with `--limit <machine>` right after the start.
+lost YubiKey included. The keys stored for the VM in Proxmox are of that day too. Run
+`admin-keys.yml` with `--limit <machine>` right after the start, then [store the keys in
+Proxmox](#store-the-keys-in-proxmox).
+
+### Store the keys in Proxmox
+
+Do this after every change of `admin_ssh_keys`, and after `admin-keys.yml` has run on all VMs.
+Otherwise cloud-init can bring an old key back: when its data changes, by a new network card for
+example, the next full start counts as a new instance, and it writes the stored keys again.
+
+```fish
+uv run ansible -i inventories/production/hosts.ini pve -m shell -a 'f=$(mktemp); printf "%s\n" {{ admin_ssh_keys | map("quote") | join(" ") }} > $f; for id in {{ proxmox_vmids.values() | join(" ") }}; do qm set $id --sshkeys $f --ciupgrade 0; done; rm $f' --vault-password-file scripts/vault-password.sh
+```
+
+This change makes the next full start such a new instance itself. Then:
+
+- The SSH host keys stay, because `admin-keys.yml` has put `ssh_deletekeys: false` into
+  `/etc/cloud/cloud.cfg.d/99-homelab-ssh.cfg`. Without that file, identity-server could no longer
+  send certificates to podman-server.
+- The admin keys appear in root's file as well.
+- cloud-init may lock or reset the password of the login user. SSH does not need it, Cockpit and
+  the console do.
+
+A reboot from inside the VM is not a full start; `qm shutdown` and `qm start` are.
 
 ### A new PC
 
@@ -136,8 +161,8 @@ rename it to `id_ed25519_sk_homelab`. The servers accept SSH only from `admin_ho
    uv run ansible -i inventories/production/hosts.ini all -m ping --ssh-extra-args='-o ControlPath=none' --vault-password-file scripts/vault-password.sh
    ```
 
-5. Move the old public key from `admin_ssh_keys` to `admin_retired_keys`, and run
-   `admin-keys.yml` again. Then clean up:
+5. Move the old public key from `admin_ssh_keys` to `admin_retired_keys`, run `admin-keys.yml`
+   again, and [store the keys in Proxmox](#store-the-keys-in-proxmox). Then clean up:
 
    ```fish
    mv /dev/shm/homelab-ansible.pub ~/.ssh/; rm /dev/shm/homelab-ansible
@@ -173,7 +198,8 @@ Whoever holds it and knows its PINs is an admin of everything.
    uv run ansible-vault view --vault-password-file scripts/vault-password.sh inventories/production/group_vars/all/vault.yml >/dev/null; and echo OK
    ```
 
-4. Add the public SSH key to `admin_ssh_keys` and run `admin-keys.yml`. Logins with this one:
+4. Add the public SSH key to `admin_ssh_keys`, run `admin-keys.yml`, and [store the keys in
+   Proxmox](#store-the-keys-in-proxmox). Logins with this one:
    `ssh -i ~/.ssh/id_ed25519_sk_homelab_2 podman-server`. Mind which key the PIN prompt names:
    the PIN of the other YubiKey counts as a wrong one.
 
@@ -193,7 +219,8 @@ Whoever holds it and knows its PINs is an admin of everything.
    uv run ansible-vault view --vault-password-file scripts/vault-password.sh inventories/production/group_vars/all/vault.yml >/dev/null; and echo OK
    ```
 
-5. Add the new public key to `admin_ssh_keys` and run `admin-keys.yml`.
+5. Add the new public key to `admin_ssh_keys`, run `admin-keys.yml`, and [store the keys in
+   Proxmox](#store-the-keys-in-proxmox), which still has the lost one.
 6. Could someone know its PIV PIN and have a copy of `inventories/`? Then they can read every
    secret in that copy, whatever the vault password is now. [Replace Ansible's
    key](#replace-ansibles-key) at once, [change the vault password](#change-the-vault-password),

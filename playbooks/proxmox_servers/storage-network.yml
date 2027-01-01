@@ -186,8 +186,8 @@
 # 50-cloud-init.yaml -- ipconfig0 changes in Proxmox no longer reach the VM.
 #
 # Proxmox derives cloud-init's instance-id from that data, so the next VM start
-# counts as a new instance and regenerates the SSH host keys -- accepted; clear
-# the old ones with `ssh-keygen -R <host>` afterwards.
+# counts as a new instance. The SSH host keys stay, if admin_access/admin-keys.yml
+# has run there; otherwise clear the old ones with `ssh-keygen -R <host>`.
 - name: Address the storage NIC inside the VMs
   hosts: nfs_servers:podman_servers:identity_servers
   become: yes

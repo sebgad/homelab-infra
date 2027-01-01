@@ -323,6 +323,8 @@ ansible-playbook -i inventories/production/hosts.ini playbooks/admin_access/admi
 ```
 
 - [x] **Step 3 (Operator): look for forgotten keys** on each machine with `ssh <name> 'ssh-keygen -lf .ssh/authorized_keys'`. Every line has to be known; retire the others the same way, without options such as `verify-required` in front of the key (the role refuses those). `id_ed25519_sk_pve_sebastian` may be one of them.
+- [x] **Step 3a: the same keys elsewhere.** The list of all accounts showed the old keys in root's file on five VMs and for `ubuntu` on the image builder, and Proxmox had them stored for cloud-init. The playbook now cleans all accounts and keeps the SSH host keys; the new keys are stored in Proxmox. Tested with a full stop and start of the image builder.
+
 - [ ] **Step 4 (Operator):** each old key is refused on its own machine, with `ssh -F none -o IdentitiesOnly=yes -i <old key> <user>@<host>`. Delete the seven old key pairs not before 2027-01-18: until then, a weekly dump from before the switch may be restored, and it knows only these keys. Then delete them and refresh the emergency stick: its old copy of `~/.ssh` still contains them. Other keys in `~/.ssh` belong to other machines and are not part of this.
 - [x] **Step 5:** Remove the sentences about the old key files from `docs/admin-access.md` and `docs/diagnostics-account.md`, and update the memory: SSH keys without a passphrase are no longer a deferred item.
 

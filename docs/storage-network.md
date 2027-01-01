@@ -128,9 +128,11 @@ Things to expect inside the VMs:
   Netplan matches the NIC by MAC, and nothing refers to the name.
 - **cloud-init keeps running**, with `network: {config: disabled}` in
   `/etc/cloud/cloud.cfg.d/99-homelab-network.cfg`, so it leaves both NICs alone.
-- **New SSH host keys.** Adding a NIC changes the Proxmox cloud-init instance ID, so
-  the next full start of the VM counts as a new instance and regenerates the SSH host
-  keys. Run `ssh-keygen -R` for the name and the IP.
+- **cloud-init runs again.** Adding a NIC changes the Proxmox cloud-init instance ID, so
+  the next full start of the VM counts as a new instance. The SSH host keys stay, if
+  `playbooks/admin_access/admin-keys.yml` has run there; otherwise run `ssh-keygen -R` for
+  the name and the IP. The admin keys stored in Proxmox are written again, see
+  [admin-access.md](admin-access.md#store-the-keys-in-proxmox).
 
 ## How the NFS client behaves
 

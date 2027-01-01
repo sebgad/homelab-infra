@@ -29,3 +29,23 @@
         apply:
           tags: ['admin-keys']
       tags: ['admin-keys']
+
+# Proxmox hands the keys of a VM to cloud-init. When they change, the next full start
+# counts as a new instance, and cloud-init would create new SSH host keys. cert-push on
+# identity-server checks the one of podman-server and would stop sending certificates.
+- name: Keep the SSH host keys of the VMs
+  hosts: podman_servers:identity_servers:nfs_servers:dns_servers:podman_image_builder_servers
+  become: yes
+  gather_facts: no
+
+  tasks:
+    - name: Tell cloud-init to keep the host keys
+      ansible.builtin.copy:
+        dest: /etc/cloud/cloud.cfg.d/99-homelab-ssh.cfg
+        content: |
+          # Managed by Ansible (playbooks/admin_access/admin-keys.yml).
+          ssh_deletekeys: false
+        owner: root
+        group: root
+        mode: '0644'
+      tags: ['admin-keys']
