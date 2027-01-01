@@ -15,7 +15,10 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
+import tracemalloc
 import unittest
+from unittest import mock
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "roles/diag-account/files/homelab-diag.py"
@@ -115,6 +118,68 @@ class Diag(unittest.TestCase):
         self.assertLess(len(out), 1_100_000)
         self.assertIn("cut", out.splitlines()[0])
         self.assertEqual(out.splitlines()[-1], "end")
+
+    def test_output_is_not_collected_in_memory(self):
+        """A service could write endless output to exhaust the memory of the server."""
+        tracemalloc.start()
+        try:
+            _, out, _ = captured(diag.run, ["/bin/sh", "-c", "head -c 300000000 /dev/zero; echo end"])
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(out.splitlines()[-1], "end")
+        self.assertLess(peak, 30_000_000)
+
+    def test_cut_output_starts_with_a_whole_line(self):
+        """Half a line could be the end of a URL that would otherwise be hidden."""
+        with mock.patch.object(diag, "MAX_OUTPUT", 12):
+            _, out, _ = captured(diag.run, ["/usr/bin/printf", "GET /s/AbC123\\nlast\\n"])
+        self.assertEqual(out, "(cut to the last 12 bytes)\nlast\n")
+
+    def test_output_before_a_timeout_is_kept(self):
+        # setsid: the process escapes the group that gets killed.
+        _, out, _ = captured(diag.run, ["/bin/sh", "-c", "echo hello; setsid sleep 3"], timeout=0.3)
+        self.assertIn("hello", out)
+        self.assertIn("timed out", out)
+
+    def test_hides_what_urls_carry(self):
+        for line, expected in [
+            ('"GET /s/AbC123 HTTP/1.1" 200 5 "https://cloud.test/s/AbC123" "Mozilla"',
+             '"GET /s… HTTP/1.1" 200 5 "https://cloud.test/s…" "Mozilla"'),
+            ("POST /login?token=AbC123 200 - 12 ms", "POST /login… 200 - 12 ms"),
+            ('{"method": "GET", "path": "/if/flow/x/?code=AbC123", "status": 200}',
+             '{"method": "GET", "path": "/if…", "status": 200}'),
+            (r'{"url":"\/s\/AbC123"}', r'{"url":"\/s…"}'),
+            ("postgres://app:AbC123@db:5432/app", "postgres://…@db:5432/app"),
+        ]:
+            with self.subTest(line):
+                self.assertEqual(diag.hide(line), expected)
+        for line in ["listening on http://[::1]:2283 [v4.0.1]", 'open() "/config/www/x.css" failed',
+                     "ghcr.io/immich-app/immich-server:v4", "10.10.10.2:/kubernetes/immich  nfs4"]:
+            self.assertEqual(diag.hide(line), line)
+        _, out, _ = captured(diag.run, ["/bin/echo", "GET /s/AbC123"])
+        self.assertEqual(out, "GET /s…\n")
+
+    def test_hiding_stays_fast(self):
+        start = time.monotonic()
+        for text in ["a" * 1_000_000, "a." * 500_000, "://" * 300_000, "GET /" * 200_000, "GET " * 250_000]:
+            diag.hide(text)
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_container_list_comes_from_the_service_and_is_not_trusted(self):
+        names = "good-1\n\x1b]0;owned\x07\x1b[2J\n-Mroot\nwarn=1\nimmich-server\n"
+        stub = ["/usr/bin/printf", "%s", names]
+        with mock.patch.object(diag, "as_user", lambda *_: stub):
+            self.assertEqual(diag.list_containers(SERVICES["immich"]), ["good-1", "immich-server"])
+
+    def test_failing_podman_is_reported_as_such(self):
+        stub = ["/bin/sh", "-c", "printf 'no \\033[2Jruntime directory' >&2; exit 125"]
+        with (mock.patch.object(diag, "as_user", lambda *_: stub),
+              mock.patch.object(diag, "load_services", lambda: SERVICES)):
+            status, out, err = captured(diag.main, ["homelab-diag", "logs immich immich-server"])
+        self.assertEqual(status, 1)
+        self.assertIn("no [2Jruntime directory", out + err)
+        self.assertNotIn("Refused", out + err)
 
     def test_7_no_secret_sources(self):
         source = SCRIPT.read_text()
