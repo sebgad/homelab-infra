@@ -2,6 +2,10 @@
   "permissions": {
     "allow": [
       "Bash(scripts/diag.sh *)"
+    ],
+    "deny": [
+      "Bash(scripts/vault-password.sh *)",
+      "Bash(scripts/vault-password.sh)"
     ]
   }
 }
