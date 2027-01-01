@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Checks the diagnostics account: that homelab-diag.py builds exactly the
+commands it should and refuses everything else. Needs no root and no server.
+
+  python3 tests/diag.py
+"""
+import contextlib
+import getpass
+import importlib.util
+import io
+import pathlib
+import sys
+import tempfile
+import unittest
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+SCRIPT = REPO / "roles/diag-account/files/homelab-diag.py"
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("diag", SCRIPT)
+diag = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(diag)
+
+SERVICES = {
+    "immich": diag.Service("immich", 1003, "/home/immich"),
+    "dovecot": diag.Service("dovecot", 1013, "/home/dovecot"),
+}
+CONTAINERS = {"immich": ["immich-server", "immich-redis"], "dovecot": ["dovecot"]}
+AS_IMMICH = ["/usr/sbin/runuser", "-u", "immich", "--", "/usr/bin/env", "-i",
+             "HOME=/home/immich", "XDG_RUNTIME_DIR=/run/user/1003", "PATH=/usr/bin:/bin"]
+
+
+def captured(function, *args, **kwargs):
+    """Returns the result of the function, its stdout and its stderr."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        result = function(*args, **kwargs)
+    return result, out.getvalue(), err.getvalue()
+
+
+class Diag(unittest.TestCase):
+    def cmd(self, request):
+        return diag.commands(request, SERVICES, lambda service: CONTAINERS[service.name])
+
+    def test_1_exact_commands(self):
+        self.assertEqual(
+            self.cmd("logs immich immich-server --since 2h --lines 50"),
+            [AS_IMMICH + ["/usr/bin/podman", "logs", "--since", "7200s", "--tail", "50", "immich-server"]])
+        self.assertEqual(
+            self.cmd("journal nginx.service"),
+            [["/usr/bin/journalctl", "--quiet", "--no-pager", "--output=short-iso",
+              "--lines=200", "--since=-86400s", "--unit=nginx.service"]])
+        self.assertEqual(
+            self.cmd("journal immich/immich.service --since 30m")[0][-6:],
+            ["--since=-1800s", "_UID=1003", "_SYSTEMD_USER_UNIT=immich.service",
+             "+", "_UID=1003", "USER_UNIT=immich.service"])
+        self.assertEqual(
+            self.cmd("pods immich"),
+            [AS_IMMICH + ["/usr/bin/podman", "ps", "-a", "--format",
+                          "table {{.Names}}\t{{.Status}}\t{{.Image}}\t{{.Ports}}"]])
+
+    def test_1_every_command_in_the_help_works(self):
+        for request in ["system", "mounts", "ports", "firewall", "failed", "units", "units immich",
+                        "unit nginx.service", "unit immich/immich.service", "images immich", "zfs",
+                        "snapshots kubernetes-fast/immich"]:
+            with self.subTest(request):
+                self.assertTrue(self.cmd(request))
+                self.assertIn(f"\n  {request.split()[0]}", diag.HELP)
+        self.assertEqual([self.cmd("help"), self.cmd(""), self.cmd("services")], [[], [], []])
+        # The system's failed units and those of both services.
+        self.assertEqual(len(self.cmd("failed")), 3)
+
+    def test_2_refuses_shell_syntax(self):
+        for request in ["pods immich; id", "pods immich && id", "pods $(id)", "pods `id`",
+                        "pods immich | cat", "pods immich > /tmp/x", "pods ../immich",
+                        "pods immich\nid", "pods 'immich", "x" * 301, "sh", "inspect immich",
+                        "exec immich id"]:
+            with self.subTest(request), self.assertRaises(diag.Refused):
+                self.cmd(request)
+
+    def test_3_refuses_bad_arguments(self):
+        for request in ["journal -Mroot", "journal --since=1h", "journal *.service",
+                        "journal session-4.scope", "journal nobody/x.service", "unit ../x.service",
+                        "logs immich immich-server --lines -1", "logs immich immich-server --lines 5001",
+                        "logs immich immich-server --lines 0", "logs immich immich-server --lines",
+                        "logs immich immich-server --since yesterday", "logs immich immich-server --follow",
+                        "pods", "pods root", "pods immich dovecot", "snapshots -r", "snapshots a@b",
+                        "system now", "logs immich"]:
+            with self.subTest(request), self.assertRaises(diag.Refused):
+                self.cmd(request)
+
+    def test_4_only_containers_of_the_service(self):
+        with self.assertRaisesRegex(diag.Refused, "immich-server, immich-redis"):
+            self.cmd("logs immich dovecot")
+
+    def test_5_clean(self):
+        self.assertEqual(diag.clean("a\x1b[31mb\x07\r\n\tc\x9b2J\u202e"), "a[31mb\n\tc2J")
+
+    def test_6_run(self):
+        result, out, _ = captured(diag.run, ["/bin/sh", "-c", "echo broken >&2; exit 3"])
+        self.assertEqual((result, out), (1, "broken\n"))
+        # A child of the program must not keep the output open either.
+        result, out, _ = captured(diag.run, ["/bin/sh", "-c", "sleep 5; true"], timeout=0.2)
+        self.assertEqual(result, 1)
+        self.assertIn("timed out", out)
+        result, out, _ = captured(diag.run, ["/nonexistent"])
+        self.assertEqual(result, 1)
+        self.assertIn("not available", out)
+        result, out, _ = captured(diag.run, ["/bin/sh", "-c", "yes | head -c 3000000; echo end"])
+        self.assertEqual(result, 0)
+        self.assertLess(len(out), 1_100_000)
+        self.assertIn("cut", out.splitlines()[0])
+        self.assertEqual(out.splitlines()[-1], "end")
+
+    def test_7_no_secret_sources(self):
+        source = SCRIPT.read_text()
+        for word in ["inspect", "shell=True", "os.system", ".Command", 'systemctl", "status"']:
+            self.assertNotIn(word, source)
+
+    def test_services_are_the_lingering_users(self):
+        with tempfile.TemporaryDirectory() as linger:
+            for name in ["root", "no-such-user", getpass.getuser()]:
+                pathlib.Path(linger, name).touch()
+            self.assertEqual(list(diag.load_services(linger)), [getpass.getuser()])
+
+    def test_main(self):
+        status, out, _ = captured(diag.main, ["homelab-diag", ""])
+        self.assertEqual((status, out), (0, diag.HELP))
+        status, out, err = captured(diag.main, ["homelab-diag", "pods immich; id"])
+        self.assertEqual((status, out), (2, ""))
+        self.assertIn("help", err)
+        status, _, _ = captured(diag.main, ["homelab-diag", "pods", "immich"])
+        self.assertEqual(status, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
