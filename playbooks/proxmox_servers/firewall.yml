@@ -171,6 +171,7 @@
 
             # ControlPath=none: the play's own multiplexed connection is
             # established and would pass whatever the firewall says now.
+            # The key comes from Ansible's own agent, as for the play itself.
             - name: Open a new SSH connection from the control node
               ansible.builtin.command:
                 argv:
@@ -183,8 +184,6 @@
                   - ControlPath=none
                   - -o
                   - ConnectTimeout=10
-                  - -i
-                  - "{{ ansible_ssh_private_key_file | expanduser }}"
                   - "{{ ansible_user }}@{{ ansible_host }}"
                   - "true"
               delegate_to: localhost
