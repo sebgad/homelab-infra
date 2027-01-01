@@ -35,8 +35,8 @@ uv run ansible-playbook -i inventories/production/hosts.ini <playbook> --vault-p
 uv run ansible-vault edit --vault-password-file scripts/vault-password.sh <vault.yml>
 ```
 
-Each run needs one touch. The PIN is asked for once after the YubiKey is plugged in. Without
-the YubiKey, use `--ask-vault-password` and type the password from the recovery sheet.
+Plug the YubiKey in first. Each run needs one touch. The PIN is asked for once after the
+YubiKey is plugged in. Without the YubiKey, use `--ask-vault-password` and type the password from the recovery sheet.
 
 For logins by hand, `~/.ssh/config` has one block per machine with `HostName` and `User`, and
 this one for all of them:
@@ -56,7 +56,8 @@ locks after 8, and only a reset helps, which deletes every login stored there.
 
 ## How it works
 
-- The password script runs once per playbook. It prints the password only into a pipe, never
+- The password script runs once per playbook. It asks only a YubiKey that is registered in
+  `vault-identity.txt` and plugged in; with several, the first one in the file. It prints the password only into a pipe, never
   on the screen. Do not set it as `vault_password_file` in `ansible.cfg`: every command would
   ask for the YubiKey then, `--syntax-check` and the lint included.
 - `ansible_ssh_private_key` in `group_vars/all/env.yml` names the key from the vault. With
@@ -167,8 +168,7 @@ Whoever holds it and knows its PINs is an admin of everything.
    scripts/vault-password.sh | age -R inventories/vault-recipients.txt -o /dev/shm/vault-password.age; and test $pipestatus[1] -eq 0; and mv /dev/shm/vault-password.age inventories/vault-password.age; and echo replaced
    ```
 
-3. Test with each of them alone. With only the second, skip the first when asked for it. If one
-   fails, `git -C inventories checkout vault-password.age` brings the old file back.
+3. Test with each of them alone. If one fails, `git -C inventories checkout vault-password.age` brings the old file back.
 
    ```fish
    uv run ansible-vault view --vault-password-file scripts/vault-password.sh inventories/production/group_vars/all/vault.yml >/dev/null; and echo OK

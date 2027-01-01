@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Checks scripts/vault-password.sh with a software key in place of the YubiKey:
-# it prints exactly the password, and nothing at all if anything is wrong.
-# Needs age, ansible-vault (uv run) and script from util-linux.
+# Checks scripts/vault-password.sh with the real age and a stub in place of
+# age-plugin-yubikey: it prints exactly the password, and nothing at all if
+# anything is wrong. It asks only a YubiKey that is registered and plugged in.
+# Needs age, python3, ansible-vault (uv run) and script from util-linux.
 #
 #   bash tests/vault-password.sh
 set -uo pipefail
@@ -22,17 +23,79 @@ ok() { # <description> <command...>
 no() { ! "$@"; }
 
 password=abcd-efgh-2345-6723
-age-keygen -o "$work/key" 2>/dev/null
-age-keygen -o "$work/other-key" 2>/dev/null
+first=AGE-PLUGIN-YUBIKEY-1VE5HYUM5YP4K27GWM0907
+second=AGE-PLUGIN-YUBIKEY-1WDJKXMMWVSSX7MN9XJATMP
+stranger=AGE-PLUGIN-YUBIKEY-1VYS8XARJV9HXWETJYZ30NN
 
-# A fresh copy of the script with an inventories/ beside it.
+# The stub speaks the plugin protocol of age (C2SP age-plugin). Its stanzas hold the
+# file key in the clear, with the identity they are for. $PLUGGED lists the identities
+# that are plugged in, $ASKED gets those that had to decrypt.
+mkdir "$work/stub"
+cat >"$work/stub/age-plugin-yubikey" <<'STUB'
+#!/usr/bin/env python3
+import os, sys
+plugged = open(os.environ["PLUGGED"]).read().split()
+mode = sys.argv[1]
+if mode == "--identity":
+    if "broken" in plugged:
+        sys.exit("cannot reach pcscd")
+    for identity in plugged:
+        print("#       Serial: 1, Slot: 1\n#    Recipient: age1tag1...\n" + identity + "\n\n")
+    sys.exit()
+
+def read():
+    words = sys.stdin.readline().split()[1:]
+    body = ""
+    while True:
+        line = sys.stdin.readline().rstrip("\n")
+        body += line
+        if len(line) < 64:
+            return words, body
+
+def send(words, body=""):
+    print("-> " + words + "\n" + body, flush=True)
+
+identities, keys, stanzas = [], [], []
+while (got := read())[0][0] != "done":
+    (command, *words), body = got
+    if command == "add-identity":
+        identities.append(words[0])
+    elif command == "wrap-file-key":
+        keys.append(body)
+    elif command == "recipient-stanza":
+        stanzas.append((words, body))
+if mode == "--age-plugin=recipient-v1":
+    for identity in identities:
+        send("recipient-stanza 0 stub " + identity, keys[0])
+        read()
+else:
+    for (file, _, *owner), body in stanzas:
+        if owner and owner[0] in identities:
+            with open(os.environ["ASKED"], "a") as log:
+                log.write(owner[0] + "\n")
+            if owner[0] in plugged:
+                send("file-key " + file, body)
+                read()
+send("done")
+STUB
+chmod +x "$work/stub/age-plugin-yubikey"
+export PATH="$work/stub:$PATH"
+
+# A fresh copy of the script with an inventories/ beside it. Two YubiKeys are
+# registered, the first is plugged in.
 setup() {
   case_name=$1
   t=$(mktemp -d "$work/case.XXXX")
   mkdir "$t/scripts" "$t/inventories"
   cp "$repo/scripts/vault-password.sh" "$t/scripts/"
-  cp "$work/key" "$t/inventories/vault-identity.txt"
-  echo "$password" | age -r "$(age-keygen -y "$work/key")" -o "$t/inventories/vault-password.age"
+  printf '# first\n%s\n# second\n%s\n' "$first" "$second" >"$t/inventories/vault-identity.txt"
+  export PLUGGED=$t/plugged ASKED=$t/asked
+  echo "$first" >"$PLUGGED"
+  encrypt "$password\n"
+}
+encrypt() { # <content>: to both registered YubiKeys
+  printf "$1" | age -e -i "$t/inventories/vault-identity.txt" -o "$t/inventories/vault-password.age" \
+    2> >(grep -v pq-warning >&2)
 }
 run() { # <command...>
   status=0
@@ -48,6 +111,24 @@ setup "1 another directory"
 run env -C / "$t/scripts/vault-password.sh"
 ok "exit status 0" test "$status" = 0
 ok "exactly the password" test "$(cat "$t/out")" = "$password"
+
+setup "1 only the second YubiKey"
+echo "$second" >"$PLUGGED"
+run "$t/scripts/vault-password.sh"
+ok "exactly the password" test "$(cat "$t/out")" = "$password"
+ok "does not ask for the first" test "$(cat "$ASKED")" = "$second"
+
+setup "1 both YubiKeys"
+printf '%s\n' "$second" "$first" >"$PLUGGED"
+run "$t/scripts/vault-password.sh"
+ok "exactly the password" test "$(cat "$t/out")" = "$password"
+ok "asks only the first of the file" test "$(cat "$ASKED")" = "$first"
+
+setup "1 a registered YubiKey beside a stranger"
+printf '%s\n' "$stranger" "$second" >"$PLUGGED"
+run "$t/scripts/vault-password.sh"
+ok "exactly the password" test "$(cat "$t/out")" = "$password"
+ok "asks only the registered one" test "$(cat "$ASKED")" = "$second"
 
 setup "1 symbolic link"
 mkdir "$t/elsewhere"
@@ -65,15 +146,35 @@ rm "$t/inventories/vault-password.age"
 run "$t/scripts/vault-password.sh"
 refused
 
-setup "2 encrypted for another key"
-cp "$work/other-key" "$t/inventories/vault-identity.txt"
+setup "2 encrypted for another YubiKey"
+echo "$stranger" | tee "$PLUGGED" >"$t/inventories/vault-identity.txt"
 run "$t/scripts/vault-password.sh"
 refused
+
+setup "2 no YubiKey plugged in"
+: >"$PLUGGED"
+run "$t/scripts/vault-password.sh"
+refused
+ok "says so" grep -q 'plugged in' "$t/err"
+ok "asks none" test ! -e "$ASKED"
+
+setup "2 only a YubiKey that is not registered"
+echo "$stranger" >"$PLUGGED"
+run "$t/scripts/vault-password.sh"
+refused
+ok "says so" grep -q 'plugged in' "$t/err"
+ok "asks none" test ! -e "$ASKED"
+
+setup "2 smart card service not running"
+echo broken >"$PLUGGED"
+run "$t/scripts/vault-password.sh"
+refused
+ok "names the service" grep -q pcscd "$t/err"
 
 # What `vault-password.sh | age -o …` leaves behind when the script fails.
 for content in '' '\n'; do
   setup "2 file without a password ($content)"
-  printf "$content" | age -r "$(age-keygen -y "$work/key")" -o "$t/inventories/vault-password.age"
+  encrypt "$content"
   run "$t/scripts/vault-password.sh"
   refused
 done
@@ -83,6 +184,13 @@ mkdir "$t/bin"
 for program in bash env dirname readlink; do ln -s "$(command -v $program)" "$t/bin/"; done
 run env PATH="$t/bin" "$t/scripts/vault-password.sh"
 refused
+
+setup "3 plugin not installed"
+mkdir "$t/bin"
+for program in bash env dirname readlink grep age; do ln -s "$(command -v $program)" "$t/bin/"; done
+run env PATH="$t/bin" "$t/scripts/vault-password.sh"
+refused
+ok "says so" grep -q 'age-plugin-yubikey is not installed' "$t/err"
 
 setup "4 terminal"
 run script -qec "$t/scripts/vault-password.sh" /dev/null
