@@ -181,8 +181,11 @@ spec:
         readOnly: true
   - name: zigbee2mqtt
     image: {{ homeassistant_zigbee2mqtt_image }}
+    # zigbee2mqtt exits if the broker is not there yet, and EMQX needs up to two
+    # minutes after a reboot. Each exit counts as a restart for the container
+    # alerts, so wait for the broker instead.
     command: ["/bin/sh", "-c"]
-    args: ["sleep 15 && exec /sbin/tini -- node index.js"]
+    args: ["until nc -z 127.0.0.1 1883; do sleep 2; done; exec /sbin/tini -- node index.js"]
     env:
       - name: TZ
         value: Europe/Berlin
@@ -205,11 +208,12 @@ spec:
     # closed 8080 means "no Zigbee" - a dongle it cannot open, a hang at
     # startup. Under restartPolicy always podman turns a failed liveness probe
     # into a restart, which the container alerts in playbooks/monitoring then
-    # count. The delay covers the 15s sleep above plus the adapter start.
+    # count. The delay covers the wait for the broker above plus the adapter
+    # start. A broker that never comes up still ends in restarts and the alert.
     livenessProbe:
       exec:
         command: ["nc", "-z", "127.0.0.1", "8080"]
-      initialDelaySeconds: 60
+      initialDelaySeconds: 180
       periodSeconds: 30
       timeoutSeconds: 5
       failureThreshold: 3
