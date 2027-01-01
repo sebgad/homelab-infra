@@ -288,7 +288,7 @@ Host podman-server identity-server nfs-server dns-server pve image-builder audio
     IdentitiesOnly yes
 ```
 
-- [ ] **Step 8 (Operator): refresh the stick** as described in `docs/disaster-recovery.md`, with the password from the new sheet, and check it. Only then destroy the old sheet.
+- [x] **Step 8 (Operator): refresh the stick** as described in `docs/disaster-recovery.md`, with the password from the new sheet, and check it. Only then destroy the old sheet.
 
 ### Task 7: Documentation
 

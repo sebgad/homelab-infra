@@ -203,12 +203,14 @@ The bundle holds only what is committed, so commit first. Use the vault passphra
 because it is on the recovery sheet.
 
 ```fish
-set usb /run/media/$USER/<stick>
+udisksctl mount -b /dev/disk/by-label/RECOVERY
+set usb (findmnt -no TARGET -S LABEL=RECOVERY)
 git -C inventories bundle create /dev/shm/inv.bundle --all
 age -p -o $usb/inv.bundle.age /dev/shm/inv.bundle
 tar -C ~ -c .ssh | age -p -o $usb/ssh-keys.tar.age
 cp docs/disaster-recovery.md $usb/
 rm /dev/shm/inv.bundle
+ls -l $usb   # three files, all from today
 ```
 
 Do this on the same occasions as a vault change, then check it as in

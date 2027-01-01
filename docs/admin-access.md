@@ -1,7 +1,7 @@
 # Admin access
 
-Nobody gets onto the servers as an admin without the YubiKey: not with a playbook, and not by
-hand. The way around it is the recovery sheet on paper.
+Nobody gets onto the servers as an admin without one of the two registered YubiKeys: not with a
+playbook, and not by hand. The way around it is the recovery sheet on paper.
 
 ```
 ansible-playbook ── touch ──> vault password ──> key from the vault ──> agent for this run ──> all seven machines
@@ -16,13 +16,13 @@ podman-image-builder and audio-zhu.
 
 | What | Where |
 | --- | --- |
-| Vault password, encrypted to the YubiKey | `inventories/vault-password.age` |
+| Vault password, encrypted to both YubiKeys | `inventories/vault-password.age` |
 | Vault password, in print | the recovery sheet |
-| Public data of the YubiKey for `age` | `inventories/vault-identity.txt`, `vault-recipients.txt` |
+| Public data of the YubiKeys for `age` | `inventories/vault-identity.txt`, `vault-recipients.txt` |
 | Script that gives Ansible the password | [scripts/vault-password.sh](../scripts/vault-password.sh) |
 | Ansible's SSH key | `admin_ansible_private_key` in `group_vars/all/vault.yml` |
-| SSH key for logins by hand | on the YubiKey; `~/.ssh/id_ed25519_sk_homelab` only points to it |
-| Both public keys | `admin_ssh_keys` in `group_vars/all/env.yml` |
+| SSH keys for logins by hand | on the YubiKeys; `~/.ssh/id_ed25519_sk_homelab` and `…_2` only point to them |
+| All public keys | `admin_ssh_keys` in `group_vars/all/env.yml` |
 | Installed by | [admin-keys.yml](../playbooks/admin_access/admin-keys.yml), role [admin-keys](../roles/admin-keys/) |
 
 ## Everyday use
@@ -85,11 +85,11 @@ after each of them, and [refresh the emergency kit](disaster-recovery.md#refresh
 
 ### A new machine
 
-Put both public keys into one file and give it to the installer: `--sshkeys` of
+Put the public keys into one file and give it to the installer: `--sshkeys` of
 `qm set`, or `--ssh-key` of `scripts/rpi-install-lite.sh`. Ansible can then log in at once.
 
 ```fish
-cat ~/.ssh/homelab-ansible.pub ~/.ssh/id_ed25519_sk_homelab.pub > /tmp/admin-keys.pub
+cat ~/.ssh/homelab-ansible.pub ~/.ssh/id_ed25519_sk_homelab*.pub > /tmp/admin-keys.pub
 ```
 
 If the files are gone, copy the lines from `admin_ssh_keys`. `qm set` runs on the Proxmox host,
