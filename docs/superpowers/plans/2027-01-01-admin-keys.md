@@ -306,6 +306,14 @@ Host podman-server identity-server nfs-server dns-server pve image-builder audio
 
 After a week of normal use, and only if Task 6, step 3 worked on all seven machines.
 
+- [ ] **Step 0 (Operator): free `inventories/` from an old key.** Its `git push` uses `id_ed25519_nfs-server`. Use the short name from `~/.ssh/config` instead, which needs the YubiKey:
+
+```fish
+git -C inventories config --unset core.sshCommand
+git -C inventories remote set-url origin ssh://nfs-server/kubernetes/inventory/inventory.git
+git -C inventories push
+```
+
 - [ ] **Step 1:** Add the seven old public keys to `admin_retired_keys` in `group_vars/all/env.yml`. Their files are those named in `hosts.ini` before the switch. Commit in `inventories/`.
 - [ ] **Step 2 (Operator):** Stay logged in to dns-server in a second terminal while it runs there. The run for all needs every machine switched on.
 
@@ -314,9 +322,9 @@ ansible-playbook -i inventories/production/hosts.ini playbooks/admin_access/admi
 ansible-playbook -i inventories/production/hosts.ini playbooks/admin_access/admin-keys.yml --vault-password-file scripts/vault-password.sh
 ```
 
-- [ ] **Step 3 (Operator): look for forgotten keys** on each machine with `ssh <name> 'ssh-keygen -lf .ssh/authorized_keys'`. Every line has to be known; retire the others the same way. `id_ed25519_sk_pve_sebastian` may be one of them.
-- [ ] **Step 4 (Operator):** `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_dns-server dns-server@<host>` is refused. Then delete the seven old key pairs, and refresh the emergency stick: its old copy of `~/.ssh` still contains them. Other keys in `~/.ssh` belong to other machines and are not part of this.
-- [ ] **Step 5:** Remove the sentence about the old key files from `docs/admin-access.md`, and update the memory: SSH keys without a passphrase are no longer a deferred item.
+- [ ] **Step 3 (Operator): look for forgotten keys** on each machine with `ssh <name> 'ssh-keygen -lf .ssh/authorized_keys'`. Every line has to be known; retire the others the same way, without options such as `verify-required` in front of the key (the role refuses those). `id_ed25519_sk_pve_sebastian` may be one of them.
+- [ ] **Step 4 (Operator):** each old key is refused on its own machine, with `ssh -F none -o IdentitiesOnly=yes -i <old key> <user>@<host>`. Delete the seven old key pairs not before 2027-01-18: until then, a weekly dump from before the switch may be restored, and it knows only these keys. Then delete them and refresh the emergency stick: its old copy of `~/.ssh` still contains them. Other keys in `~/.ssh` belong to other machines and are not part of this.
+- [ ] **Step 5:** Remove the sentences about the old key files from `docs/admin-access.md` and `docs/diagnostics-account.md`, and update the memory: SSH keys without a passphrase are no longer a deferred item.
 
 ## If you lock yourself out
 

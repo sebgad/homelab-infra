@@ -187,9 +187,12 @@ to notice until a restore needs it. The playbook reads the property back and fai
 did not take.
 
 ```bash
-git -C inventories remote add backup ssh://<user>@<nfs-server>/kubernetes/inventory/inventory.git
+git -C inventories remote add backup ssh://nfs-server/kubernetes/inventory/inventory.git
 git -C inventories push -u backup main
 ```
+
+`nfs-server` is the name from `~/.ssh/config` ([admin-access.md](admin-access.md#everyday-use)),
+so each push needs the YubiKey.
 
 Push whenever a vault changes. It is small, it is text, and its history is the only record
 of what a credential used to be.
@@ -232,7 +235,7 @@ first rather than proceeding hopefully.
 
 ### Phase 2 — rebuild a control node
 
-Any machine with `ansible`, `git` and `age`. The inventory comes from the kit, not from
+Any machine with `uv`, `git` and `age`. The inventory comes from the kit, not from
 the backup — at this point nothing that could serve it is running yet:
 
 ```bash
@@ -242,7 +245,8 @@ age -d -o /dev/shm/inv.bundle /media/usb/inv.bundle.age
 git clone /dev/shm/inv.bundle inventories && rm /dev/shm/inv.bundle
 age -d /media/usb/ssh-keys.tar.age | tar -x -C ~   # optional, for GitHub and other machines
 
-ansible-vault view inventories/production/group_vars/nfs_servers/vault.yml > /dev/null && echo OK   # proves the passphrase
+uv sync
+uv run ansible-vault view inventories/production/group_vars/nfs_servers/vault.yml > /dev/null && echo OK   # proves the passphrase
 ```
 
 Ansible needs no key file, it logs in with the key from the vault. Run the playbooks with
@@ -263,6 +267,13 @@ Proxmox first, then the cloud-image template, then the VMs:
 ```bash
 ./scripts/create-cloudimage-proxmox-template.sh
 ./scripts/create-cloudimage-proxmox-vm.sh
+```
+
+The scripts set no SSH key. Before the first start of each VM, give it the admin keys
+([A new machine](admin-access.md#a-new-machine)), or Ansible cannot log in:
+
+```bash
+qm set <vmid> --ciuser <ansible_user from hosts.ini> --sshkeys <file with the admin keys>
 ```
 
 Give each VM the hostname and address its `hosts.ini` entry expects — the playbooks and
@@ -405,6 +416,11 @@ snapshots elsewhere in this document are ZFS snapshots of the data.
 too. A dump holds the VM's own disk. The services' data is on the NFS server and stays as it
 is.
 
+Dumps from before 2027-01-01 do not know the admin keys of today: such a VM opens only with the
+old key files, as long as they exist, or through `qm guest exec`. After any restore, run
+`playbooks/admin_access/admin-keys.yml` with `--limit <machine>`, because a dump also brings
+retired keys back.
+
 To put one VM back while the Proxmox host still runs:
 
 ```fish
@@ -443,7 +459,8 @@ DNS credentials on the NFS server, outside the separation this VM exists for.
    qm start <vmid>
    ```
 
-   The file with both keys: [A new machine](admin-access.md#a-new-machine).
+   The file with both keys has to be on the Proxmox host: [A new
+   machine](admin-access.md#a-new-machine).
 
 2. Remove its old host key on the control node (`ssh-keygen -R`), then run
    `proxmox_servers/setup-network.yml` for its NIC on the storage bridge,
@@ -470,7 +487,8 @@ Restoring a real dump to a spare VM ID has been tested. The path as a whole has 
 the bay is gone too, use the full runbook above.
 
 1. Install Proxmox on the old address, with `vmbr0` and `local-lvm`, and add
-   Ansible's public key, the first of `admin_ssh_keys`, for root.
+   Ansible's public key, the first of `admin_ssh_keys`, for root. Then run
+   `playbooks/admin_access/admin-keys.yml` with `--limit pve` for the others.
 
 2. Attach the bay and copy the newest dump of each VM and the cloud-init snippets to local
    storage. Read-only, and released again, because nfs-server has to import this pool:
@@ -515,7 +533,8 @@ the bay is gone too, use the full runbook above.
    ```
 
 8. Check `mountpoint` and `sharenfs` on the restored datasets, run `zfs mount -a`, and only
-   then start podman-server.
+   then start podman-server. Run `playbooks/admin_access/admin-keys.yml` on the three restored
+   VMs: their dumps bring retired keys back.
 
 9. Add the NFS storage back, with no trailing slash on the path, and reapply the host setup.
    nfs-server exports it to the host's address on `vmbr1` only:

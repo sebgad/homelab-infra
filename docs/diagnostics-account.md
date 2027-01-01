@@ -63,7 +63,8 @@ These can show secrets:
 - The key has no passphrase, because Claude uses it unattended. Whoever copies it can read
   the same, but only from the desktop's address.
 - The admin keys need the YubiKey and a touch ([admin-access.md](admin-access.md)), so Claude
-  cannot use them on its own. Only the rule in [CLAUDE.md](../CLAUDE.md) keeps it from using
+  cannot use them on its own. The old key files in `~/.ssh` need neither, until they are retired.
+  Only the rule in [CLAUDE.md](../CLAUDE.md) keeps it from using
   the connections of a running playbook.
 
 ## Setting it up on a new desktop

@@ -91,9 +91,18 @@ Put both public keys into one file and give it to the installer: `--sshkeys` of
 cat ~/.ssh/homelab-ansible.pub ~/.ssh/id_ed25519_sk_homelab.pub > /tmp/admin-keys.pub
 ```
 
-If the files are gone, copy the two lines from `admin_ssh_keys`. Then add the machine to
-`hosts.ini` and run `admin-keys.yml` with `--limit <machine>`, which adds `verify-required`.
-A new inventory group also has to be added to `hosts` in that playbook.
+If the files are gone, copy the lines from `admin_ssh_keys`. `qm set` runs on the Proxmox host,
+so copy the file there first. Then add the machine to `hosts.ini` and run `admin-keys.yml` with
+`--limit <machine>`. A new inventory group also has to be added to `hosts` in that playbook.
+
+The installer's lines stay above those of the role, without `verify-required`. The YubiKey asks
+for its PIN anyway, because the key was created that way; to have the server insist on it too,
+delete the installer's line for the YubiKey by hand.
+
+### After a restore
+
+A restored dump has the `authorized_keys` of its day: retired keys open the machine again, a
+lost YubiKey included. Run `admin-keys.yml` with `--limit <machine>` right after the start.
 
 ### A new PC
 
@@ -120,10 +129,11 @@ rename it to `id_ed25519_sk_homelab`. The servers accept SSH only from `admin_ho
    uv run ansible-vault view --vault-password-file scripts/vault-password.sh inventories/production/group_vars/all/vault.yml | sed '1d; s/^  //' | cmp - /dev/shm/homelab-ansible; and echo identical
    ```
 
-4. Check that all seven machines answer:
+4. Check that all seven machines answer. `ControlPath=none` opens new connections; one from
+   the last minute would work with any key:
 
    ```fish
-   uv run ansible -i inventories/production/hosts.ini all -m ping --vault-password-file scripts/vault-password.sh
+   uv run ansible -i inventories/production/hosts.ini all -m ping --ssh-extra-args='-o ControlPath=none' --vault-password-file scripts/vault-password.sh
    ```
 
 5. Move the old public key from `admin_ssh_keys` to `admin_retired_keys`, and run
@@ -133,25 +143,51 @@ rename it to `id_ed25519_sk_homelab`. The servers accept SSH only from `admin_ho
    mv /dev/shm/homelab-ansible.pub ~/.ssh/; rm /dev/shm/homelab-ansible
    ```
 
-### The YubiKey is lost
+### Add a second YubiKey
 
-1. Move its public key from `admin_ssh_keys` to `admin_retired_keys`, and run
-   `admin-keys.yml` with `--ask-vault-password` and the password from the recovery sheet.
-   From then on the lost key opens no server.
-2. Remove it from authentik, Proxmox, GitHub and every other account.
-3. Set up the new one:
+Whoever holds it and knows its PINs is an admin of everything.
+
+1. Plug in only the new one. `ykman fido info` has to show that a PIN is set; if not, run
+   `ykman fido access change-pin`. Then create its keys and **append** its public data:
 
    ```fish
-   age-plugin-yubikey    # a free slot, type tag, PIN once, touch always
-   age-plugin-yubikey --identity --slot <slot> > inventories/vault-identity.txt
-   age-plugin-yubikey --list > inventories/vault-recipients.txt
-   ssh-keygen -t ed25519-sk -O resident -O verify-required -O application=ssh:homelab -C homelab-admin -f ~/.ssh/id_ed25519_sk_homelab
+   age-plugin-yubikey --generate --type tag --name homelab-vault-2 --pin-policy once --touch-policy always
+   age-plugin-yubikey --identity >> inventories/vault-identity.txt
+   age-plugin-yubikey --list >> inventories/vault-recipients.txt
+   ssh-keygen -t ed25519-sk -O resident -O verify-required -O application=ssh:homelab -C homelab-admin-2 -f ~/.ssh/id_ed25519_sk_homelab_2
    ```
 
    A factory-new YubiKey gets its PIV PIN here, 6 to 8 characters, and the same value as PUK.
    Change the PUK with `ykman piv access change-puk` and keep it with the recovery sheet.
 
-4. Encrypt the vault password to it, typed from the sheet, and check it:
+2. Plug in the first one and encrypt the vault password to both:
+
+   ```fish
+   scripts/vault-password.sh | age -R inventories/vault-recipients.txt -o /dev/shm/vault-password.age
+   mv /dev/shm/vault-password.age inventories/vault-password.age
+   ```
+
+3. Test with each of them alone. With only the second, skip the first when asked for it. If one
+   fails, `git -C inventories checkout vault-password.age` brings the old file back.
+
+   ```fish
+   uv run ansible-vault view --vault-password-file scripts/vault-password.sh inventories/production/group_vars/all/vault.yml >/dev/null; and echo OK
+   ```
+
+4. Add the public SSH key to `admin_ssh_keys` and run `admin-keys.yml`. Logins with this one:
+   `ssh -i ~/.ssh/id_ed25519_sk_homelab_2 podman-server`. Mind which key the PIN prompt names:
+   the PIN of the other YubiKey counts as a wrong one.
+
+### The YubiKey is lost
+
+1. Move its public key from `admin_ssh_keys` to `admin_retired_keys`, and run
+   `admin-keys.yml` with `--ask-vault-password` and the password from the recovery sheet.
+   It opens no machine the run has reached; switch on the image builder for it, and repeat the
+   run until all seven end without an error.
+2. Remove it from authentik, Proxmox, GitHub and every other account.
+3. Delete its lines from `inventories/vault-identity.txt` and `vault-recipients.txt`. Create the
+   keys of the new one as in step 1 of [Add a second YubiKey](#add-a-second-yubikey).
+4. Encrypt the vault password again, typed from the sheet, and check it:
 
    ```fish
    read -s -P 'Vault password: ' | age -R inventories/vault-recipients.txt -o inventories/vault-password.age
@@ -159,8 +195,10 @@ rename it to `id_ed25519_sk_homelab`. The servers accept SSH only from `admin_ho
    ```
 
 5. Add the new public key to `admin_ssh_keys` and run `admin-keys.yml`.
-6. If someone may know the PIV PIN, and may have a copy of `vault-password.age`, change the
-   vault password too.
+6. Could someone know its PIV PIN and have a copy of `inventories/`? Then they can read every
+   secret in that copy, whatever the vault password is now. [Replace Ansible's
+   key](#replace-ansibles-key) at once, [change the vault password](#change-the-vault-password),
+   and then replace the secrets in the vaults, the most important first.
 
 ### Change the vault password
 
@@ -204,9 +242,12 @@ Keep the old recovery sheet and stick until the last step. Use one terminal for 
 
 ### Locked out
 
-The VMs have a console in the Proxmox web UI, which needs the root password and a YubiKey or a
-Proxmox recovery key. The Proxmox host has its local console, and the Pi its SD card. None of
-them depends on SSH.
+- **The Proxmox host** has its local console, and the web UI with the root password and a YubiKey
+  or a Proxmox recovery key.
+- **A VM** has a console in that web UI, but a login there needs a password for its user. Without
+  one, `qm guest exec <vmid> -- <command>` on the Proxmox host runs a command as root, if the
+  guest agent runs in the VM.
+- **The Pi** has its SD card.
 
 ## Tests
 
