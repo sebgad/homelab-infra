@@ -62,6 +62,8 @@ locks after 8, and only a reset helps, which deletes every login stored there.
   own that ends with the run. The key is never written to the disk.
 - On the servers, the line of the YubiKey key starts with `verify-required`, so they refuse a
   login without the PIN. Other lines in `authorized_keys` stay: Proxmox keeps its own there.
+- Keys in `admin_retired_keys` are removed for every account below `/root` and `/home`, not only
+  for the one Ansible uses: cloud-init puts the key of a new VM into root's file too.
 
 ## What it does not protect against
 

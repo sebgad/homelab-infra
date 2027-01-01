@@ -127,6 +127,38 @@ ok "succeeds" test "$status" = 0
 ok "directory 0700" test "$(stat -c %a "$t/.ssh")" = 700
 ok "file 0600" test "$(stat -c %a "$file")" = 600
 
+# The other accounts of a machine: cloud-init puts the first key into root's file too,
+# with options in front.
+setup "10 retires the old key for other accounts"
+mkdir -p "$t/root/.ssh" "$t/home/ubuntu/.ssh" "$t/home/clean/.ssh"
+printf 'no-pty,command="echo no" %s\n%s\n' "$old" "$foreign" >"$t/root/.ssh/authorized_keys"
+echo "$old" >"$t/home/ubuntu/.ssh/authorized_keys"
+echo "$foreign" >"$t/home/clean/.ssh/authorized_keys"
+echo "$old" >"$t/linked"
+mkdir -p "$t/home/app/.ssh"
+ln -s "$t/linked" "$t/home/app/.ssh/authorized_keys"
+chmod 600 "$t"/root/.ssh/authorized_keys "$t"/home/*/.ssh/authorized_keys
+printf -- '- hosts: localhost\n  connection: local\n  gather_facts: no\n  tasks:\n    - ansible.builtin.include_role:\n        name: %s\n        tasks_from: other-accounts\n' \
+  "$repo/roles/admin-keys" >"$t/others.yml"
+others() {
+  status=0
+  HOME=$t ANSIBLE_CONFIG=$repo/ansible.cfg ANSIBLE_NOCOLOR=1 "$ansible/ansible-playbook" -i localhost, \
+    "$t/others.yml" -e "{\"admin_retired_keys\": $1, \"admin_keys_homes\": [\"$t/root\", \"$t/home\"]}" >"$t/log" 2>&1 || status=$?
+}
+others "[\"$old\"]"
+ok "succeeds" test "$status" = 0
+ok "gone for root, other key still there" test "$(cat "$t/root/.ssh/authorized_keys")" = "$foreign"
+ok "gone for another account" test ! -s "$t/home/ubuntu/.ssh/authorized_keys"
+ok "mode unchanged" test "$(stat -c %a "$t/root/.ssh/authorized_keys")" = 600
+ok "account without the key unchanged" test "$(cat "$t/home/clean/.ssh/authorized_keys")" = "$foreign"
+ok "does not follow a link" test "$(cat "$t/linked")" = "$old"
+others "[\"$old\"]"
+ok "second run changes nothing" grep -q 'changed=0 ' "$t/log"
+others '[]'
+ok "no retired key: succeeds" test "$status" = 0
+ok "playbook cleans the other accounts as root" \
+  grep -q 'tasks_from: other-accounts' "$repo/playbooks/admin_access/admin-keys.yml"
+
 setup "8 login with the key from the vault"
 role "$both" "[\"$old\"]" "${with_vault_key[@]}"
 port=$((20000 + RANDOM % 20000))

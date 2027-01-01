@@ -1,0 +1,25 @@
+---
+# Removes the retired keys for all other accounts. cloud-init puts the key of a new
+# VM into root's file as well, and the image has an account of its own. Needs root.
+# Run the role itself first: it checks admin_retired_keys and the login with the new key.
+
+# file_type: file leaves out links, so an account cannot point root at another file.
+- name: Find the key files of all accounts
+  ansible.builtin.find:
+    paths: "{{ admin_keys_homes }}"
+    patterns: authorized_keys
+    file_type: file
+    hidden: true
+    recurse: true
+    depth: 3
+  register: admin_keys_others
+  when: admin_retired_keys | length > 0
+
+- name: Remove the retired keys for other accounts
+  ansible.builtin.lineinfile:
+    path: "{{ item.0 }}"
+    regexp: "(^|\\s){{ item.1.split()[1] | regex_escape }}(\\s|$)"
+    state: absent
+  loop: "{{ admin_keys_others.files | default([]) | map(attribute='path') | product(admin_retired_keys) }}"
+  loop_control:
+    label: "{{ item.0 }}"

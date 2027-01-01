@@ -1,3 +1,5 @@
 ---
 # Public keys that are no longer allowed to log in. Removed wherever they are found.
 admin_retired_keys: []
+# Where tasks/other-accounts.yml looks for the key files of other accounts.
+admin_keys_homes: [/root, /home]
